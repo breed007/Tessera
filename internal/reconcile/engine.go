@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
@@ -517,7 +518,14 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			host.Model = w
 		}
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrDeviceClass], e.precedence["device_class"]); ok {
-			host.DeviceClass = s.obs.Value
+			// Normalised at the FOLD, not at emission. Collectors disagree on
+			// spelling, third-party enrichment has its own taxonomy, and the log
+			// is append-only — so the one place every value must pass through is
+			// the only place a vocabulary can be enforced. It also means the fix
+			// is retroactive: entities rebuild from the log, so a normalisation
+			// added today corrects every stored classification on the next
+			// reconcile, with no migration.
+			host.DeviceClass = deviceclass.Normalize(s.obs.Value)
 			host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
 		}
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrOSGuess], e.precedence["os_guess"]); ok {
@@ -549,7 +557,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 				tcpBehavior: hostAttrValue(h, observation.AttrTCPBehavior),
 			})
 			if host.DeviceClass == "" && res.deviceClass != "" {
-				host.DeviceClass = res.deviceClass
+				host.DeviceClass = deviceclass.Normalize(res.deviceClass)
 				if host.Confidence == 0 {
 					host.Confidence = res.deviceConf
 				}

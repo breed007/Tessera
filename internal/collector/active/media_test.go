@@ -35,8 +35,8 @@ func TestClassifyAppleModel(t *testing.T) {
 	}{
 		{"AppleTV14,1", "", "", "media / TV device"},
 		{"AudioAccessory5,1", "", "", "speaker"},
-		{"iPhone15,2", "", "", "Apple mobile device"},
-		{"iPad13,1", "", "", "Apple mobile device"},
+		{"iPhone15,2", "", "", "mobile device"},
+		{"iPad13,1", "", "", "mobile device"},
 		{"MacBookPro18,1", "", "", "computer"},
 		{"", "", "AirTunes/770.8.1", "media / TV device"}, // bare AirPlay speaker
 	}

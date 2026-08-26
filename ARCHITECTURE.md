@@ -220,6 +220,20 @@ The subsystem that decides *what a device is*. Also the place where the
 project's standards are least negotiable, because a wrong answer here is
 invisible to the person it misleads.
 
+### The device-class vocabulary
+
+`device_class` is a controlled vocabulary (`internal/deviceclass`), normalised at
+the fold rather than at emission — collectors disagree on spelling and
+third-party enrichment has its own taxonomy, so the one place every value passes
+through is the only place a vocabulary can be enforced. Because entities rebuild
+from the log, a normalisation added today corrects every stored classification on
+the next reconcile, with no migration.
+
+**Few classes; models carry specificity.** A Raspberry Pi is a `computer` whose
+model says Raspberry Pi. The class is for grouping and the model is for detail,
+and the bar for adding a class is that it must change what an operator would DO
+with the device — `printer` and `camera` clear it, `smart light` does not.
+
 ### Attributes that carry identity
 
 `device_class`, `os_guess` (the OS family or name), `os_version` (the release,

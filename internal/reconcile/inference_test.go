@@ -26,14 +26,14 @@ func TestInferIdentity(t *testing.T) {
 		{
 			name:      "raspberry pi by vendor",
 			in:        inferInput{vendor: "Raspberry Pi Foundation"},
-			wantDev:   "single-board computer",
+			wantDev:   "computer",
 			wantOS:    "Linux",
 			minDevCnf: 40,
 		},
 		{
 			name:    "iphone by hostname",
 			in:      inferInput{hostname: "Bobs-iPhone"},
-			wantDev: "Apple mobile device",
+			wantDev: "mobile device",
 			wantOS:  "iOS",
 		},
 		{
@@ -79,7 +79,7 @@ func TestInferIdentity(t *testing.T) {
 		{
 			name:    "android by dhcp vendor class",
 			in:      inferInput{dhcpVendor: "android-dhcp-13"},
-			wantDev: "mobile phone",
+			wantDev: "mobile device",
 			wantOS:  "Android",
 		},
 		{

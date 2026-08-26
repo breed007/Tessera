@@ -441,7 +441,7 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 	// which needs a trust relationship this project will never establish. The
 	// family-level answer is where the evidence honestly stops.
 	if open[62078] {
-		p.record(ctx, sink, emit{observation.SourceActiveTCP, observation.SubjectIPv4, ipStr, observation.AttrDeviceClass, "Apple mobile device", confLockdownClass})
+		p.record(ctx, sink, emit{observation.SourceActiveTCP, observation.SubjectIPv4, ipStr, observation.AttrDeviceClass, "mobile device", confLockdownClass})
 		p.record(ctx, sink, emit{observation.SourceActiveTCP, observation.SubjectIPv4, ipStr, observation.AttrOSGuess, "iOS", confLockdownOS})
 	}
 
@@ -484,12 +484,12 @@ func (p *Prober) recordESPHome(ctx context.Context, sink *observation.Sink, ipSt
 	src := observation.SourceActiveESPHome
 	// Answering /events at all proves the firmware, which is the OS here.
 	p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrOSGuess, "ESPHome", confESPHomeOS})
-	if class := f.deviceClass(); class != "" {
-		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrDeviceClass, class, confESPHomeClass})
-	} else {
-		// Nothing specific in the entity set — an ESPHome board is still an IoT
-		// device, and saying only that is the honest answer.
-		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrDeviceClass, "IoT device", confESPHomeGeneric})
+	// Every ESPHome board is an IoT device; the class never varies. What the
+	// entity set reveals is what the board DOES, which is model-shaped detail —
+	// see esphomeFindings.function.
+	p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrDeviceClass, "IoT device", confESPHomeClass})
+	if fn := f.function(); fn != "" {
+		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrModel, fn, confESPHomeGeneric})
 	}
 	if f.title != "" {
 		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrHostname, f.title, confESPHomeName})

@@ -116,7 +116,7 @@ func inferIdentity(in inferInput) inferResult {
 		dev.add("camera", catPort, 1)
 	}
 	if has(32400) {
-		dev.add("media server", catPort, 2)
+		dev.add("server", catPort, 2)
 	}
 	if has(445, 139) {
 		os.add("Windows", catPort, 2)
@@ -130,7 +130,7 @@ func inferIdentity(in inferInput) inferResult {
 		dev.add("computer", catPort, 1)
 	}
 	if has(62078) {
-		dev.add("Apple mobile device", catPort, 2)
+		dev.add("mobile device", catPort, 2)
 		os.add("iOS", catPort, 2)
 	}
 	if has(1883, 8883, 5683) {
@@ -153,7 +153,7 @@ func inferIdentity(in inferInput) inferResult {
 	case containsAny(v, "ubiquiti", "unifi"):
 		dev.add("network gear", catVendor, 2)
 	case containsAny(v, "raspberry"):
-		dev.add("single-board computer", catVendor, 2)
+		dev.add("computer", catVendor, 2)
 		os.add("Linux", catVendor, 2)
 	case containsAny(v, "apple"):
 		// Apple OUI alone is a weak OS hint; the family resolver below sharpens it
@@ -187,12 +187,12 @@ func inferIdentity(in inferInput) inferResult {
 	// Floodlight", "esp32-node-01" and "studiombp14" all resolve.
 	switch {
 	case h.joinedHas("iphone", "ipad", "ipod"):
-		dev.add("Apple mobile device", catHostname, 2)
+		dev.add("mobile device", catHostname, 2)
 		os.add("iOS", catHostname, 2)
 	case h.joinedHas("appletv", "homepod", "macbook", "mbp", "imac", "macmini", "macpro"):
 		applyAppleFamily(dev, os, h, catHostname)
 	case h.joinedHas("android", "galaxy", "pixel", "oneplus"):
-		dev.add("mobile phone", catHostname, 2)
+		dev.add("mobile device", catHostname, 2)
 		os.add("Android", catHostname, 2)
 	case h.joinedHas("desktop", "win") || h.hasTok("pc"):
 		os.add("Windows", catHostname, 1)
@@ -206,7 +206,7 @@ func inferIdentity(in inferInput) inferResult {
 	case h.joinedHas("synology", "qnap", "truenas", "nas"):
 		dev.add("NAS", catHostname, 1)
 	case h.joinedHas("raspberry", "raspberrypi", "rpi"):
-		dev.add("single-board computer", catHostname, 1)
+		dev.add("computer", catHostname, 1)
 		os.add("Linux", catHostname, 1)
 	case h.joinedHas("esp32", "esp8266", "espressif", "shelly", "sonoff", "tasmota"):
 		dev.add("IoT device", catHostname, 2)
@@ -239,7 +239,10 @@ func inferIdentity(in inferInput) inferResult {
 	// ── TCP behavioural fingerprint (genuinely weak; corroboration only) ─────
 	switch in.tcpBehavior {
 	case "silent_drop":
-		dev.add("firewalled / embedded device", catTCP, 1)
+		// A silent drop says the host is firewalled or embedded. That is a
+		// statement about TCP behaviour, not about what the device IS, and the
+		// vocabulary has no class for it — so it contributes nothing here.
+		_ = dev
 	case "rst_immediate":
 		// A general-purpose OS with no host firewall — only nudge an OS guess we
 		// already have some other reason to believe.
@@ -274,7 +277,7 @@ func applyAppleFamily(dev, os voter, h hostName, cat string) {
 	case h.joinedHas("homepod"):
 		dev.add("speaker", cat, 2)
 	case h.joinedHas("iphone", "ipad", "ipod"):
-		dev.add("Apple mobile device", cat, 2)
+		dev.add("mobile device", cat, 2)
 		os.add("iOS", cat, 2)
 	case h.joinedHas("macbook", "mbp", "imac", "macmini", "macpro") || h.hasTok("mac"):
 		dev.add("computer", cat, 2)
@@ -294,7 +297,7 @@ func classifyDHCPVendor(dev, os voter, vendorClass string) {
 	}
 	switch {
 	case containsAny(s, "android"):
-		dev.add("mobile phone", catDHCPVendor, 2)
+		dev.add("mobile device", catDHCPVendor, 2)
 		os.add("Android", catDHCPVendor, 2)
 	case containsAny(s, "msft"):
 		os.add("Windows", catDHCPVendor, 2)

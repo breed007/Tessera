@@ -122,9 +122,9 @@ func classifyAppleModel(model, os, server string) (dev, outOS string) {
 	case strings.HasPrefix(m, "audioaccessory"):
 		return "speaker", os // HomePod
 	case strings.HasPrefix(m, "iphone"), strings.HasPrefix(m, "ipod"):
-		return "Apple mobile device", pick(os, "iOS")
+		return "mobile device", pick(os, "iOS")
 	case strings.HasPrefix(m, "ipad"):
-		return "Apple mobile device", pick(os, "iPadOS")
+		return "mobile device", pick(os, "iPadOS")
 	case strings.HasPrefix(m, "mac"):
 		return "computer", pick(os, "macOS")
 	}

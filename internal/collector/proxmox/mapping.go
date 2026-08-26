@@ -58,9 +58,9 @@ var macRe = regexp.MustCompile(`(?i)\b([0-9a-f]{2}(:[0-9a-f]{2}){5})\b`)
 // "lxc" (CT). Each virtual NIC's MAC is the join key back to the discovered
 // device on the wire.
 func mapGuest(kind, name string, cfg map[string]any) []emit {
-	deviceClass := "Virtual Machine"
+	deviceClass := "virtual machine"
 	if kind == "lxc" {
-		deviceClass = "Container"
+		deviceClass = "container"
 	}
 	// A CT reports its own hostname in config; prefer it over the list name.
 	if h, ok := cfg["hostname"].(string); ok && strings.TrimSpace(h) != "" {

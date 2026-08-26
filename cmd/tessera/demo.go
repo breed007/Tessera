@@ -91,7 +91,7 @@ func cmdDemo(args []string) error {
 		},
 		func() (int64, error) {
 			return arp.Record(ctx, observation.SourceFingerbank, observation.SubjectMAC,
-				"b8:27:eb:11:22:33", observation.AttrDeviceClass, "Single-Board Computer", 88,
+				"b8:27:eb:11:22:33", observation.AttrDeviceClass, "computer", 88,
 				observation.At(t0.Add(6*time.Second)))
 		},
 		// UniFi-sourced facts (§4.3): a configured network seeds a subnet, and a

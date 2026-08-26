@@ -263,9 +263,13 @@ func TestRebuildEntities(t *testing.T) {
 		t.Errorf("pi host/display_name wrong: %+v", pi)
 	}
 	// device_class winner: Fingerbank "SBC" (conf 88) beats UniFi "NAS" (conf 70)
-	// on effective confidence, despite UniFi's higher tier (tier is only a tiebreak).
-	if pi == nil || pi.DeviceClass != "SBC" {
-		t.Errorf("pi device_class = %q, want SBC (higher confidence wins)", pi.DeviceClass)
+	// on effective confidence, despite UniFi's higher tier (tier is only a
+	// tiebreak). The winning value is then normalised — "SBC" is the vocabulary's
+	// `computer`, since specificity belongs in the model — so this asserts both
+	// that the right side won AND that the fold normalises what it folds.
+	if pi == nil || pi.DeviceClass != "computer" {
+		t.Errorf("pi device_class = %q, want computer (Fingerbank's SBC wins on "+
+			"confidence, normalised at the fold)", pi.DeviceClass)
 	}
 	if pi != nil && pi.Confidence < 80 {
 		t.Errorf("pi confidence = %d, want ~88 (barely decayed, no randomized penalty)", pi.Confidence)

@@ -42,6 +42,11 @@ conclusion is folded from, filterable by source, subject and attribute:
 
 ## Architecture — the one rule
 
+> Full detail in **[ARCHITECTURE.md](ARCHITECTURE.md)** — the data model, the
+> collectors, the confidence discipline, and why identification refuses to answer
+> more often than it guesses. It is also the referent for the `§` markers in the
+> source comments.
+
 There is **one append-only observation log**, and **every collector writes to it
 in the same shape**. The reconciliation engine reads the log and folds it into
 current entities. Nothing else talks to the entity tables directly.

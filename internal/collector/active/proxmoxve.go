@@ -9,16 +9,14 @@ import (
 	"time"
 )
 
-// Proxmox VE identity and version from the unauthenticated login page on 8006
-// (ported from earlier work).
+// Proxmox VE identity and version from the unauthenticated login page on 8006.
 //
 // TWO PROBLEMS, ONE ENDPOINT.
 //
 //  1. INCONSISTENT IDENTIFICATION. Proxmox VE *is* Debian underneath, so both
 //     "Proxmox VE" and "Debian Linux" are true statements about the same host —
-//     and which one won varied per scan. earlier work had three identical
-//     hypervisors report as Proxmox, Proxmox and "Debian Linux 13" in a single
-//     run. A positive, deterministic Proxmox signal settles it, and the more
+//     and which one won varied per scan — three identical hypervisors were
+//     observed reporting as Proxmox, Proxmox and "Debian Linux 13" in one run. A positive, deterministic Proxmox signal settles it, and the more
 //     specific answer is the right one: every Proxmox host is a Debian host,
 //     almost no Debian host is a Proxmox host.
 //

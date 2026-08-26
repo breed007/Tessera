@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Apple OS versions derived from a build string (ported from earlier work).
+// Apple OS versions derived from a build string.
 //
 // WHY THIS EXISTS — the version was on the wire and we were discarding it.
 // probeAirPlay reads `osVersion` from the /info plist, and that key is present
@@ -57,8 +57,8 @@ var tvOSBuildToVersion = map[string]string{
 // macOSVersion derives a BARE version like "26.6" from a build like "25G76".
 //
 // Bare on purpose: os_guess already holds "macOS" and the reader composes the
-// two. Returning "macOS 26.6" here is how earlier work ended up rendering
-// "macOS macOS 26.5".
+// two. Returning "macOS 26.6" here renders as "macOS macOS 26.6" at the call
+// site, which is how this gets noticed.
 //
 // The letter is the minor release counted from A — 25**G**76 → Darwin 25,
 // minor 6 → macOS 26.6, verified against a Mac reporting 25G76 on macOS 26.6.1.

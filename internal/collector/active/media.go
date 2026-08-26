@@ -12,8 +12,8 @@ import (
 	"howett.net/plist"
 )
 
-// Media-device HTTP identity probes, ported from earlier work (AirPlayProbe /
-// GoogleCastProbe). Both are unauthenticated, read-only HTTP GETs against a
+// Media-device HTTP identity probes: AirPlay and Google Cast.
+// Both are unauthenticated, read-only HTTP GETs against a
 // well-known local port and yield an exact model + name — the strongest device
 // tell short of a login. SPAN-free: a direct connection to the host.
 

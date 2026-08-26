@@ -12,7 +12,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector/passive"
 )
 
-// mDNS service-type catalog — ported from the earlier work MDNSActiveStimulus list.
+// mDNS service-type catalog — the service types worth asking a host about.
 // Each is a DNS-SD PTR question; a device that speaks the service answers with a
 // PTR (and usually SRV/TXT/A), which reveals its class, model, and name. This is
 // how Fire TV / Apple TV / Chromecast / Ring / Echo etc. announce themselves —

@@ -28,7 +28,7 @@ const (
 // classifies the failure timing. Returns "" when the result is inconclusive
 // (e.g. the "closed" port unexpectedly answered, or the probe couldn't run).
 //
-// Timing thresholds mirror earlier work's TCPBehaviorProbe: a sub-100ms failure is
+// Timing thresholds: a sub-100ms failure is
 // an immediate RST; a failure that takes most of the connect timeout is a silent
 // drop; in between is consistent with a forwarded ICMP unreachable.
 func probeTCPBehavior(ctx context.Context, ip string, connectTimeout time.Duration, localIP netip.Addr, lim *limiter) string {

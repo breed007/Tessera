@@ -235,6 +235,19 @@ internal/app/          daemon wiring & lifecycle
 configs/               example configuration
 ```
 
+## Contributing
+
+Bug reports and detection improvements are welcome — especially *"I own device
+X and Tessera calls it the wrong thing"*, which is the most useful issue this
+project can receive.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Tessera holds a stricter line
+than most projects on what counts as knowing something: **absence is never a
+fact**, refuse rather than guess, and confidence is a claim about evidence
+rather than a lever for winning arguments. That document explains why.
+
+Security issues: please report privately — see [SECURITY.md](SECURITY.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// Generic inference (ported in spirit from earlier work's GenericInference): a
-// last-pass layer that derives a Hardware/Device class and Operating System for
+// Generic inference: a last-pass layer that derives a device class and an
+// operating system for
 // hosts the high-confidence collectors (UniFi, SNMP, SSDP, Fingerbank) left
 // unclassified. It combines several weak-but-cheap signals — open ports, service
 // banners, OUI vendor, hostname, DHCP vendor-class (option 60), and the TCP

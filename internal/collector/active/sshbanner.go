@@ -2,7 +2,7 @@ package active
 
 import "strings"
 
-// Linux distribution and release from an SSH banner (ported from earlier work).
+// Linux distribution and release from an SSH banner.
 //
 // Tessera already grabs this banner and already reduces it, in the inference
 // layer, to the single word "Linux" — throwing away a release the server stated

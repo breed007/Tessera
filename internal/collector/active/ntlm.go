@@ -15,18 +15,18 @@ import (
 	"unicode/utf16"
 )
 
-// Windows identity from an NTLMSSP CHALLENGE (ported from earlier work).
+// Windows identity from an NTLMSSP CHALLENGE.
 //
 // Windows answers an unauthenticated NTLM negotiation with a CHALLENGE message
 // that states its own OS major.minor.build, plus its NetBIOS and DNS names. No
 // credentials are sent or needed: we stop at the CHALLENGE and never attempt an
 // AUTHENTICATE, so this reads a greeting rather than trying a login.
 //
-// TWO THINGS EARLIER WORK LEARNED THE HARD WAY, both encoded below.
+// TWO THINGS LEARNED THE HARD WAY, both encoded below.
 //
 //  1. THE BUILD IS USUALLY IN THE VERSION FIELD AT OFFSET 48, not in the
-//     MsvAvOsVersion AvPair. Their parser read only the AvPair, and both live
-//     Windows 11 hosts measured on 2026-08-14 omitted it entirely while sending
+//     MsvAvOsVersion AvPair. Reading only the AvPair loses it: both live
+//     Windows 11 hosts measured on 2026-08-14 omitted that AvPair while sending
 //     `10.0 build 26100` at offset 48. The exact build was on the wire in every
 //     response and discarded.
 //
@@ -145,8 +145,8 @@ func parseNTLMChallenge(d []byte) *ntlmResult {
 	}
 
 	// Version field at offset 48 — present ONLY when the flags say so. This is
-	// the read that was missing in earlier work, and it is the one that fires on
-	// real hardware; MsvAvOsVersion above is the rarer, more explicit statement
+	// the read that is easy to miss, and it is the one that fires on real
+	// hardware; MsvAvOsVersion above is the rarer, more explicit statement
 	// and keeps precedence when both are present.
 	flags := binary.LittleEndian.Uint32(d[20:])
 	if !haveVersion && flags&ntlmNegotiateVersion != 0 && len(d) >= 56 {

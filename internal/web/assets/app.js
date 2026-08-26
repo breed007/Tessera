@@ -707,8 +707,8 @@ const iconId = (url) => String(url || "").split("/").pop();
 // iconStyle builds the mask + fill style: a brand color when the icon is a known
 // logo, otherwise the caller's theme fallback (e.g. accent).
 const iconStyle = (url, fallback) => `--i:url('${esc(url)}');background-color:${BRAND_COLORS[iconId(url)] || fallback}`;
-// confBadge maps a 0–100 confidence to a high/medium/low badge (earlier work model:
-// a strong signal is high, ≥2 agreeing weak signals are medium, a lone hint is low).
+// confBadge maps a 0–100 confidence to a high/medium/low badge: a strong signal
+// is high, ≥2 agreeing weak signals are medium, a lone hint is low.
 function confLevel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
 function confBadge(conf) {
   if (!conf) return "";

@@ -17,8 +17,8 @@ func readProcNetARP() (string, error) {
 // arpTable returns the kernel's current IP→MAC table (normalized). After the
 // prober has touched a local-subnet host (ICMP/TCP), the kernel resolves and
 // caches its MAC; harvesting the cache gives us the L2 binding without ever
-// sending a raw ARP frame ourselves (§4.2: read-only, no raw sockets). This
-// mirrors earlier work's ARPResolver approach (read the table, don't raw-send).
+// sending a raw ARP frame ourselves (§4.2: read-only, no raw sockets) — read
+// the table the kernel already keeps, rather than putting frames on the wire.
 func arpTable() map[string]string {
 	switch runtime.GOOS {
 	case "linux":

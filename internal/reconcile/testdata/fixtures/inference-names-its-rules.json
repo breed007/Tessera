@@ -1,0 +1,23 @@
+{
+  "name": "inference-names-its-rules",
+  "description": "An inferred classification records which rules produced it.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "Two independent signal categories agree — a camera vendor and an RTSP port — so the class is inferred at the two-category confidence, and BOTH rules are recorded. That list is the difference between 'my doorbell is misidentified' and 'the vendor:camera-maker rule fires before anything more specific can'. The MAC is in the RFC 7042 documentation range because its locally-administered bit is clear: a randomized MAC has its vendor discarded by design (§6), which would silently disable the vendor half of this test.",
+  "observations": [
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "ip_binding", "value": "10.10.20.51", "confidence": 95},
+    {"offset_seconds": 1, "source": "passive_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "oui_vendor", "value": "Reolink", "confidence": 90},
+    {"offset_seconds": 2, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.20.51", "attribute": "open_port", "value": "tcp/554", "confidence": 85}
+  ],
+  "expect": {
+    "hosts": [
+      {
+        "stable_id": "mac:00:00:5e:00:53:01",
+        "device_class": "camera",
+        "device_class_by": "inferred",
+        "device_class_rules": "port:rtsp,vendor:camera-maker",
+        "confidence": "60"
+      }
+    ]
+  }
+}

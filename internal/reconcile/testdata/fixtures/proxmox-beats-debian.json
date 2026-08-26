@@ -5,7 +5,7 @@
   "redacted": false,
   "note": "Both statements are true — every Proxmox host is a Debian host — and which one won used to vary per scan across identical machines. The specific answer must win deterministically, and its own version must travel with it rather than Debian's.",
   "observations": [
-    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:03", "attribute": "ip_binding", "value": "10.10.0.10", "confidence": 95},
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "ip_binding", "value": "10.10.0.10", "confidence": 95},
     {"offset_seconds": 1, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.0.10", "attribute": "os_guess", "value": "Debian Linux", "confidence": 80},
     {"offset_seconds": 2, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.0.10", "attribute": "os_version", "value": "13", "confidence": 80},
     {"offset_seconds": 3, "source": "active_proxmox_ve", "subject_type": "ipv4", "subject": "10.10.0.10", "attribute": "os_guess", "value": "Proxmox VE", "confidence": 90},
@@ -14,7 +14,7 @@
   ],
   "expect": {
     "hosts": [
-      {"stable_id": "mac:aa:bb:cc:00:00:03", "os_guess": "Proxmox VE", "os_version": "9.2.5", "device_class": "server"}
+      {"stable_id": "mac:00:00:5e:00:53:01", "os_guess": "Proxmox VE", "os_version": "9.2.5", "device_class": "server"}
     ]
   }
 }

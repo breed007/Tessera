@@ -202,7 +202,7 @@ The recipe, as documentation, derived from the five probes added in 1.0.1:
 
 *Verify:* **written, not verified.** Every factual claim was checked against the tree (file sizes, test names, confidence constants, the ten insertion points), and one number was wrong and corrected. But no contributor has used it to add a detection, so it documents a path rather than a tested one. The document says so in its own closing section.
 
-### M5 — Let the engine explain its own decisions · *medium*
+### M5 — Let the engine explain its own decisions · *medium* · **shipped**
 
 - Persist the **matched rule**, not just the winning source, for inference-derived
   classifications.
@@ -216,8 +216,7 @@ doorbell rule is reached*" — the second is a patch, the first is a bug report.
 It is also the prerequisite for the correction feedback loop, which is
 **deliberately not in this release** (§3).
 
-*Verify:* every inference-derived class in `demo -full` reports the rule that
-produced it.
+*Verify:* done, and the verification found a defect. Every inferred class in `demo -full` now reports its rules — but the first run showed only one host inferring anything, because the demo seeded an explicit class for nearly everything, and the one rule recorded was thinner than expected. Both traced to the same cause: the synthetic MACs used `aa:bb:cc`, whose locally-administered bit is set, so all 28 interfaces read as randomized and every vendor was discarded by §6. Remapped to the RFC 7042 documentation range; vendor rules now fire, and a `inference-names-its-rules` fixture pins the two-category result.
 
 ---
 

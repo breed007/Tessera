@@ -5,14 +5,14 @@
   "redacted": false,
   "note": "The guard that keeps a release derived for one family from being printed against another. Here a controller fingerprint outranks the media probe's own OS claim, so the host reads Windows — and the AirPlay-derived 26.6 must NOT follow it. Dropping the version is the honest outcome; 'Windows 26.6' would read as a fact and is not one. This fixture fails loudly if that guard is ever removed.",
   "observations": [
-    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:04", "attribute": "ip_binding", "value": "10.10.0.40", "confidence": 95},
-    {"offset_seconds": 1, "source": "active_media", "subject_type": "mac", "subject": "aa:bb:cc:00:00:04", "attribute": "os_version", "value": "26.6", "confidence": 88},
-    {"offset_seconds": 2, "source": "active_media", "subject_type": "mac", "subject": "aa:bb:cc:00:00:04", "attribute": "os_guess", "value": "macOS", "confidence": 76},
-    {"offset_seconds": 3, "source": "unifi", "subject_type": "mac", "subject": "aa:bb:cc:00:00:04", "attribute": "os_guess", "value": "Windows", "confidence": 95}
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "ip_binding", "value": "10.10.0.40", "confidence": 95},
+    {"offset_seconds": 1, "source": "active_media", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "os_version", "value": "26.6", "confidence": 88},
+    {"offset_seconds": 2, "source": "active_media", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "os_guess", "value": "macOS", "confidence": 76},
+    {"offset_seconds": 3, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "os_guess", "value": "Windows", "confidence": 95}
   ],
   "expect": {
     "hosts": [
-      {"stable_id": "mac:aa:bb:cc:00:00:04", "os_guess": "Windows", "os_version": ""}
+      {"stable_id": "mac:00:00:5e:00:53:01", "os_guess": "Windows", "os_version": ""}
     ]
   }
 }

@@ -526,10 +526,12 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			// added today corrects every stored classification on the next
 			// reconcile, with no migration.
 			host.DeviceClass = deviceclass.Normalize(s.obs.Value)
+			host.DeviceClassBy = string(s.obs.Source)
 			host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
 		}
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrOSGuess], e.precedence["os_guess"]); ok {
 			host.OSGuess = s.obs.Value
+			host.OSGuessBy = string(s.obs.Source)
 			if host.Confidence == 0 {
 				host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
 			}
@@ -558,12 +560,19 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			})
 			if host.DeviceClass == "" && res.deviceClass != "" {
 				host.DeviceClass = deviceclass.Normalize(res.deviceClass)
+				// Record the rules, not just the source. "inferred" alone says
+				// nothing a contributor can act on; the rule names are what an
+				// issue quotes and what a fix greps for.
+				host.DeviceClassBy = string(observation.SourceInferred)
+				host.DeviceClassRules = res.deviceRules
 				if host.Confidence == 0 {
 					host.Confidence = res.deviceConf
 				}
 			}
 			if host.OSGuess == "" && res.osGuess != "" {
 				host.OSGuess = res.osGuess
+				host.OSGuessBy = string(observation.SourceInferred)
+				host.OSGuessRules = res.osRules
 				if host.Confidence == 0 {
 					host.Confidence = res.osConf
 				}

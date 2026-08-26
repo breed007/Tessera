@@ -36,6 +36,9 @@ type inferResult struct {
 	osGuess     string
 	deviceConf  int
 	osConf      int
+	// The rules behind each answer, so the engine can record why.
+	deviceRules []string
+	osRules     []string
 }
 
 // signal categories — confidence scales with how many DISTINCT categories agree.
@@ -48,17 +51,27 @@ const (
 	catTCP        = "tcp"
 )
 
-// tally accumulates the votes for one candidate value plus the set of distinct
-// signal categories that contributed — the provenance that drives confidence.
+// tally accumulates the votes for one candidate value: the weight, the set of
+// distinct signal categories that contributed (the provenance that drives
+// confidence), and WHICH RULES voted for it.
+//
+// The rule list is what makes a wrong answer actionable. Without it the engine
+// can say a device was inferred to be a camera but not why, and "my doorbell is
+// misidentified" is a bug report. With it the answer is "the camera-vendor rule
+// fired before anything more specific could" — which is a patch.
 type tally struct {
 	weight int
 	cats   map[string]bool
+	rules  []string
 }
 
 // voter collects weighted, provenance-tagged votes for a set of candidates.
 type voter map[string]*tally
 
-func (v voter) add(candidate, category string, weight int) {
+// add records one rule's vote. rule is a stable identifier of the form
+// "<category>:<name>" — stable because it is what an issue will quote and what a
+// contributor will grep for.
+func (v voter) add(candidate, category, rule string, weight int) {
 	if candidate == "" {
 		return
 	}
@@ -69,11 +82,13 @@ func (v voter) add(candidate, category string, weight int) {
 	}
 	t.weight += weight
 	t.cats[category] = true
+	t.rules = append(t.rules, rule)
 }
 
 // winner returns the highest-weighted candidate (deterministic tie-break by
-// name) and its confidence, derived from the count of distinct categories.
-func (v voter) winner() (string, int) {
+// name), its confidence derived from the count of distinct categories, and the
+// rules that produced it.
+func (v voter) winner() (string, int, []string) {
 	keys := make([]string, 0, len(v))
 	for k := range v {
 		keys = append(keys, k)
@@ -86,9 +101,9 @@ func (v voter) winner() (string, int) {
 		}
 	}
 	if best == "" {
-		return "", 0
+		return "", 0, nil
 	}
-	return best, voteConfidence(len(v[best].cats), v[best].weight)
+	return best, voteConfidence(len(v[best].cats), v[best].weight), v[best].rules
 }
 
 // inferIdentity votes a device class and OS from the available weak signals.
@@ -110,40 +125,40 @@ func inferIdentity(in inferInput) inferResult {
 		return false
 	}
 	if has(9100, 515, 631) {
-		dev.add("printer", catPort, 2)
+		dev.add("printer", catPort, "port:printing", 2)
 	}
 	if has(554, 8554, 37777) {
-		dev.add("camera", catPort, 1)
+		dev.add("camera", catPort, "port:rtsp", 1)
 	}
 	if has(32400) {
-		dev.add("server", catPort, 2)
+		dev.add("server", catPort, "port:plex", 2)
 	}
 	if has(445, 139) {
-		os.add("Windows", catPort, 2)
-		dev.add("computer", catPort, 1)
+		os.add("Windows", catPort, "port:smb", 2)
+		dev.add("computer", catPort, "port:smb", 1)
 	}
 	if has(3389) {
-		os.add("Windows", catPort, 2)
+		os.add("Windows", catPort, "port:rdp", 2)
 	}
 	if has(22) {
-		os.add("Linux / Unix", catPort, 1)
-		dev.add("computer", catPort, 1)
+		os.add("Linux / Unix", catPort, "port:ssh", 1)
+		dev.add("computer", catPort, "port:ssh", 1)
 	}
 	if has(62078) {
-		dev.add("mobile device", catPort, 2)
-		os.add("iOS", catPort, 2)
+		dev.add("mobile device", catPort, "port:lockdownd", 2)
+		os.add("iOS", catPort, "port:lockdownd", 2)
 	}
 	if has(1883, 8883, 5683) {
-		dev.add("IoT device", catPort, 1)
+		dev.add("IoT device", catPort, "port:mqtt-coap", 1)
 	}
 	if has(2049, 111, 5000, 5001) {
-		dev.add("NAS", catPort, 1)
+		dev.add("NAS", catPort, "port:nfs-dsm", 1)
 	}
 	if has(5060, 5061) {
-		dev.add("VoIP device", catPort, 1)
+		dev.add("VoIP device", catPort, "port:sip", 1)
 	}
 	if has(53) && has(80, 443) {
-		dev.add("router / gateway", catPort, 1)
+		dev.add("router / gateway", catPort, "port:dns-plus-web", 1)
 	}
 
 	// ── OUI vendor ──────────────────────────────────────────────────────────
@@ -151,34 +166,34 @@ func inferIdentity(in inferInput) inferResult {
 	h := normalizeHost(in.hostname)
 	switch {
 	case containsAny(v, "ubiquiti", "unifi"):
-		dev.add("network gear", catVendor, 2)
+		dev.add("network gear", catVendor, "vendor:ubiquiti", 2)
 	case containsAny(v, "raspberry"):
-		dev.add("computer", catVendor, 2)
-		os.add("Linux", catVendor, 2)
+		dev.add("computer", catVendor, "vendor:raspberry-pi", 2)
+		os.add("Linux", catVendor, "vendor:raspberry-pi", 2)
 	case containsAny(v, "apple"):
 		// Apple OUI alone is a weak OS hint; the family resolver below sharpens it
 		// into a device class when the hostname/services give a model cue.
 		applyAppleFamily(dev, os, h, catVendor)
 	case containsAny(v, "espressif", "tuya", "shelly", "sonoff", "tasmota"):
-		dev.add("IoT device", catVendor, 2)
+		dev.add("IoT device", catVendor, "vendor:iot-chipset", 2)
 	case containsAny(v, "ring", "amcrest", "hikvision", "dahua", "axis comm", "reolink", "wyze", "eufy", "ezviz", "lorex", "nest labs", "google nest"):
-		dev.add("camera", catVendor, 2)
+		dev.add("camera", catVendor, "vendor:camera-maker", 2)
 	case containsAny(v, "sonos"):
-		dev.add("speaker", catVendor, 2)
+		dev.add("speaker", catVendor, "vendor:sonos", 2)
 	case containsAny(v, "synology", "qnap"):
-		dev.add("NAS", catVendor, 2)
+		dev.add("NAS", catVendor, "vendor:nas-maker", 2)
 	case containsAny(v, "roku", "nvidia", "tcl", "vizio"):
-		dev.add("media / TV device", catVendor, 2)
+		dev.add("media / TV device", catVendor, "vendor:tv-maker", 2)
 	case containsAny(v, "amazon"):
-		dev.add("media / TV device", catVendor, 1) // Fire TV / Echo — ambiguous, weak
+		dev.add("media / TV device", catVendor, "vendor:amazon", 1) // Fire TV / Echo — ambiguous, weak
 	case containsAny(v, "google"):
-		dev.add("media / TV device", catVendor, 1) // Chromecast / Home — ambiguous, weak
+		dev.add("media / TV device", catVendor, "vendor:google", 1) // Chromecast / Home — ambiguous, weak
 	case containsAny(v, "hewlett", "epson", "canon", "brother", "lexmark"):
-		dev.add("printer", catVendor, 2)
+		dev.add("printer", catVendor, "vendor:printer-maker", 2)
 	case containsAny(v, "signify", "philips", "wiz", "lifx", "texas instruments"):
-		dev.add("IoT device", catVendor, 1)
+		dev.add("IoT device", catVendor, "vendor:lighting", 1)
 	case containsAny(v, "dell", "lenovo", "asustek", "gigabyte", "micro-star", "intel corp"):
-		dev.add("computer", catVendor, 1)
+		dev.add("computer", catVendor, "vendor:pc-maker", 1)
 	}
 
 	// ── hostname ────────────────────────────────────────────────────────────
@@ -187,29 +202,29 @@ func inferIdentity(in inferInput) inferResult {
 	// Floodlight", "esp32-node-01" and "studiombp14" all resolve.
 	switch {
 	case h.joinedHas("iphone", "ipad", "ipod"):
-		dev.add("mobile device", catHostname, 2)
-		os.add("iOS", catHostname, 2)
+		dev.add("mobile device", catHostname, "hostname:apple-mobile", 2)
+		os.add("iOS", catHostname, "hostname:apple-mobile", 2)
 	case h.joinedHas("appletv", "homepod", "macbook", "mbp", "imac", "macmini", "macpro"):
 		applyAppleFamily(dev, os, h, catHostname)
 	case h.joinedHas("android", "galaxy", "pixel", "oneplus"):
-		dev.add("mobile device", catHostname, 2)
-		os.add("Android", catHostname, 2)
+		dev.add("mobile device", catHostname, "hostname:android", 2)
+		os.add("Android", catHostname, "hostname:android", 2)
 	case h.joinedHas("desktop", "win") || h.hasTok("pc"):
-		os.add("Windows", catHostname, 1)
-		dev.add("computer", catHostname, 1)
+		os.add("Windows", catHostname, "hostname:windows", 1)
+		dev.add("computer", catHostname, "hostname:windows", 1)
 	case h.joinedHas("printer", "laserjet", "officejet", "envy"):
-		dev.add("printer", catHostname, 1)
+		dev.add("printer", catHostname, "hostname:printer", 1)
 	case h.joinedHas("camera", "doorbell", "floodlight", "ring", "nestcam", "wyze"):
-		dev.add("camera", catHostname, 1)
+		dev.add("camera", catHostname, "hostname:camera", 1)
 	case h.joinedHas("roku", "firetv", "chromecast", "shield") || h.hasTok("tv"):
-		dev.add("media / TV device", catHostname, 1)
+		dev.add("media / TV device", catHostname, "hostname:media", 1)
 	case h.joinedHas("synology", "qnap", "truenas", "nas"):
-		dev.add("NAS", catHostname, 1)
+		dev.add("NAS", catHostname, "hostname:nas", 1)
 	case h.joinedHas("raspberry", "raspberrypi", "rpi"):
-		dev.add("computer", catHostname, 1)
-		os.add("Linux", catHostname, 1)
+		dev.add("computer", catHostname, "hostname:raspberry-pi", 1)
+		os.add("Linux", catHostname, "hostname:raspberry-pi", 1)
 	case h.joinedHas("esp32", "esp8266", "espressif", "shelly", "sonoff", "tasmota"):
-		dev.add("IoT device", catHostname, 2)
+		dev.add("IoT device", catHostname, "hostname:esp-iot", 2)
 	}
 
 	// ── DHCP vendor-class (option 60) ─────────────────────────────────────────
@@ -223,16 +238,16 @@ func inferIdentity(in inferInput) inferResult {
 		lb := strings.ToLower(b)
 		switch {
 		case containsAny(lb, "ubuntu", "debian", "raspbian"):
-			os.add("Linux", catBanner, 1)
+			os.add("Linux", catBanner, "banner:linux-distro", 1)
 		case containsAny(lb, "microsoft", "iis", "win64", "win32"):
-			os.add("Windows", catBanner, 1)
+			os.add("Windows", catBanner, "banner:microsoft", 1)
 		case containsAny(lb, "openwrt"):
-			os.add("Linux (OpenWrt)", catBanner, 1)
-			dev.add("router / gateway", catBanner, 1)
+			os.add("Linux (OpenWrt)", catBanner, "banner:openwrt", 1)
+			dev.add("router / gateway", catBanner, "banner:openwrt", 1)
 		case containsAny(lb, "mikrotik", "routeros"):
-			dev.add("router / gateway", catBanner, 1)
+			dev.add("router / gateway", catBanner, "banner:routeros", 1)
 		case containsAny(lb, "darwin"):
-			os.add("macOS", catBanner, 1)
+			os.add("macOS", catBanner, "banner:darwin", 1)
 		}
 	}
 
@@ -252,16 +267,16 @@ func inferIdentity(in inferInput) inferResult {
 				keys = append(keys, k)
 			}
 			sort.Strings(keys)
-			os.add(keys[0], catTCP, 1)
+			os.add(keys[0], catTCP, "tcp:rst-nudge", 1)
 		}
 	}
 
 	var res inferResult
-	if c, conf := dev.winner(); c != "" {
-		res.deviceClass, res.deviceConf = c, conf
+	if c, conf, rules := dev.winner(); c != "" {
+		res.deviceClass, res.deviceConf, res.deviceRules = c, conf, rules
 	}
-	if c, conf := os.winner(); c != "" {
-		res.osGuess, res.osConf = c, conf
+	if c, conf, rules := os.winner(); c != "" {
+		res.osGuess, res.osConf, res.osRules = c, conf, rules
 	}
 	return res
 }
@@ -272,19 +287,19 @@ func inferIdentity(in inferInput) inferResult {
 func applyAppleFamily(dev, os voter, h hostName, cat string) {
 	switch {
 	case h.joinedHas("appletv"):
-		dev.add("media / TV device", cat, 2)
-		os.add("tvOS", cat, 2)
+		dev.add("media / TV device", cat, "apple:tv", 2)
+		os.add("tvOS", cat, "apple:tv", 2)
 	case h.joinedHas("homepod"):
-		dev.add("speaker", cat, 2)
+		dev.add("speaker", cat, "apple:homepod", 2)
 	case h.joinedHas("iphone", "ipad", "ipod"):
-		dev.add("mobile device", cat, 2)
-		os.add("iOS", cat, 2)
+		dev.add("mobile device", cat, "apple:mobile", 2)
+		os.add("iOS", cat, "apple:mobile", 2)
 	case h.joinedHas("macbook", "mbp", "imac", "macmini", "macpro") || h.hasTok("mac"):
-		dev.add("computer", cat, 2)
-		os.add("macOS", cat, 2)
+		dev.add("computer", cat, "apple:mac", 2)
+		os.add("macOS", cat, "apple:mac", 2)
 	default:
 		// Apple OUI with no model cue: weak OS hint only.
-		os.add("macOS / iOS", cat, 1)
+		os.add("macOS / iOS", cat, "apple:unknown-model", 1)
 	}
 }
 
@@ -297,35 +312,35 @@ func classifyDHCPVendor(dev, os voter, vendorClass string) {
 	}
 	switch {
 	case containsAny(s, "android"):
-		dev.add("mobile device", catDHCPVendor, 2)
-		os.add("Android", catDHCPVendor, 2)
+		dev.add("mobile device", catDHCPVendor, "dhcp:android", 2)
+		os.add("Android", catDHCPVendor, "dhcp:android", 2)
 	case containsAny(s, "msft"):
-		os.add("Windows", catDHCPVendor, 2)
-		dev.add("computer", catDHCPVendor, 1)
+		os.add("Windows", catDHCPVendor, "dhcp:msft", 2)
+		dev.add("computer", catDHCPVendor, "dhcp:msft", 1)
 	case containsAny(s, "dhcpcd"):
-		os.add("Linux", catDHCPVendor, 1)
+		os.add("Linux", catDHCPVendor, "dhcp:dhcpcd", 1)
 	case containsAny(s, "udhcp"):
 		// BusyBox udhcp — overwhelmingly embedded Linux.
-		os.add("Linux", catDHCPVendor, 1)
-		dev.add("IoT device", catDHCPVendor, 1)
+		os.add("Linux", catDHCPVendor, "dhcp:udhcp-busybox", 1)
+		dev.add("IoT device", catDHCPVendor, "dhcp:udhcp-busybox", 1)
 	case containsAny(s, "esp", "espressif"):
-		dev.add("IoT device", catDHCPVendor, 2)
+		dev.add("IoT device", catDHCPVendor, "dhcp:espressif", 2)
 	case containsAny(s, "ring"):
-		dev.add("camera", catDHCPVendor, 2)
+		dev.add("camera", catDHCPVendor, "dhcp:ring", 2)
 	case containsAny(s, "roku"):
-		dev.add("media / TV device", catDHCPVendor, 2)
+		dev.add("media / TV device", catDHCPVendor, "dhcp:roku", 2)
 	case containsAny(s, "amazon", "fireos", "fire os"):
-		dev.add("media / TV device", catDHCPVendor, 1)
+		dev.add("media / TV device", catDHCPVendor, "dhcp:amazon", 1)
 	case containsAny(s, "google", "chromecast"):
-		dev.add("media / TV device", catDHCPVendor, 1)
+		dev.add("media / TV device", catDHCPVendor, "dhcp:google", 1)
 	case containsAny(s, "hue", "philips"):
-		dev.add("IoT device", catDHCPVendor, 2)
+		dev.add("IoT device", catDHCPVendor, "dhcp:philips-hue", 2)
 	case containsAny(s, "sonos"):
-		dev.add("speaker", catDHCPVendor, 2)
+		dev.add("speaker", catDHCPVendor, "dhcp:sonos", 2)
 	case containsAny(s, "ubnt", "ubiquiti"):
-		dev.add("network gear", catDHCPVendor, 2)
+		dev.add("network gear", catDHCPVendor, "dhcp:ubiquiti", 2)
 	case containsAny(s, "hewlett", "hp "):
-		dev.add("printer", catDHCPVendor, 1)
+		dev.add("printer", catDHCPVendor, "dhcp:hp-printer", 1)
 	}
 }
 

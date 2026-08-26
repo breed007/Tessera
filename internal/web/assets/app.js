@@ -752,6 +752,45 @@ function ipSortKey(ip) {
   return ip;
 }
 
+// identifiedBy renders how a classification was decided: the source that won,
+// and — when that was the inference layer — the rules that voted for it.
+//
+// The rules are the point. "inferred" tells an operator nothing they can act on;
+// "vendor:camera-maker" tells them which rule to argue with, and gives a bug
+// report something to quote.
+function identifiedBy(source, rules) {
+  if (!source) return "";
+  const label = SOURCE_LABELS[source] || source;
+  if (rules && rules.length) {
+    return `<div class="ident-by">via <span class="mono">${esc(label)}</span> — ` +
+      rules.map((r) => `<span class="rule-chip mono">${esc(r)}</span>`).join(" ") + `</div>`;
+  }
+  return `<div class="ident-by">via <span class="mono">${esc(label)}</span></div>`;
+}
+
+// Human-readable names for observation sources, so the identification trail
+// reads as evidence rather than as enum values.
+const SOURCE_LABELS = {
+  active_ntlm: "NTLM challenge (SMB/RDP)",
+  active_proxmox_ve: "Proxmox VE login page",
+  active_esphome: "ESPHome /events",
+  active_media: "AirPlay / Cast probe",
+  active_mdns: "mDNS query",
+  active_snmp: "SNMP",
+  active_tcp: "TCP probe / banner",
+  passive_mdns: "mDNS (passive)",
+  passive_dhcp: "DHCP (passive)",
+  passive_ssdp: "SSDP",
+  passive_arp: "ARP",
+  unifi: "UniFi controller",
+  proxmox: "Proxmox API",
+  fingerbank: "Fingerbank",
+  dhcp_leases: "DHCP leases",
+  dns: "DNS",
+  inferred: "inference",
+  manual: "you",
+};
+
 // osLabel composes the OS name and its release for display. They are stored and
 // contested separately (a service type says "macOS"; only a direct probe says
 // "26.6"), so every reader joins them here rather than each doing it its own way.
@@ -1332,8 +1371,8 @@ async function openHost(id) {
     </div>
     ${actions}
     <dl class="kv">
-      <dt>Hardware</dt><dd>${hardware}</dd>
-      <dt>Operating System</dt><dd>${esc(osLabel(h) || "—")} ${h.os_guess ? confBadge(h.confidence) : ""}</dd>
+      <dt>Hardware</dt><dd>${hardware}${identifiedBy(h.device_class_by, h.device_class_rules)}</dd>
+      <dt>Operating System</dt><dd>${esc(osLabel(h) || "—")} ${h.os_guess ? confBadge(h.confidence) : ""}${identifiedBy(h.os_guess_by, h.os_guess_rules)}</dd>
       ${h.firmware ? `<dt>Firmware</dt><dd class="mono">${esc(h.firmware)}</dd>` : ""}
       ${(h.tags || []).length ? `<dt>Tags</dt><dd><div class="tags">${tagChips(h.tags, false)}</div></dd>` : ""}
       <dt>Expected</dt><dd>${expectedPill(h.is_expected)}</dd>

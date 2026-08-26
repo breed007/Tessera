@@ -1,0 +1,23 @@
+{
+  "name": "inference-fills-gaps-only",
+  "description": "Inference classifies an unclassified host, and never overrides a collector.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "Two hosts. The first has only weak signals — a camera vendor and RTSP — so inference supplies the class. The second carries the same weak signals PLUS an authoritative classification that disagrees; the collector's answer must survive. That gap-fill property is what lets inference reach the high confidence band safely (ARCHITECTURE.md, §8), so it is worth a standing test.",
+  "observations": [
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:06", "attribute": "ip_binding", "value": "10.10.20.21", "confidence": 95},
+    {"offset_seconds": 1, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:06", "attribute": "oui_vendor", "value": "Reolink", "confidence": 90},
+    {"offset_seconds": 2, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.20.21", "attribute": "open_port", "value": "tcp/554", "confidence": 85},
+
+    {"offset_seconds": 3, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:07", "attribute": "ip_binding", "value": "10.10.20.22", "confidence": 95},
+    {"offset_seconds": 4, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:07", "attribute": "oui_vendor", "value": "Reolink", "confidence": 90},
+    {"offset_seconds": 5, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.20.22", "attribute": "open_port", "value": "tcp/554", "confidence": 85},
+    {"offset_seconds": 6, "source": "active_mdns", "subject_type": "mac", "subject": "aa:bb:cc:00:00:07", "attribute": "device_class", "value": "NAS", "confidence": 55}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:aa:bb:cc:00:00:06", "device_class": "camera"},
+      {"stable_id": "mac:aa:bb:cc:00:00:07", "device_class": "NAS"}
+    ]
+  }
+}

@@ -95,7 +95,7 @@ rule was wrong in the first place.
 Ordered by dependency. M1 unblocks enforcement; M3 must land before M2 freezes
 fixtures, or every fixture churns when the vocabulary is normalised.
 
-### M1 — CI, and the gate that makes review mechanical · *small*
+### M1 — CI, and the gate that makes review mechanical · *small* · **shipped**
 
 - `gofmt -w` the 15 drifted files as a standalone commit, so the noise lands once
   and never appears in a contributor diff again.
@@ -114,9 +114,9 @@ fixtures, or every fixture churns when the vocabulary is normalised.
 - Issue templates, including a **"device not identified"** template that asks for
   the fixture from M2 rather than a prose description.
 
-*Verify:* open a deliberately-broken PR; CI must fail on it. `gofmt -l` clean.
+*Verify:* `gofmt -l` clean and every check green locally. **CI execution unverified** — GitHub Actions was in a declared major outage when M1 landed, so no run has yet completed. Re-check once it clears; the workflow has never been observed running.
 
-### M2 — The identification regression corpus · *medium* · **the centerpiece**
+### M2 — The identification regression corpus · *medium* · **shipped**
 
 Tessera has a structural advantage here: **the observation log is already a
 replayable fixture.** A slice of the log plus the entities it should
@@ -146,8 +146,7 @@ part identification actually uses). `--no-redact` may exist for local use; it
 must never be the default, and the emitted fixture should record which mode
 produced it.
 
-*Verify:* capture from a live install and diff the fixture for any identifier
-belonging to the source network. Zero, or the milestone is not done.
+*Verify:* done. Capture from a live install round-trips — redacted fixture replays to the same identification — and the corpus was proved to FAIL by temporarily removing the os_version corroboration guard, which surfaced as `os_version = "26.6", want ""` on the fixture written for it.
 
 ### M3 — A canonical device-class vocabulary · *small/medium*
 

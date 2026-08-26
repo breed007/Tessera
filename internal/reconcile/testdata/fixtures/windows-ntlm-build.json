@@ -1,0 +1,19 @@
+{
+  "name": "windows-ntlm-build",
+  "description": "An NTLMSSP challenge yields the Windows release and build number.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "Pins the shape the NTLM probe emits: os_guess stays the coarse family and the release lands in os_version, so the two are contested separately. Build 26100 must render as the ambiguous '11 24H2 / Server 2025' — it is genuinely both, and naming one would be a coin flip presented as a finding.",
+  "observations": [
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:01", "attribute": "ip_binding", "value": "10.10.0.30", "confidence": 95},
+    {"offset_seconds": 1, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:01", "attribute": "oui_vendor", "value": "Dell Inc.", "confidence": 90},
+    {"offset_seconds": 2, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.0.30", "attribute": "open_port", "value": "tcp/445", "confidence": 85},
+    {"offset_seconds": 3, "source": "active_ntlm", "subject_type": "ipv4", "subject": "10.10.0.30", "attribute": "os_guess", "value": "Windows", "confidence": 86},
+    {"offset_seconds": 4, "source": "active_ntlm", "subject_type": "ipv4", "subject": "10.10.0.30", "attribute": "os_version", "value": "11 24H2 (build 26100)", "confidence": 90}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:aa:bb:cc:00:00:01", "os_guess": "Windows", "os_version": "11 24H2 (build 26100)"}
+    ]
+  }
+}

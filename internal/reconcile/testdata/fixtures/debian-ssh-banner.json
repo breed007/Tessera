@@ -1,0 +1,18 @@
+{
+  "name": "debian-ssh-banner",
+  "description": "Debian states its release in the SSH banner; the release reaches the entity.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "The +debNN marker is an explicit statement, not an inference, which is why it carries a reading's confidence. Ubuntu has no equivalent and is inferred from the OpenSSH version instead — see the ubuntu fixture for the case that must refuse.",
+  "observations": [
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:05", "attribute": "ip_binding", "value": "10.10.0.12", "confidence": 95},
+    {"offset_seconds": 1, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.0.12", "attribute": "service_banner", "value": "tcp/22|SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4", "confidence": 75},
+    {"offset_seconds": 2, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.0.12", "attribute": "os_guess", "value": "Debian Linux", "confidence": 80},
+    {"offset_seconds": 3, "source": "active_tcp", "subject_type": "ipv4", "subject": "10.10.0.12", "attribute": "os_version", "value": "13", "confidence": 80}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:aa:bb:cc:00:00:05", "os_guess": "Debian Linux", "os_version": "13"}
+    ]
+  }
+}

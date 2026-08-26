@@ -249,6 +249,10 @@ than most projects on what counts as knowing something: **absence is never a
 fact**, refuse rather than guess, and confidence is a claim about evidence
 rather than a lever for winning arguments. That document explains why.
 
+For a detection specifically, [docs/adding-a-detection.md](docs/adding-a-detection.md)
+is the full recipe — including the port gate that has silently killed two probes,
+and how to test a device the maintainer does not own.
+
 Security issues: please report privately — see [SECURITY.md](SECURITY.md).
 
 ## License

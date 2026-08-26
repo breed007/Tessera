@@ -184,7 +184,7 @@ stored classification on the next reconcile.
 
 *Verify:* done. `TestEmittedClassesAreInTheVocabulary` scans the source and was proved to fail on a planted class; the demo inventory folds to 14 classes with zero case or synonym collisions; and a `vocabulary-normalised` fixture pins the four collision shapes in the corpus.
 
-### M4 — "Adding a detection", written down · *medium*
+### M4 — "Adding a detection", written down · *medium* · **shipped**
 
 The recipe, as documentation, derived from the five probes added in 1.0.1:
 
@@ -200,8 +200,7 @@ The recipe, as documentation, derived from the five probes added in 1.0.1:
   build 26100 is ambiguous and says so; OpenSSH 9.0p1 is omitted because two
   Ubuntu releases shipped it; an unmapped Darwin major returns nothing.
 
-*Verify:* a contributor with no prior context adds a detection using only this
-document. Until that happens the milestone is written, not verified — say so.
+*Verify:* **written, not verified.** Every factual claim was checked against the tree (file sizes, test names, confidence constants, the ten insertion points), and one number was wrong and corrected. But no contributor has used it to add a detection, so it documents a path rather than a tested one. The document says so in its own closing section.
 
 ### M5 — Let the engine explain its own decisions · *medium*
 

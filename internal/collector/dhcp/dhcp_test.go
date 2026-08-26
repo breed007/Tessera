@@ -11,9 +11,9 @@ import (
 
 func TestParseLeaseLine(t *testing.T) {
 	cases := []struct {
-		line             string
-		ok               bool
-		mac, ip, host    string
+		line          string
+		ok            bool
+		mac, ip, host string
 	}{
 		{"1735689600 aa:bb:cc:dd:ee:ff 10.0.0.5 my-laptop 01:aa:bb:cc:dd:ee:ff", true, "aa:bb:cc:dd:ee:ff", "10.0.0.5", "my-laptop"},
 		{"1735689600 AA:BB:CC:11:22:33 10.0.0.6 * *", true, "aa:bb:cc:11:22:33", "10.0.0.6", ""},

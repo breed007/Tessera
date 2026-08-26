@@ -13,7 +13,7 @@ import (
 // that holds it.
 type AddrCell struct {
 	IP       string `json:"ip"`
-	State    string `json:"state"` // active | stale | reserved | free
+	State    string `json:"state"`          // active | stale | reserved | free
 	DHCP     string `json:"dhcp,omitempty"` // reserved | dynamic (DHCP server lease class)
 	Host     string `json:"host,omitempty"`
 	StableID string `json:"stable_id,omitempty"`

@@ -16,15 +16,15 @@ import (
 // SecFinding is one exposed-service / posture observation worth an operator's
 // attention. Severity drives ordering and the badge colour.
 type SecFinding struct {
-	Severity     string `json:"severity"` // high | medium | low
-	Category     string `json:"category"`
-	Title        string `json:"title"`
-	Detail       string `json:"detail"`
-	StableID     string `json:"stable_id"`
-	Host         string `json:"host"`
-	IP           string `json:"ip,omitempty"`
-	Proto        string `json:"proto,omitempty"`
-	Port         int    `json:"port,omitempty"`
+	Severity     string     `json:"severity"` // high | medium | low
+	Category     string     `json:"category"`
+	Title        string     `json:"title"`
+	Detail       string     `json:"detail"`
+	StableID     string     `json:"stable_id"`
+	Host         string     `json:"host"`
+	IP           string     `json:"ip,omitempty"`
+	Proto        string     `json:"proto,omitempty"`
+	Port         int        `json:"port,omitempty"`
 	Note         string     `json:"note,omitempty"`          // operator note when suppressed
 	SuppressedBy string     `json:"suppressed_by,omitempty"` // who acknowledged it
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`    // nil = indefinite

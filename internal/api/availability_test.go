@@ -28,11 +28,11 @@ func TestUptimeRatio(t *testing.T) {
 	}{
 		{"always online", []entity.AvailabilityEvent{ev(true, 48*time.Hour)}, 24 * time.Hour, 1.0},
 		{"always offline", []entity.AvailabilityEvent{ev(false, 48*time.Hour)}, 24 * time.Hour, 0.0},
-		{"down half the window", []entity.AvailabilityEvent{ev(true, 48 * time.Hour), ev(false, 12 * time.Hour)}, 24 * time.Hour, 0.5},
-		{"came up midway", []entity.AvailabilityEvent{ev(false, 48 * time.Hour), ev(true, 6 * time.Hour)}, 24 * time.Hour, 0.25},
+		{"down half the window", []entity.AvailabilityEvent{ev(true, 48*time.Hour), ev(false, 12*time.Hour)}, 24 * time.Hour, 0.5},
+		{"came up midway", []entity.AvailabilityEvent{ev(false, 48*time.Hour), ev(true, 6*time.Hour)}, 24 * time.Hour, 0.25},
 		{"no events", nil, 24 * time.Hour, -1},
 		// History shorter than the window: clamp to first event (online for the whole known period).
-		{"short history online", []entity.AvailabilityEvent{ev(true, 2 * time.Hour)}, 30 * 24 * time.Hour, 1.0},
+		{"short history online", []entity.AvailabilityEvent{ev(true, 2*time.Hour)}, 30 * 24 * time.Hour, 1.0},
 	}
 	for _, c := range cases {
 		got := uptimeRatio(c.events, now.Add(-c.win), now)

@@ -260,7 +260,7 @@ func TestLastSeenBySubject(t *testing.T) {
 		}
 	}
 	rec("aa", observation.SourceUniFi, t0)
-	rec("aa", observation.SourceUniFi, t0.Add(48*time.Hour)) // newest network sighting
+	rec("aa", observation.SourceUniFi, t0.Add(48*time.Hour))   // newest network sighting
 	rec("aa", observation.SourceManual, t0.Add(100*time.Hour)) // manual edit must be excluded
 	rec("bb", observation.SourceManual, t0)                    // manual-only → absent from map
 

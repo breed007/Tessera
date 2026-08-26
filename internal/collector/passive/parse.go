@@ -35,24 +35,24 @@ type emit struct {
 // Confidence levels. ARP/NDP are ground-truth L2 bindings; DHCP is strong;
 // mDNS/SSDP/NetBIOS are softer hints. The reconciler's weighting does the rest.
 const (
-	confARPBinding  = 98
-	confARPLiveness = 95
-	confNDPBinding  = 95
-	confDHCPBinding = 95
-	confDHCPHost    = 85
-	confDHCPFinger  = 90
-	confDHCPVendor  = 85
-	confMDNSHost    = 75
-	confMDNSBinding = 70
+	confARPBinding       = 98
+	confARPLiveness      = 95
+	confNDPBinding       = 95
+	confDHCPBinding      = 95
+	confDHCPHost         = 85
+	confDHCPFinger       = 90
+	confDHCPVendor       = 85
+	confMDNSHost         = 75
+	confMDNSBinding      = 70
 	confMDNSClass        = 55 // device class from an advertised service type (_airplay, _printer, …)
 	confMDNSOS           = 50 // OS inferred from a service type
 	confMDNSModel        = 88 // EXACT model from a TXT model= the device self-reports; outranks vendor fingerprints (e.g. UniFi at 75)
 	confMDNSModelGeneric = 70 // model= recognized only to device family (no exact-name match)
-	confNBNSHost    = 70
-	confNBNSBinding = 65
-	confSSDPClass   = 50
-	confSSDPOS      = 45
-	confSSDPBinding = 60
+	confNBNSHost         = 70
+	confNBNSBinding      = 65
+	confSSDPClass        = 50
+	confSSDPOS           = 45
+	confSSDPBinding      = 60
 )
 
 // Protocols selects which passive parsers are active. A protocol whose flag is

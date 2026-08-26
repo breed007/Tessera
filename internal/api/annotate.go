@@ -18,15 +18,15 @@ const manualConfidence = 100
 // annotateRequest is the body of POST /api/host/annotate. Only the provided
 // fields are written; omitted fields are left untouched.
 type annotateRequest struct {
-	StableID    string  `json:"stable_id"`
-	DisplayName *string `json:"display_name,omitempty"`
-	DeviceClass *string `json:"device_class,omitempty"`
+	StableID    string    `json:"stable_id"`
+	DisplayName *string   `json:"display_name,omitempty"`
+	DeviceClass *string   `json:"device_class,omitempty"`
 	Model       *string   `json:"model,omitempty"`
 	IsExpected  *bool     `json:"is_expected,omitempty"`
 	Ignored     *bool     `json:"ignored,omitempty"`
 	Tags        *[]string `json:"tags,omitempty"`
 	Notes       *string   `json:"notes,omitempty"`
-	Icon        *string `json:"icon,omitempty"` // icon id; "" reverts to auto (§M12)
+	Icon        *string   `json:"icon,omitempty"` // icon id; "" reverts to auto (§M12)
 }
 
 func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {

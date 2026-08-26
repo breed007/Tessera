@@ -53,9 +53,9 @@ type Event struct {
 
 // Config is the alerting configuration (assembled from settings + the secret URL).
 type Config struct {
-	Enabled   bool
-	Kind      string // webhook | slack | discord | ntfy
-	URL       string // destination (webhook/ntfy topic URL); secret-sourced
+	Enabled      bool
+	Kind         string // webhook | slack | discord | ntfy
+	URL          string // destination (webhook/ntfy topic URL); secret-sourced
 	NewDevice    bool
 	Offline      bool
 	Online       bool

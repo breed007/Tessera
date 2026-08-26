@@ -25,8 +25,8 @@ func TestMapGuestVM(t *testing.T) {
 	if e := find(es, observation.AttrHostname, "bc:24:11:aa:bb:cc"); e == nil || e.value != "webserver" {
 		t.Errorf("hostname emit = %+v, want webserver", e)
 	}
-	if e := find(es, observation.AttrDeviceClass, "bc:24:11:aa:bb:cc"); e == nil || e.value != "Virtual Machine" {
-		t.Errorf("class emit = %+v, want Virtual Machine", e)
+	if e := find(es, observation.AttrDeviceClass, "bc:24:11:aa:bb:cc"); e == nil || e.value != "virtual machine" {
+		t.Errorf("class emit = %+v, want virtual machine", e)
 	}
 	if e := find(es, observation.AttrOSGuess, "bc:24:11:aa:bb:cc"); e == nil || e.value != "Linux" {
 		t.Errorf("os emit = %+v, want Linux", e)
@@ -48,7 +48,7 @@ func TestMapGuestCT(t *testing.T) {
 	if e := find(es, observation.AttrHostname, mac); e == nil || e.value != "pihole" {
 		t.Errorf("hostname emit = %+v, want pihole (from config)", e)
 	}
-	if e := find(es, observation.AttrDeviceClass, mac); e == nil || e.value != "Container" {
+	if e := find(es, observation.AttrDeviceClass, mac); e == nil || e.value != "container" {
 		t.Errorf("class emit = %+v, want Container", e)
 	}
 	if e := find(es, observation.AttrOSGuess, mac); e == nil || e.value != "Ubuntu" {

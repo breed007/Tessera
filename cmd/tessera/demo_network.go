@@ -67,13 +67,13 @@ var demoNetwork = []demoDevice{
 
 	// ── virtual guests (the hypervisor's own inventory) ─────────────────────
 	{mac: "aa:bb:cc:10:00:20", ip: "10.10.0.20", vendor: "Proxmox Server Solutions GmbH",
-		hostname: "plex", class: "Container", os: "Debian Linux", osVersion: "13",
+		hostname: "plex", class: "container", os: "Debian Linux", osVersion: "13",
 		ports: []string{"tcp/32400"}},
 	{mac: "aa:bb:cc:10:00:21", ip: "10.10.0.21", vendor: "Proxmox Server Solutions GmbH",
-		hostname: "adguard", class: "Container", os: "Debian Linux", osVersion: "13",
+		hostname: "adguard", class: "container", os: "Debian Linux", osVersion: "13",
 		ports: []string{"tcp/80", "tcp/443"}},
 	{mac: "aa:bb:cc:10:00:22", ip: "10.10.0.22", vendor: "Proxmox Server Solutions GmbH",
-		hostname: "docs", class: "Virtual Machine", os: "Ubuntu Linux", osVersion: "24.04",
+		hostname: "docs", class: "virtual machine", os: "Ubuntu Linux", osVersion: "24.04",
 		ports: []string{"tcp/22", "tcp/80"}},
 
 	// ── workstations — the identification work's headline cases ─────────────
@@ -107,18 +107,18 @@ var demoNetwork = []demoDevice{
 	{mac: "aa:bb:cc:20:00:11", ip: "10.10.20.22", vendor: "Reolink", hostname: "camera-side",
 		class: "camera", ports: []string{"tcp/554", "tcp/80"}},
 	{mac: "aa:bb:cc:20:00:20", ip: "10.10.20.31", vendor: "Espressif Inc.", hostname: "esp32-node-01",
-		class: "garage door controller", os: "ESPHome", ports: []string{"tcp/80"}},
+		class: "IoT device", os: "ESPHome", ports: []string{"tcp/80"}},
 	{mac: "aa:bb:cc:20:00:21", ip: "10.10.20.32", vendor: "Espressif Inc.", hostname: "esp32-node-02",
 		class: "IoT device", os: "ESPHome", ports: []string{"tcp/80"}},
 	{mac: "aa:bb:cc:20:00:30", ip: "10.10.20.41", vendor: "Signify Netherlands B.V.",
 		hostname: "hue-bridge", class: "IoT device", ports: []string{"tcp/80", "tcp/443"}},
 	{mac: "aa:bb:cc:20:00:31", ip: "10.10.20.42", vendor: "ecobee Inc.", hostname: "thermostat",
-		class: "thermostat"},
+		class: "IoT device"},
 
 	// ── mobile — locally-administered MACs, flagged as randomized (§6) ──────
-	{mac: "b2:bb:cc:30:00:01", ip: "10.10.30.11", hostname: "phone", class: "Apple mobile device",
+	{mac: "b2:bb:cc:30:00:01", ip: "10.10.30.11", hostname: "phone", class: "mobile device",
 		os: "iOS", osVersion: "26.1", ports: []string{"tcp/62078"}},
-	{mac: "b2:bb:cc:30:00:02", ip: "10.10.30.12", hostname: "tablet", class: "Apple mobile device",
+	{mac: "b2:bb:cc:30:00:02", ip: "10.10.30.12", hostname: "tablet", class: "mobile device",
 		os: "iPadOS", osVersion: "26.1"},
 }
 

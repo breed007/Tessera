@@ -148,7 +148,7 @@ produced it.
 
 *Verify:* done. Capture from a live install round-trips — redacted fixture replays to the same identification — and the corpus was proved to FAIL by temporarily removing the os_version corroboration guard, which surfaced as `os_version = "26.6", want ""` on the fixture written for it.
 
-### M3 — A canonical device-class vocabulary · *small/medium*
+### M3 — A canonical device-class vocabulary · *small/medium* · **shipped**
 
 - Constants for the vocabulary, and a normaliser applied at the fold step.
 - A test that **fails when any collector emits a class outside the set** — so the
@@ -182,7 +182,7 @@ A pleasant property of the architecture: entities are rebuilt from the log, so
 **no migration is required.** Normalising at the fold retroactively fixes every
 stored classification on the next reconcile.
 
-*Verify:* the emitted-class set equals the defined set, enforced by test.
+*Verify:* done. `TestEmittedClassesAreInTheVocabulary` scans the source and was proved to fail on a planted class; the demo inventory folds to 14 classes with zero case or synonym collisions; and a `vocabulary-normalised` fixture pins the four collision shapes in the corpus.
 
 ### M4 — "Adding a detection", written down · *medium*
 

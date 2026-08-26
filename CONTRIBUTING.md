@@ -151,9 +151,10 @@ Drop it in `internal/reconcile/testdata/fixtures/` and run
 
 ### Proposing a new device class
 
-The class vocabulary is intentionally small, and models carry specificity: a
-Raspberry Pi is a `computer` whose *model* says Raspberry Pi, not a class of its
-own.
+The class vocabulary is intentionally small and lives in
+[`internal/deviceclass`](internal/deviceclass/deviceclass.go). Models carry
+specificity: a Raspberry Pi is a `computer` whose *model* says Raspberry Pi, not
+a class of its own.
 
 The bar for a new class is explicit:
 
@@ -164,6 +165,18 @@ The bar for a new class is explicit:
 does not; it is an `IoT device` with a model. Classes are a shared namespace and
 every addition is a coordination cost on every collector and icon mapping; a
 model is just a string the device reported about itself.
+
+Two mechanical consequences:
+
+- **A test enforces this.** `TestEmittedClassesAreInTheVocabulary` scans the
+  source for the class literals Tessera emits and fails on anything outside the
+  vocabulary. If you need a class that does not exist, add it to the package
+  deliberately — do not invent one at the call site, which is how the previous
+  vocabulary forked into `NAS`/`nas` and `switch`/`UniFi Switch`.
+- **Normalisation happens at the fold, not at emission.** Third-party enrichment
+  has its own taxonomy, so `deviceclass.Normalize` maps what it recognises and
+  passes through what it does not — losing a real answer to enforce tidiness
+  would be the wrong trade. Your collector should still emit a canonical value.
 
 ---
 

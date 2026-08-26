@@ -69,10 +69,17 @@ type esphomeFindings struct {
 
 func (f *esphomeFindings) empty() bool { return f == nil || (f.title == "" && len(f.entities) == 0) }
 
-// deviceClass derives a class from the ENTITY SET, which the owner cannot rename
-// away. Returns "" when the entities describe nothing in particular — an ESPHome
-// board is an IoT device either way, and the caller says so.
-func (f *esphomeFindings) deviceClass() string {
+// function derives what the board DOES from the ENTITY SET, which the owner
+// cannot rename away.
+//
+// This is reported as the device MODEL, not as a device class. Every ESPHome
+// board is an `IoT device` — that is the class, and it is what an operator acts
+// on. What the firmware exposes is the most specific hardware statement
+// available for a board whose mDNS `board` key reads `esp32dev` on everything,
+// so it is the closest thing to a model these devices have.
+//
+// Returns "" when the entities describe nothing in particular.
+func (f *esphomeFindings) function() string {
 	has := func(needle string) bool {
 		for _, n := range f.entities {
 			if strings.Contains(strings.ToLower(n), needle) {

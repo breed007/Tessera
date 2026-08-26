@@ -59,23 +59,23 @@ func TestParseESPHomeEvents(t *testing.T) {
 // change the answer.
 func TestESPHomeClassFromEntitiesNotTitle(t *testing.T) {
 	garage := parseESPHomeEvents(strings.NewReader(ratgdoStream))
-	if got := garage.deviceClass(); got != "garage door controller" {
+	if got := garage.function(); got != "garage door controller" {
 		t.Errorf("garage class = %q", got)
 	}
 	renamed := parseESPHomeEvents(strings.NewReader(
 		strings.Replace(ratgdoStream, "RATGDO Garage Door", "Kitchen Thing", 1)))
-	if got := renamed.deviceClass(); got != "garage door controller" {
+	if got := renamed.function(); got != "garage door controller" {
 		t.Errorf("renamed garage class = %q — the title changed the answer", got)
 	}
 
 	sensor := parseESPHomeEvents(strings.NewReader(sensorStream))
-	if got := sensor.deviceClass(); got != "" {
+	if got := sensor.function(); got != "" {
 		t.Errorf("sensor class = %q, want no specific class", got)
 	}
 	// ...but a device named "garage" with sensor entities must NOT be one.
 	misnamed := parseESPHomeEvents(strings.NewReader(
 		strings.Replace(sensorStream, "Attic Sensor", "Garage Door Opener", 1)))
-	if got := misnamed.deviceClass(); got == "garage door controller" {
+	if got := misnamed.function(); got == "garage door controller" {
 		t.Error("a sensor named 'Garage Door Opener' classified as a controller")
 	}
 }
@@ -83,11 +83,11 @@ func TestESPHomeClassFromEntitiesNotTitle(t *testing.T) {
 // One door-ish entity is not a door. Two independent ones are.
 func TestESPHomeGarageNeedsTwoSignals(t *testing.T) {
 	one := &esphomeFindings{entities: []string{"Motion"}, domains: map[string]bool{}}
-	if one.deviceClass() == "garage door controller" {
+	if one.function() == "garage door controller" {
 		t.Error("a lone Motion entity classified as a garage controller")
 	}
 	two := &esphomeFindings{entities: []string{"Motor", "Obstruction"}, domains: map[string]bool{}}
-	if two.deviceClass() != "garage door controller" {
+	if two.function() != "garage door controller" {
 		t.Error("Motor + Obstruction did not classify as a garage controller")
 	}
 }

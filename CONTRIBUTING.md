@@ -120,6 +120,35 @@ finding, not a dead end.
 to answer, not only what it answers. Refusals are where this project's value
 lives.
 
+### Capture a fixture instead of describing the problem
+
+The best thing you can send is a **regression fixture**: the observations your
+device actually produced, plus what Tessera should conclude from them. It is
+worth more than a description, because it becomes a permanent test running on
+machines that will never see your hardware.
+
+```sh
+tessera fixture -subject 192.168.1.42 -note "Reolink RLC-810A, firmware 3.1.0"
+```
+
+That writes a `.json` file, **redacted by default**: hostnames replaced,
+addresses renumbered into documentation ranges, MACs reduced to their vendor
+prefix, and operator notes and tags dropped. Subnet structure and the
+MAC-to-address relationships are preserved, so the fixture still reconciles the
+way the real thing did. Read the file before sending it — it is short, and you
+should be able to satisfy yourself that nothing of yours is in it.
+
+The `expect` block records **what Tessera does today**, not what it should do:
+
+- If your device is identified correctly, leave it. The fixture locks that in,
+  and anyone who breaks it later finds out in CI.
+- If it is not, **edit `expect` to the right answer**. The fixture becomes a
+  failing test that describes the bug precisely, which is the most useful bug
+  report this project can receive.
+
+Drop it in `internal/reconcile/testdata/fixtures/` and run
+`go test ./internal/reconcile/`.
+
 ### Proposing a new device class
 
 The class vocabulary is intentionally small, and models carry specificity: a

@@ -5,6 +5,7 @@
 //	tessera run     [-config path]   run the daemon (default)
 //	tessera migrate [-config path]   apply schema migrations and exit
 //	tessera demo    [-config path] [-full]  seed synthetic observations, reconcile, print entities
+//	tessera fixture -subject <mac|ip|id>    capture a redacted regression fixture
 //	tessera version                  print version and exit
 package main
 
@@ -50,6 +51,8 @@ func run(args []string) error {
 		return cmdRun(args)
 	case "migrate":
 		return cmdMigrate(args)
+	case "fixture":
+		return cmdFixture(args)
 	case "demo":
 		return cmdDemo(args)
 	case "export":
@@ -57,7 +60,7 @@ func run(args []string) error {
 	case "setup":
 		return cmdSetup(args)
 	default:
-		return fmt.Errorf("unknown command %q (run|setup|migrate|demo|export|version)", cmd)
+		return fmt.Errorf("unknown command %q (run|setup|migrate|demo|fixture|export|version)", cmd)
 	}
 }
 

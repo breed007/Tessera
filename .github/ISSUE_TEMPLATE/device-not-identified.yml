@@ -45,10 +45,15 @@ body:
   - type: textarea
     id: evidence
     attributes:
-      label: Evidence
+      label: Evidence — a captured fixture is ideal
       description: |
-        The observations Tessera recorded for this host — the Observations view
-        filtered to it, or `/api/export/inventory.json`. **Redacted**, please.
+        Best: run `tessera fixture -subject <ip-or-mac> -note "what it really is"`
+        and paste the file, or attach it. It redacts by default — hostnames
+        replaced, addresses renumbered, MACs reduced to their vendor prefix —
+        and it becomes a permanent regression test for your device.
+
+        Otherwise: the observations Tessera recorded for this host, from the
+        Observations view or `/api/export/inventory.json`. **Redacted**, please.
 
         This is the part that makes the issue actionable: it shows what signals
         the device actually emitted, which is what any fix has to key on.

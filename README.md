@@ -92,6 +92,9 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 # topology and a real disagreement) — enough to explore the UI with.
 ./tessera demo -full -config configs/tessera.example.yaml
 
+# Capture a redacted regression fixture for a device that is identified wrong.
+./tessera fixture -subject 192.168.1.42 -note "what the device really is"
+
 # Apply schema migrations and exit.
 ./tessera migrate -config configs/tessera.example.yaml
 

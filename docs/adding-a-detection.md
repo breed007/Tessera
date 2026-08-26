@@ -187,6 +187,18 @@ fallback to the major alone. (`applebuild.go`)
 answer, not only what it answers. `TestDistroFromSSHBannerRefusals` is the
 pattern.
 
+### A trap when writing fixtures by hand
+
+**Pick MAC addresses whose locally-administered bit is clear.** A MAC with that
+bit set is treated as randomized, and §6 discards the vendor derived from it —
+so any vendor-based rule in your fixture silently never fires, and the test
+passes for a reason you did not intend.
+
+`aa:bb:cc:…` has the bit set. `00:00:5e:00:53:xx` is the RFC 7042 documentation
+range and does not, which is what the corpus uses. This is not hypothetical: it
+had made every device in `demo -full` read as randomized, and one fixture was
+passing on half the evidence its own note claimed.
+
 ---
 
 ## 6. Emitting

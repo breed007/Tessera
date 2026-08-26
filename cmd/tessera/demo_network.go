@@ -46,74 +46,88 @@ type demoDevice struct {
 // The network: a small home lab across three subnets.
 var demoNetwork = []demoDevice{
 	// ── infrastructure ──────────────────────────────────────────────────────
-	{mac: "aa:bb:cc:10:00:01", ip: "10.10.0.1", vendor: "Ubiquiti Inc.", hostname: "gateway",
+	{mac: "00:00:5e:00:53:01", ip: "10.10.0.1", vendor: "Ubiquiti Inc.", hostname: "gateway",
 		class: "router / gateway", os: "UniFi OS", osVersion: "4.1.9", model: "UDM Pro",
 		firmware: "4.1.9", ports: []string{"tcp/443", "tcp/22"}},
-	{mac: "aa:bb:cc:10:00:02", ip: "10.10.0.2", vendor: "Ubiquiti Inc.", hostname: "core-switch",
+	{mac: "00:00:5e:00:53:02", ip: "10.10.0.2", vendor: "Ubiquiti Inc.", hostname: "core-switch",
 		class: "switch", model: "USW Pro 24 PoE", firmware: "7.0.50", ports: []string{"tcp/22"}},
-	{mac: "aa:bb:cc:10:00:03", ip: "10.10.0.3", vendor: "Ubiquiti Inc.", hostname: "ap-study",
+	{mac: "00:00:5e:00:53:03", ip: "10.10.0.3", vendor: "Ubiquiti Inc.", hostname: "ap-study",
 		class: "access point", model: "U7 Pro", firmware: "7.0.92", switchIfc: 2},
 
 	// ── servers ─────────────────────────────────────────────────────────────
-	{mac: "aa:bb:cc:10:00:10", ip: "10.10.0.10", vendor: "Intel Corporate", hostname: "pve1",
+	{mac: "00:00:5e:00:53:04", ip: "10.10.0.10", vendor: "Intel Corporate", hostname: "pve1",
 		class: "server", os: "Proxmox VE", osVersion: "9.2.5",
 		ports: []string{"tcp/22", "tcp/8006"}, switchIfc: 5},
-	{mac: "aa:bb:cc:10:00:11", ip: "10.10.0.11", vendor: "Synology Incorporated", hostname: "nas01",
+	{mac: "00:00:5e:00:53:05", ip: "10.10.0.11", vendor: "Synology Incorporated", hostname: "nas01",
 		class: "NAS", os: "Linux", model: "DS923+",
 		ports: []string{"tcp/22", "tcp/443", "tcp/5000", "tcp/2049"}, switchIfc: 6},
-	{mac: "aa:bb:cc:10:00:12", ip: "10.10.0.12", vendor: "Intel Corporate", hostname: "buildbox",
+	{mac: "00:00:5e:00:53:06", ip: "10.10.0.12", vendor: "Intel Corporate", hostname: "buildbox",
 		class: "server", os: "Debian Linux", osVersion: "13",
 		ports: []string{"tcp/22", "tcp/80"}, switchIfc: 7},
 
 	// ── virtual guests (the hypervisor's own inventory) ─────────────────────
-	{mac: "aa:bb:cc:10:00:20", ip: "10.10.0.20", vendor: "Proxmox Server Solutions GmbH",
+	{mac: "00:00:5e:00:53:07", ip: "10.10.0.20", vendor: "Proxmox Server Solutions GmbH",
 		hostname: "plex", class: "container", os: "Debian Linux", osVersion: "13",
 		ports: []string{"tcp/32400"}},
-	{mac: "aa:bb:cc:10:00:21", ip: "10.10.0.21", vendor: "Proxmox Server Solutions GmbH",
+	{mac: "00:00:5e:00:53:08", ip: "10.10.0.21", vendor: "Proxmox Server Solutions GmbH",
 		hostname: "adguard", class: "container", os: "Debian Linux", osVersion: "13",
 		ports: []string{"tcp/80", "tcp/443"}},
-	{mac: "aa:bb:cc:10:00:22", ip: "10.10.0.22", vendor: "Proxmox Server Solutions GmbH",
+	{mac: "00:00:5e:00:53:09", ip: "10.10.0.22", vendor: "Proxmox Server Solutions GmbH",
 		hostname: "docs", class: "virtual machine", os: "Ubuntu Linux", osVersion: "24.04",
 		ports: []string{"tcp/22", "tcp/80"}},
 
 	// ── workstations — the identification work's headline cases ─────────────
-	{mac: "aa:bb:cc:10:00:30", ip: "10.10.0.30", vendor: "Dell Inc.", hostname: "workstation01",
+	{mac: "00:00:5e:00:53:0a", ip: "10.10.0.30", vendor: "Dell Inc.", hostname: "workstation01",
 		class: "computer", os: "Windows", osVersion: "11 24H2 (build 26100)",
 		ports: []string{"tcp/445", "tcp/3389"}, switchIfc: 9},
-	{mac: "aa:bb:cc:10:00:31", ip: "10.10.0.31", vendor: "Apple, Inc.", hostname: "studio",
+	{mac: "00:00:5e:00:53:0b", ip: "10.10.0.31", vendor: "Apple, Inc.", hostname: "studio",
 		class: "computer", os: "macOS", osVersion: "26.6", model: "Mac Studio (2025, M4 Max)",
 		ports: []string{"tcp/22", "tcp/7000"}},
-	{mac: "aa:bb:cc:10:00:32", ip: "10.10.0.32", vendor: "LENOVO", hostname: "thinkpad",
+	{mac: "00:00:5e:00:53:0c", ip: "10.10.0.32", vendor: "LENOVO", hostname: "thinkpad",
 		class: "computer", os: "Ubuntu Linux", osVersion: "24.04", ports: []string{"tcp/22"}},
 
 	// ── printer ─────────────────────────────────────────────────────────────
-	{mac: "aa:bb:cc:10:00:40", ip: "10.10.0.40", vendor: "Brother Industries, LTD.",
+	{mac: "00:00:5e:00:53:0d", ip: "10.10.0.40", vendor: "Brother Industries, LTD.",
 		hostname: "printer", class: "printer", model: "HL-L2400DW",
 		ports: []string{"tcp/631", "tcp/9100"}, switchIfc: 12},
 
 	// ── media ───────────────────────────────────────────────────────────────
-	{mac: "aa:bb:cc:20:00:01", ip: "10.10.20.11", vendor: "Apple, Inc.", hostname: "appletv-lounge",
+	{mac: "00:00:5e:00:53:0e", ip: "10.10.20.11", vendor: "Apple, Inc.", hostname: "appletv-lounge",
 		class: "media / TV device", os: "tvOS", osVersion: "26.6", model: "Apple TV 4K (3rd generation)"},
-	{mac: "aa:bb:cc:20:00:02", ip: "10.10.20.12", vendor: "Google, Inc.", hostname: "chromecast",
+	{mac: "00:00:5e:00:53:0f", ip: "10.10.20.12", vendor: "Google, Inc.", hostname: "chromecast",
 		class: "media / TV device", model: "Chromecast Ultra"},
-	{mac: "aa:bb:cc:20:00:03", ip: "10.10.20.13", vendor: "Sonos, Inc.", hostname: "sonos-kitchen",
+	{mac: "00:00:5e:00:53:10", ip: "10.10.20.13", vendor: "Sonos, Inc.", hostname: "sonos-kitchen",
 		class: "speaker", model: "Sonos One"},
-	{mac: "aa:bb:cc:20:00:04", ip: "10.10.20.14", vendor: "Amazon Technologies Inc.",
+	{mac: "00:00:5e:00:53:11", ip: "10.10.20.14", vendor: "Amazon Technologies Inc.",
 		hostname: "echo-study", class: "speaker"},
 
 	// ── cameras and IoT ─────────────────────────────────────────────────────
-	{mac: "aa:bb:cc:20:00:10", ip: "10.10.20.21", vendor: "Reolink", hostname: "camera-front",
+	{mac: "00:00:5e:00:53:12", ip: "10.10.20.21", vendor: "Reolink", hostname: "camera-front",
 		class: "camera", ports: []string{"tcp/554", "tcp/80"}},
-	{mac: "aa:bb:cc:20:00:11", ip: "10.10.20.22", vendor: "Reolink", hostname: "camera-side",
+	{mac: "00:00:5e:00:53:13", ip: "10.10.20.22", vendor: "Reolink", hostname: "camera-side",
 		class: "camera", ports: []string{"tcp/554", "tcp/80"}},
-	{mac: "aa:bb:cc:20:00:20", ip: "10.10.20.31", vendor: "Espressif Inc.", hostname: "esp32-node-01",
+	{mac: "00:00:5e:00:53:14", ip: "10.10.20.31", vendor: "Espressif Inc.", hostname: "esp32-node-01",
 		class: "IoT device", os: "ESPHome", ports: []string{"tcp/80"}},
-	{mac: "aa:bb:cc:20:00:21", ip: "10.10.20.32", vendor: "Espressif Inc.", hostname: "esp32-node-02",
+	{mac: "00:00:5e:00:53:15", ip: "10.10.20.32", vendor: "Espressif Inc.", hostname: "esp32-node-02",
 		class: "IoT device", os: "ESPHome", ports: []string{"tcp/80"}},
-	{mac: "aa:bb:cc:20:00:30", ip: "10.10.20.41", vendor: "Signify Netherlands B.V.",
+	{mac: "00:00:5e:00:53:16", ip: "10.10.20.41", vendor: "Signify Netherlands B.V.",
 		hostname: "hue-bridge", class: "IoT device", ports: []string{"tcp/80", "tcp/443"}},
-	{mac: "aa:bb:cc:20:00:31", ip: "10.10.20.42", vendor: "ecobee Inc.", hostname: "thermostat",
+	{mac: "00:00:5e:00:53:17", ip: "10.10.20.42", vendor: "ecobee Inc.", hostname: "thermostat",
 		class: "IoT device"},
+
+	// ── deliberately unclassified, so the inference layer has to work ───────
+	//
+	// A real network always contains devices no collector could classify: no
+	// mDNS, no controller record, nothing that states what they are. These three
+	// carry only weak signals — a vendor, some open ports, a hostname — which is
+	// exactly what inference exists for, and what makes the rules behind an
+	// inferred answer visible in the UI.
+	{mac: "00:00:5e:00:53:18", ip: "10.10.20.51", vendor: "Reolink", hostname: "cam-driveway",
+		ports: []string{"tcp/554", "tcp/80"}},
+	{mac: "00:00:5e:00:53:19", ip: "10.10.0.50", vendor: "Dell Inc.", hostname: "unknown-box",
+		ports: []string{"tcp/22"}},
+	{mac: "00:00:5e:00:53:1a", ip: "10.10.20.52", vendor: "Espressif Inc.", hostname: "esp32-node-03",
+		ports: []string{"tcp/80"}},
 
 	// ── mobile — locally-administered MACs, flagged as randomized (§6) ──────
 	{mac: "b2:bb:cc:30:00:01", ip: "10.10.30.11", hostname: "phone", class: "mobile device",
@@ -218,7 +232,7 @@ func seedDemoNetwork(ctx context.Context, sink *observation.Sink, t0 time.Time) 
 		if d.switchIfc > 0 {
 			if err := rec(observation.SourceUniFi, observation.SubjectMAC, d.mac,
 				observation.AttrSwitchPort,
-				fmt.Sprintf("aa:bb:cc:10:00:02/%d", d.switchIfc), 95); err != nil {
+				fmt.Sprintf("00:00:5e:00:53:02/%d", d.switchIfc), 95); err != nil {
 				return err
 			}
 		}
@@ -232,7 +246,7 @@ func seedDemoNetwork(ctx context.Context, sink *observation.Sink, t0 time.Time) 
 	// a vendor fingerprint calls the Synology a computer, its own mDNS says NAS.
 	// The higher-confidence value stays current and the disagreement is surfaced
 	// rather than hidden (§3.3).
-	return rec(observation.SourceFingerbank, observation.SubjectMAC, "aa:bb:cc:10:00:11",
+	return rec(observation.SourceFingerbank, observation.SubjectMAC, "00:00:5e:00:53:05",
 		observation.AttrDeviceClass, "computer", 62)
 }
 

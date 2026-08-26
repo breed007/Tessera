@@ -122,7 +122,7 @@ tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
 /* Global search palette */
 .palette { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 60; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
 .palette.hidden { display: none; }
-.palette-box { width: min(640px, 92vw); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,0.5); overflow: hidden; }
+.palette-box { width: min(640px, 92vw); background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,0.5); overflow: hidden; }
 #palette-input { width: 100%; box-sizing: border-box; background: transparent; border: 0; border-bottom: 1px solid var(--hairline); color: var(--text); font-family: var(--mono); font-size: 15px; padding: 14px 16px; outline: none; }
 .palette-results { max-height: 52vh; overflow-y: auto; }
 .pal-empty { color: var(--faint); font-size: 13px; padding: 16px; }
@@ -446,3 +446,21 @@ td .art-del { margin-left: 0; }
 .icon-cell .ic { width: 22px; height: 22px; background-color: var(--text); }
 .icon-cell .lbl { display: block; font-size: 9px; color: var(--faint); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-del { position: absolute; top: 2px; right: 3px; background: none; border: none; color: var(--absent); cursor: pointer; font-size: 13px; line-height: 1; }
+
+/* Identification provenance: how a classification was decided, shown under the
+   value it explains. Quiet by default — it is an answer to "why", not the
+   answer itself. */
+.ident-by {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.rule-chip {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}

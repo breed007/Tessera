@@ -34,22 +34,35 @@ type Subnet struct {
 // Host is a physical/logical device (§3.2). StableID is the reconciler's
 // identity key (e.g. "mac:aa:bb:.." or provisional "ip:10.0.0.5").
 type Host struct {
-	ID          int64     `json:"id"`
-	StableID    string    `json:"stable_id"`
-	DisplayName string    `json:"display_name,omitempty"`
-	DeviceClass string    `json:"device_class,omitempty"`
-	OSGuess     string    `json:"os_guess,omitempty"`
-	OSVersion   string    `json:"os_version,omitempty"` // bare release ("26.6", "13"); compose with OSGuess for display
-	Model       string    `json:"model,omitempty"`      // precise hardware model (mDNS self-report > UniFi)
-	Firmware    string    `json:"firmware,omitempty"`   // device firmware/version (UniFi gear via the controller)
-	Confidence  int       `json:"confidence"`
-	IsExpected  bool      `json:"is_expected"`
-	Ignored     bool      `json:"ignored"`        // operator suppressed this device from review
-	Tags        []string  `json:"tags,omitempty"` // operator tags (free-form, multiple)
-	Icon        string    `json:"icon,omitempty"` // operator-chosen icon id; empty → auto (§M12)
-	Notes       string    `json:"notes,omitempty"`
-	FirstSeen   time.Time `json:"first_seen"`
-	LastSeen    time.Time `json:"last_seen"`
+	ID          int64  `json:"id"`
+	StableID    string `json:"stable_id"`
+	DisplayName string `json:"display_name,omitempty"`
+	DeviceClass string `json:"device_class,omitempty"`
+	OSGuess     string `json:"os_guess,omitempty"`
+	OSVersion   string `json:"os_version,omitempty"` // bare release ("26.6", "13"); compose with OSGuess for display
+	Model       string `json:"model,omitempty"`      // precise hardware model (mDNS self-report > UniFi)
+	Firmware    string `json:"firmware,omitempty"`   // device firmware/version (UniFi gear via the controller)
+	Confidence  int    `json:"confidence"`
+
+	// How the classification was decided. DeviceClassBy and OSGuessBy name the
+	// source that won the contest; the Rules lists are populated only when the
+	// winner came from the inference layer, and name the rules that voted for it.
+	//
+	// This is what turns "my doorbell is misidentified" into "the
+	// vendor:camera-maker rule fires before anything more specific can" — a bug
+	// report versus a patch.
+	DeviceClassBy    string   `json:"device_class_by,omitempty"`
+	DeviceClassRules []string `json:"device_class_rules,omitempty"`
+	OSGuessBy        string   `json:"os_guess_by,omitempty"`
+	OSGuessRules     []string `json:"os_guess_rules,omitempty"`
+
+	IsExpected bool      `json:"is_expected"`
+	Ignored    bool      `json:"ignored"`        // operator suppressed this device from review
+	Tags       []string  `json:"tags,omitempty"` // operator tags (free-form, multiple)
+	Icon       string    `json:"icon,omitempty"` // operator-chosen icon id; empty → auto (§M12)
+	Notes      string    `json:"notes,omitempty"`
+	FirstSeen  time.Time `json:"first_seen"`
+	LastSeen   time.Time `json:"last_seen"`
 }
 
 // Interface is one MAC owned by a host (§3.2). A host can own several. Randomized

@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,6 +144,14 @@ func hostField(h entity.Host, field string) (string, error) {
 		return h.DisplayName, nil
 	case "confidence":
 		return fmt.Sprint(h.Confidence), nil
+	case "device_class_by":
+		return h.DeviceClassBy, nil
+	case "os_guess_by":
+		return h.OSGuessBy, nil
+	case "device_class_rules":
+		return strings.Join(h.DeviceClassRules, ","), nil
+	case "os_guess_rules":
+		return strings.Join(h.OSGuessRules, ","), nil
 	}
 	return "", fmt.Errorf("fixture asserts unknown field %q (add it to hostField)", field)
 }

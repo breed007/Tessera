@@ -5,17 +5,17 @@
   "redacted": false,
   "note": "Four hosts, each classified with a spelling that existed somewhere in the tree before the vocabulary was introduced. The fold must normalise every one: a vendor-prefixed generic keeps the vendor in the model, and specificity that belongs in the model must not create a class. If this fixture fails, the vocabulary has forked again.",
   "observations": [
-    {"offset_seconds": 0, "source": "unifi", "subject_type": "mac", "subject": "aa:bb:cc:00:00:11", "attribute": "device_class", "value": "UniFi Switch", "confidence": 80},
-    {"offset_seconds": 1, "source": "fingerbank", "subject_type": "mac", "subject": "aa:bb:cc:00:00:12", "attribute": "device_class", "value": "SBC", "confidence": 80},
-    {"offset_seconds": 2, "source": "unifi", "subject_type": "mac", "subject": "aa:bb:cc:00:00:13", "attribute": "device_class", "value": "MediaServer", "confidence": 80},
-    {"offset_seconds": 3, "source": "active_mdns", "subject_type": "mac", "subject": "aa:bb:cc:00:00:14", "attribute": "device_class", "value": "smart plug / switch", "confidence": 80}
+    {"offset_seconds": 0, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "device_class", "value": "UniFi Switch", "confidence": 80},
+    {"offset_seconds": 1, "source": "fingerbank", "subject_type": "mac", "subject": "00:00:5e:00:53:02", "attribute": "device_class", "value": "SBC", "confidence": 80},
+    {"offset_seconds": 2, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:03", "attribute": "device_class", "value": "MediaServer", "confidence": 80},
+    {"offset_seconds": 3, "source": "active_mdns", "subject_type": "mac", "subject": "00:00:5e:00:53:04", "attribute": "device_class", "value": "smart plug / switch", "confidence": 80}
   ],
   "expect": {
     "hosts": [
-      {"stable_id": "mac:aa:bb:cc:00:00:11", "device_class": "switch"},
-      {"stable_id": "mac:aa:bb:cc:00:00:12", "device_class": "computer"},
-      {"stable_id": "mac:aa:bb:cc:00:00:13", "device_class": "server"},
-      {"stable_id": "mac:aa:bb:cc:00:00:14", "device_class": "IoT device"}
+      {"stable_id": "mac:00:00:5e:00:53:01", "device_class": "switch"},
+      {"stable_id": "mac:00:00:5e:00:53:02", "device_class": "computer"},
+      {"stable_id": "mac:00:00:5e:00:53:03", "device_class": "server"},
+      {"stable_id": "mac:00:00:5e:00:53:04", "device_class": "IoT device"}
     ]
   }
 }

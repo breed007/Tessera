@@ -5,8 +5,8 @@
   "redacted": false,
   "note": "A Mac sends osBuildVersion and no osVersion, on port 7000 rather than 49152 — both facts were live bugs before 1.0.1. The derivation 25G76 -> 26.6 is arithmetic on the build letter; this fixture pins the composed result reaching the entity.",
   "observations": [
-    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:02", "attribute": "ip_binding", "value": "10.10.0.31", "confidence": 95},
-    {"offset_seconds": 1, "source": "passive_arp", "subject_type": "mac", "subject": "aa:bb:cc:00:00:02", "attribute": "oui_vendor", "value": "Apple, Inc.", "confidence": 90},
+    {"offset_seconds": 0, "source": "passive_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "ip_binding", "value": "10.10.0.31", "confidence": 95},
+    {"offset_seconds": 1, "source": "passive_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "oui_vendor", "value": "Apple, Inc.", "confidence": 90},
     {"offset_seconds": 2, "source": "active_media", "subject_type": "ipv4", "subject": "10.10.0.31", "attribute": "device_class", "value": "computer", "confidence": 78},
     {"offset_seconds": 3, "source": "active_media", "subject_type": "ipv4", "subject": "10.10.0.31", "attribute": "os_guess", "value": "macOS", "confidence": 76},
     {"offset_seconds": 4, "source": "active_media", "subject_type": "ipv4", "subject": "10.10.0.31", "attribute": "os_version", "value": "26.6", "confidence": 88},
@@ -14,7 +14,7 @@
   ],
   "expect": {
     "hosts": [
-      {"stable_id": "mac:aa:bb:cc:00:00:02", "device_class": "computer", "os_guess": "macOS", "os_version": "26.6", "model": "Mac Studio (2025, M4 Max)"}
+      {"stable_id": "mac:00:00:5e:00:53:01", "device_class": "computer", "os_guess": "macOS", "os_version": "26.6", "model": "Mac Studio (2025, M4 Max)"}
     ]
   }
 }

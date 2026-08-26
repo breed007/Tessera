@@ -66,12 +66,12 @@ func cmdDemo(args []string) error {
 		// A randomized-MAC device (locally-administered bit set) — §6.
 		func() (int64, error) {
 			return arp.Record(ctx, observation.SourcePassiveARP, observation.SubjectMAC,
-				"aa:bb:cc:dd:ee:ff", observation.AttrIPBinding, "10.0.0.55", 95,
+				"00:00:5e:00:53:01", observation.AttrIPBinding, "10.0.0.55", 95,
 				observation.At(t0.Add(2*time.Second)))
 		},
 		func() (int64, error) {
 			return arp.Record(ctx, observation.SourcePassiveDHCP, observation.SubjectMAC,
-				"aa:bb:cc:dd:ee:ff", observation.AttrHostname, "iPhone", 70,
+				"00:00:5e:00:53:01", observation.AttrHostname, "iPhone", 70,
 				observation.At(t0.Add(3*time.Second)))
 		},
 		// An IP seen alive by the active prober with no MAC yet → provisional host.

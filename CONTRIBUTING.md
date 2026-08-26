@@ -102,6 +102,11 @@ parsing; nobody can re-derive which port a Mac answers on without the hardware.
 The most likely contribution, and the most welcome one. Also the easiest to get
 subtly wrong.
 
+**There is a full recipe:** [docs/adding-a-detection.md](docs/adding-a-detection.md)
+— where a probe lives, what the confidence bands are claiming, the port gate that
+has silently killed two probes, and how to test a device the maintainer does not
+own. Start there; the rest of this section is the short version.
+
 **Say what you measured.** Not "Reolink cameras expose port 8000" but what you
 saw, on what device, on what date. If you inferred rather than observed it, say
 so — an honest inference is fine, an inference described as a measurement is not.

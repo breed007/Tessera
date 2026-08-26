@@ -1,5 +1,10 @@
 # Tessera 1.1 — Release Plan
 
+> **Shipped 2026-08-26 as v1.1.0.** All five milestones landed. Two things are
+> explicitly unverified and are recorded as such below: CI has never completed a
+> run (GitHub Actions was in a declared major outage throughout), and none of the
+> identification probes has been exercised against live hardware.
+
 **Theme: make the project safe for other people to change.**
 
 Planned: 2026-08-26. Baseline: 1.0.1 (`main` @ `738ef85`).

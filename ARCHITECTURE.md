@@ -1,0 +1,363 @@
+# Tessera — architecture
+
+How Tessera is built and, more usefully, **why it is built that way**. Several
+decisions here look arbitrary until you know what they are defending against.
+
+This document is the referent for the `§` markers throughout the source. A
+comment reading `// §4.2: read-only, no raw sockets` points at
+[§4.2](#42-the-active-prober) below. The numbering is load-bearing — if you
+renumber a section, fix the references with it.
+
+A handful of comments still carry `§M7`–`§M12` markers. Those referenced
+development milestones from the pre-1.0 build-out, not sections of this
+document; treat them as historical. They are being retired as the files around
+them are touched — please do not add new ones.
+
+---
+
+## 1. What Tessera is
+
+A **discovery-first IPAM** for homelab and small-business networks, written in Go.
+
+Traditional IPAM is a database a human seeds and curates. Tessera *discovers*
+what is on the network and reconciles conflicting evidence into an inventory that
+a human then annotates and corrects. The inventory is a **continuously
+reconciled view of what is actually on the wire**, not a record of what someone
+once typed.
+
+Single static binary, SQLite, no cgo in the default build. Vanilla-JS UI with no
+build step, embedded via `go:embed`.
+
+---
+
+## 2. The one rule
+
+```
+collectors → append-only observation log → reconciliation → entity layer → API/UI
+```
+
+**Nothing writes entities directly.** Every fact enters as an observation, and
+the reconciler rebuilds the entity layer from that log.
+
+Three properties fall out of this, and they are the reason the rule is absolute:
+
+- The inventory is **reconstructable** by replaying the log from empty.
+- Every classification is **auditable** back to the evidence that produced it.
+- A collector cannot corrupt the inventory, only add evidence to it.
+
+The rule is enforced structurally, not by convention: collectors are handed an
+`observation.Sink` and have no access to the entity tables at all. That makes
+"one rule" a compile-time fact rather than a review checklist.
+
+If you are adding a collector and find yourself wanting to write an entity
+directly, the answer is always to emit an observation instead.
+
+---
+
+## 3. The data model
+
+### 3.1 The observation log
+
+One immutable assertion, in one shape, from every source:
+
+| Field | Meaning |
+|---|---|
+| `source` | which kind of signal produced it (`passive_arp`, `active_ntlm`, `unifi`, `manual`, …) |
+| `subject_type` / `subject` | what it is about — a MAC, an IP, or a host key |
+| `attribute` | what is being asserted (`hostname`, `os_guess`, `open_port`, …) |
+| `value` | the asserted value |
+| `confidence` | 0–100, this source's confidence in **this specific assertion** |
+| `observed_at` | when the signal was seen, not when it was written |
+
+Append-only. Observations are never updated or deleted in place; a changed fact
+is a new observation, and disagreement is preserved rather than overwritten.
+
+### 3.2 The entity layer
+
+The reconciled "current best view": hosts, interfaces, addresses, subnets,
+services, topology. Entirely derived — **rebuildable from the log at any time**,
+never a source of truth.
+
+One exception: **human annotations are authoritative.** When an operator names a
+device, marks it expected, or corrects a classification, that annotation enters
+the log as a `manual` observation and wins reconciliation regardless of what any
+collector says. Discovery informs; the human decides.
+
+A useful consequence: because entities are rebuilt rather than migrated, changing
+how a value is derived retroactively fixes every stored record on the next
+reconcile.
+
+### 3.3 Reconciliation
+
+The engine folds the log into entities. For each contested attribute it picks a
+winner by **effective confidence** — the source's confidence decayed by the age
+of the observation — with source tier only as a tiebreak, and manual annotations
+always authoritative.
+
+**Disagreement is surfaced, not hidden.** When two sources assert different
+values with meaningful confidence, the higher one becomes current *and* a
+conflict is recorded, visible in the UI with both sides and their provenance. An
+inventory that quietly picks a winner teaches you to trust it more than it
+deserves.
+
+Operators can also set a **source precedence** rule ("prefer UniFi for
+`device_class`"), which overrides the confidence contest for that attribute
+without touching any collector's numbers.
+
+---
+
+## 4. Collectors
+
+Every collector writes through the same sink. They differ only in what they can
+see and how much they are allowed to disturb the network.
+
+### 4.1 The passive sensor
+
+Reads a SPAN/mirror or tap interface and parses ARP/NDP, DHCPv4/v6, mDNS, SSDP
+and NetBIOS. It transmits nothing.
+
+The mirror destination is RX-only and frequently has no usable address, so
+**probes must never egress a capture NIC** — the active prober binds its source
+address to the management interface explicitly for this reason.
+
+Packet capture requires libpcap and cgo, so it lives behind a `pcap` build tag.
+**The released binaries are pure Go, so passive capture is off in shipped
+builds.** That is a deliberate trade — a single static binary with no runtime
+dependency — but it means DHCP fingerprints and passive mDNS, two of the
+strongest signals, are unavailable to most installs unless the operator builds
+with `-tags pcap` and wires a mirror port.
+
+### 4.2 The active prober
+
+A scoped, rate-limited prober: ICMP, TCP connect, UDP service probes, banner
+grabs, reverse DNS, SNMP, unicast mDNS, and the identity probes in §8.
+
+Four rules govern it, and all four are defensive:
+
+- **Never unscoped.** Subnets are mandatory and explicit. Configuration
+  validation refuses to start an enabled prober with an empty scope.
+- **Connect scans only.** No raw or SYN sockets. Tessera is not a port scanner
+  or a vulnerability scanner (§8), and it should never look like one to an IDS.
+- **Absence is never a fact.** A timeout or non-response records *nothing*. It
+  never records "device is not X" or "port is closed". Only positive
+  observations enter the log.
+- **Gentle by default.** Rate-limited, bounded concurrency, and a long cycle
+  interval.
+
+One consequence of the last two worth internalising: a probe that finds nothing
+is indistinguishable in the log from a probe that never ran. That is correct, and
+it is why probe wiring must be verified by looking at real output rather than at
+a passing test.
+
+### 4.3 Controller and hypervisor pollers
+
+Read-only integrations that supply facts the wire cannot: UniFi (clients, device
+models, switch-port topology, configured networks), Proxmox VE (VM and container
+inventory), DNS and DHCP servers (names and leases).
+
+These are the most authoritative source for some attributes and a poor one for
+others. A controller's user-assigned alias is close to ground truth; its own
+device *fingerprint* is a guess, and demonstrably beatable by reading the device
+directly.
+
+Credentials come from the environment or the encrypted settings store. Local
+authentication methods only.
+
+---
+
+## 5. Configuration and defaults
+
+Defaults are chosen to be gentle and to work unattended: 20 probes/second, a
+15-minute cycle, 30-day observation retention.
+
+The default TCP port list is **load-bearing**, not cosmetic. An identity probe
+never opens a port the scan did not find, so a port missing from the list
+silently disables the probe behind it — which has happened twice. The pairing
+between ports and the probes gated on them is asserted by a test.
+
+Everything else is configurable in the UI and persisted in the database; the YAML
+file carries only what must exist before the database does.
+
+---
+
+## 6. Confidence
+
+**Confidence is a claim about evidence, not a lever for winning arguments.** The
+single most important convention in the project: if a value is losing when it
+should win, fix the ordering or add a precedence rule — never inflate the number.
+
+Two disciplines follow from it.
+
+**Provenance over weight.** Where several weak signals are combined, confidence
+scales with how many *independent* signal categories agree, not with raw vote
+count. One lone hint stays low; three independent signals that agree are
+genuinely trustworthy.
+
+**Randomized MACs are de-weighted.** A locally-administered MAC is not a stable
+identity — phones and laptops rotate them per network by default. Identity claims
+resting on one are discounted, and a vendor derived from one is discarded
+entirely, because the OUI is synthetic.
+
+---
+
+## 7. Third-party enrichment and privacy
+
+Tessera makes **no outbound connection that the operator did not configure**. No
+telemetry, no phone-home, no update checks.
+
+Fingerbank, the one third-party enrichment, is **off by default** because using
+it sends DHCP fingerprints to a third party. When enabled it is rate-governed,
+and an offline local-database mode exists that sends nothing at all.
+
+Observation data never leaves the host except through explicitly configured,
+opt-in lookups.
+
+---
+
+## 8. Identification
+
+The subsystem that decides *what a device is*. Also the place where the
+project's standards are least negotiable, because a wrong answer here is
+invisible to the person it misleads.
+
+### Attributes that carry identity
+
+`device_class`, `os_guess` (the OS family or name), `os_version` (the release,
+contested separately), `model`, `oui_vendor`, `dhcp_fingerprint`, `dhcp_vendor`,
+`hostname`, `service_banner`, `open_port`, `tcp_behavior`.
+
+`os_guess` and `os_version` are deliberately separate. They arrive from different
+sources at different strengths — a service type says "macOS" while only a direct
+probe says "26.6" — and folding them into one string let the weaker, more
+numerous bare guesses beat the versioned ones. A version attaches only when its
+own source also stated the winning `os_guess`, so a release derived for one
+family can never be printed against another.
+
+### The confidence ladder
+
+Roughly, strongest first:
+
+| Confidence | Signal |
+|---|---|
+| 90 | Proxmox VE login page → identity + version |
+| 90 / 86 | Windows release + build from an NTLMSSP challenge |
+| 88 | mDNS `model=` exact match → precise marketing name |
+| 88 | macOS / tvOS release derived from an AirPlay build string |
+| 88 | ESPHome firmware (answered `/events`) |
+| 85 | Controller-reported gear model |
+| 82 / 78 | Media probe model / device class |
+| 80 / 62 | Debian release **stated** in an SSH banner / Ubuntu release **inferred** |
+| 75 | Controller client fingerprint |
+| 72 | lockdownd listening → iOS family |
+| 55–70 | mDNS service types, SSDP, SNMP `sysDescr` |
+| 30–80 | Generic inference (below) |
+| 30 | TCP behavioural fingerprint — deliberately weak |
+
+**The intent worth preserving:** a device's *self-report* outranks a *vendor's
+guess about it*. That is why a laptop shows its real model rather than a
+controller's stale fingerprint.
+
+### The generic inference layer
+
+A last-pass classifier for hosts the authoritative collectors left unclassified.
+It combines weak-but-cheap signals — open ports, banners, OUI vendor, hostname,
+DHCP vendor class, TCP behaviour — and votes, with confidence scaled by
+independent agreement per §6.
+
+**It runs only where an authoritative collector left the attribute empty.** That
+single property is what lets inference safely reach the high confidence band: it
+can never override a real classification, only fill a gap. If you change
+inference to compete with collectors rather than fill gaps, that safety property
+is gone and the ceiling must come down with it.
+
+### Refusing to answer
+
+The identification code refuses more often than it guesses, and each refusal is
+deliberate:
+
+- Windows build 26100 renders `11 24H2 / Server 2025`, because it genuinely is
+  both and picking one would be a coin flip presented as a finding.
+- OpenSSH `9.0p1` is absent from the Ubuntu release table because two releases
+  shipped it. RHEL and CentOS strip the marker entirely and get no version.
+- An unmapped Apple build series returns nothing, so a future release reads as a
+  bare OS name rather than a wrong version.
+- tvOS builds are looked up rather than computed; the arithmetic that works for
+  macOS produces releases that do not exist.
+
+**A missing value is a gap. A wrong value is a lie the operator cannot catch.**
+
+### Bundled lookup tables
+
+Model and fingerprint tables are embedded and refreshable by replacing the file.
+Their provenance and licensing status are recorded in [NOTICE.md](NOTICE.md) —
+including entries whose redistribution terms are **not yet confirmed**.
+
+---
+
+## 9. Storage
+
+SQLite, forward-only migrations, pure-Go driver. Migrations are numbered and
+never edited once released; a schema change is a new file.
+
+Secrets are encrypted at rest with a master key from the environment or a
+0600 key file in the data directory. Secrets never appear in YAML and never in
+logs.
+
+---
+
+## 10. Operational conventions
+
+- **Read-only toward the network.** Tessera observes and probes. It never writes
+  to devices, switches, controllers, or DHCP. No Wake-on-LAN, no config push.
+  Exports are files.
+- **No panic crosses a goroutine boundary.** Collectors recover their own panics;
+  one bad packet must never take down the daemon.
+- **No silent caps.** If a limit truncates results, it is logged. Silent
+  truncation reads as "covered everything" when it did not.
+- **Comment the why.** The codebase explains non-obvious decisions inline,
+  including the measurements behind them. Match that density — it is the
+  project's most valuable asset and the reason changes here are reviewable.
+- **RBAC:** three roles — `admin` (everything, including settings and
+  credentials), `operator` (curation only), `viewer` (read-only). Curation writes
+  are audited.
+
+---
+
+## 11. Building and testing
+
+```sh
+go build ./...                              # build
+go test ./...                               # full suite
+go vet ./...                                # vet
+node --check internal/web/assets/app.js     # UI syntax (no build step)
+```
+
+**Run all four before committing.** The UI has no build step, so a syntax error
+in `app.js` is only caught by that third command.
+
+```sh
+go build -tags pcap ./...                   # capture-enabled build
+./tessera demo -full -config <cfg>.yaml     # seed an invented network
+goreleaser release --snapshot --clean       # packages into dist/
+```
+
+`demo -full` populates an entirely synthetic 25-device network. Use it to explore
+the UI, and never a real network's data — a screenshot of a live inventory is a
+floor plan of somebody's home.
+
+---
+
+## 12. Where to start reading
+
+| Path | Role |
+|---|---|
+| `internal/observation/` | the observation type, valid sources and attributes, the sink every collector writes through |
+| `internal/reconcile/engine.go` | the fold from observations to entities |
+| `internal/reconcile/score.go` | confidence decay and winner selection |
+| `internal/reconcile/inference.go` | the voting classifier |
+| `internal/collector/active/` | the prober and the identity probes |
+| `internal/collector/passive/` | packet parsers |
+| `internal/store/sqlite/` | storage and migrations |
+
+Start with `observation.go` and `engine.go`. Everything else is a producer or a
+consumer of what those two define.

@@ -154,9 +154,29 @@ belonging to the source network. Zero, or the milestone is not done.
 - A test that **fails when any collector emits a class outside the set** — so the
   taxonomy cannot fork again, including by the maintainer.
 - Resolve the collisions listed in §1.
-- Decide the granularity question explicitly: is `single-board computer` a class,
-  or is it `computer` with a model? Write the answer down; it is the question
-  every contributor adding a class will hit.
+**Granularity — decided 2026-08-26: fewer classes, models carry specificity.**
+
+`single-board computer` and `SBC` collapse into `computer`; a Raspberry Pi is a
+`computer` whose *model* says Raspberry Pi. The same reduction applies to
+`smart light`, `smart plug / switch` and `thermostat` — all `IoT device` with a
+model — and to `media server`, which is a `server`.
+
+The reasoning, which contributors will need when they want to add a class:
+
+  * **The class is for grouping; the model is for specificity.** "Show me every
+    computer" is a question worth answering. "Show me every single-board
+    computer" is answerable by filtering models, and does not justify splitting
+    the axis everything else groups on.
+  * **Classes are a shared namespace; models are not.** Every new class is a
+    coordination cost on every collector and every icon mapping. A model is just
+    a string a device reported about itself.
+  * **A wrong class is worse than a vague one.** Misfiling a device between two
+    near-identical classes is a defect; calling it `computer` when it is a Pi is
+    merely less specific, and the model still says so.
+
+The bar for a new class is therefore explicit: **it must change what an operator
+would DO with the device**, not merely what it is. `printer` and `camera` clear
+that bar. `smart light` does not.
 
 A pleasant property of the architecture: entities are rebuilt from the log, so
 **no migration is required.** Normalising at the fold retroactively fixes every
@@ -244,15 +264,35 @@ the author. Not 1.1, but it should stop being treated as settled.
   be a paragraph of raw text.
 - `demo -full` marks nothing Expected, so the triage workflow never shows its
   resting state.
-- Decide whether `TESSERA-CONTEXT.md` belongs in a public repo. It is a
-  session-handoff document that references a commercial product's internals and
-  milestone shorthand. Either adopt it deliberately as the architecture document
-  — rewritten for an outside reader — or move it out.
+- ~~Decide whether `TESSERA-CONTEXT.md` belongs in a public repo.~~ **Done
+  2026-08-26:** adopted as `ARCHITECTURE.md`, rewritten for an outside reader.
+  This turned out to matter more than a tidy-up — see §7.
 - `CODE_OF_CONDUCT.md`.
 
 ---
 
-## 5. Owed from 1.0.1
+## 5. The dangling-reference problem (resolved)
+
+Adopting the architecture document surfaced something the audit missed: **roughly
+190 `§` markers across the source and docs pointed at a specification that was
+never in the repository.**
+
+`// §4.2: read-only, no raw sockets`, `// Confidence follows §6`, `// human
+annotations are authoritative (§3.2)` — these are load-bearing comments on the
+project's least obvious decisions, and until now a contributor had no way to
+resolve any of them. The most-referenced markers were §3.3 (22 uses), §6 and
+§3.2 (18 each), and §4.2 (16).
+
+`ARCHITECTURE.md` adopts that numbering exactly, so every existing reference
+resolves without touching a line of code. The `§M7`–`§M12` markers are a separate
+case — they referenced pre-1.0 development milestones rather than a spec, and are
+noted as historical and retired on contact.
+
+This is the clearest single illustration of why 1.1 is aimed where it is. The
+comments were always excellent; they were addressed to someone who already knew
+the answers.
+
+## 6. Owed from 1.0.1
 
 **Six identification probes have never run against live hardware.** The parsers
 are tested against measured wire shapes; nothing has been exercised end to end
@@ -265,7 +305,7 @@ Ubuntu host, an ESPHome board, and an iPhone with Wi-Fi sync enabled.
 
 ---
 
-## 6. Order of work
+## 7. Order of work
 
 1. **M1** — unblocks enforcement for everything after it.
 2. **M3** — before M2, or every fixture churns when the vocabulary normalises.

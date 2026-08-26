@@ -138,4 +138,3 @@ func TestRescanSubnet(t *testing.T) {
 		}(), len(calls))
 	}
 }
-

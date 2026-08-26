@@ -49,7 +49,10 @@ func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	type link struct{ parent int64; port, speed string }
+	type link struct {
+		parent      int64
+		port, speed string
+	}
 	parent := map[int64]link{}
 	for _, t := range snap.Topology {
 		p, ok := ifaceOwner[strings.ToLower(t.Switch)]

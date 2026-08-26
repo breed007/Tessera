@@ -74,7 +74,7 @@ type deviceDTO struct {
 	Model        string `json:"model"`         // short code, e.g. "USPXG10P"
 	ModelDisplay string `json:"model_display"` // friendly name when the controller provides it, e.g. "USW Pro XG 10 PoE"
 	Type         string `json:"type"`          // usw | uap | ugw | udm | uxg ...
-	Version      string `json:"version"`        // running firmware, e.g. "8.7.5"
+	Version      string `json:"version"`       // running firmware, e.g. "8.7.5"
 	// Uplink: how this gear connects to its parent (→ the backbone topology).
 	Uplink uplinkDTO `json:"uplink"`
 }

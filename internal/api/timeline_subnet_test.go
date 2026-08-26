@@ -24,8 +24,8 @@ func TestComputeChanges(t *testing.T) {
 	}
 	// Newest-first, as ForSubjects returns.
 	obs := []observation.Observation{
-		o(40, observation.AttrFirmware, "7.5.4"),  // firmware 7.4.1 → 7.5.4
-		o(35, observation.AttrOpenPort, "tcp/443"), // new service
+		o(40, observation.AttrFirmware, "7.5.4"),     // firmware 7.4.1 → 7.5.4
+		o(35, observation.AttrOpenPort, "tcp/443"),   // new service
 		o(30, observation.AttrIPBinding, "10.0.0.7"), // ip 10.0.0.5 → 10.0.0.7
 		o(20, observation.AttrFirmware, "7.4.1"),
 		o(15, observation.AttrOpenPort, "tcp/22"), // first service

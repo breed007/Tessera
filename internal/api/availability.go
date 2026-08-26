@@ -9,11 +9,11 @@ import (
 // AvailabilityView is a host's uptime summary for its detail page.
 type AvailabilityView struct {
 	Online    bool                       `json:"online"`
-	Since     time.Time                  `json:"since"`       // when the current state began
-	Uptime24h float64                    `json:"uptime_24h"`  // 0–1, or -1 if unknown
-	Uptime7d  float64                    `json:"uptime_7d"`   // 0–1, or -1
-	Uptime30d float64                    `json:"uptime_30d"`  // 0–1, or -1
-	Events    []entity.AvailabilityEvent `json:"events"`      // recent transitions, newest first
+	Since     time.Time                  `json:"since"`      // when the current state began
+	Uptime24h float64                    `json:"uptime_24h"` // 0–1, or -1 if unknown
+	Uptime7d  float64                    `json:"uptime_7d"`  // 0–1, or -1
+	Uptime30d float64                    `json:"uptime_30d"` // 0–1, or -1
+	Events    []entity.AvailabilityEvent `json:"events"`     // recent transitions, newest first
 }
 
 const availabilityEventCap = 20

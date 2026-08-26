@@ -192,9 +192,9 @@ type AvailabilityEvent struct {
 type Event struct {
 	ID       int64     `json:"id"`
 	At       time.Time `json:"at"`
-	Kind     string    `json:"kind"`     // new_device|device_offline|device_online|ip_changed|conflict|risky_service
+	Kind     string    `json:"kind"`      // new_device|device_offline|device_online|ip_changed|conflict|risky_service
 	StableID string    `json:"stable_id"` // the host (or conflict subject) the change is about
-	Message  string    `json:"message"`  // human-readable summary
+	Message  string    `json:"message"`   // human-readable summary
 	Old      string    `json:"old,omitempty"`
 	New      string    `json:"new,omitempty"`
 }

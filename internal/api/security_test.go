@@ -130,4 +130,3 @@ func TestSecurityFindings(t *testing.T) {
 		t.Fatalf("expired suppress: high=%d suppressed=%d, want 1/0 (resurfaced)", d5.High, len(d5.Suppressed))
 	}
 }
-

@@ -17,13 +17,6 @@ passive and active signals, that a human then *annotates and corrects*.
 - **No phone-home, no telemetry.** Observation data never leaves the host except
   for explicitly configured, opt-in external lookups (Fingerbank — off by default).
 
-> **Status: M8 — feature-complete.** All milestones done: observation log + entity
-> schema (M1), §3.3 reconciliation engine (M2), UniFi poller (M3.5), passive sensor
-> (M3), active prober (M4), Fingerbank enrichment (M5), read API + web UI (M6),
-> export/interop (M7), and hardening + deploy (M8 — API token auth, bind-safety
-> refusal, port fail-fast, backpressure-tolerant write path, and GoReleaser
-> multi-arch releases with `.deb`/`.rpm`/`.apk` + systemd + Docker).
-
 ## What it looks like
 
 The inventory after a sweep — what was found, what is new, and what still needs

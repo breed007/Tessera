@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// ESPHome identity from the /events stream (ported from earlier work).
+// ESPHome identity from the /events stream.
 //
 // WHY NOT THE WEB PAGE — it carries nothing. Probing two garage controllers and
 // a plain sensor on 2026-08-14 showed the ESPHome web root is a BYTE-IDENTICAL
@@ -49,10 +49,10 @@ import (
 // It is also plain unicast HTTP, so unlike mDNS it survives a routed subnet.
 
 // Hard caps. /events NEVER CLOSES — it is a live telemetry stream, so a naive
-// read hangs the sweep forever. earlier work shipped a version that evaluated its
-// caps only INSIDE the read loop, which meant a quiet stream blocked
-// indefinitely: a device that sends nothing never reaches the check that would
-// have stopped waiting for it. The deadline below is therefore enforced by the
+// read hangs the sweep forever. Evaluating the caps only INSIDE the read loop
+// is not enough, and fails in the most annoying way: a device that connects and
+// then says nothing never reaches the check that would stop waiting for it, so
+// the read blocks indefinitely. The deadline below is therefore enforced by the
 // request context, outside the loop, and not only by the byte and entity counts.
 const (
 	esphomeMaxDuration = 3 * time.Second

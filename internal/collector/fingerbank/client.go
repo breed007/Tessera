@@ -16,8 +16,8 @@ import (
 // can DNS-preflight the exact name the client will resolve.
 const APIHost = "api.fingerbank.org"
 
-// defaultEndpoint is the verified Fingerbank interrogate endpoint (§7). earlier work
-// uses POST with a JSON body and the key as a query parameter.
+// defaultEndpoint is the verified Fingerbank interrogate endpoint (§7): POST
+// with a JSON body and the key as a query parameter.
 const defaultEndpoint = "https://" + APIHost + "/api/v2/combinations/interrogate"
 
 // errRateLimited signals an HTTP 429 (or treated-as-rate-limited 5xx) so the

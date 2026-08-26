@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/breed007/Tessera/security/advisories/new
+    about: Please report privately, not as a public issue. See SECURITY.md.
+  - name: How Tessera works
+    url: https://github.com/breed007/Tessera/blob/main/ARCHITECTURE.md
+    about: The data model, the collectors, and the confidence discipline.
+  - name: Contributing
+    url: https://github.com/breed007/Tessera/blob/main/CONTRIBUTING.md
+    about: The evidence standard this project holds to, before you send a patch.

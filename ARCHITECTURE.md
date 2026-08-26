@@ -317,6 +317,12 @@ logs.
 - **Comment the why.** The codebase explains non-obvious decisions inline,
   including the measurements behind them. Match that density — it is the
   project's most valuable asset and the reason changes here are reviewable.
+- **No references to other codebases or products.** State the fact and the
+  measurement; do not attribute them to another project, including the
+  maintainer's own. A reference a reader cannot follow is a dangling pointer, and
+  the measurement is complete without it. Technical citations a reader *can*
+  follow — RFCs, vendor specifications, upstream projects — are encouraged.
+  Enforced by CI.
 - **RBAC:** three roles — `admin` (everything, including settings and
   credentials), `operator` (curation only), `viewer` (read-only). Curation writes
   are audited.

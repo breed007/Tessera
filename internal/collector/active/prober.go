@@ -434,8 +434,8 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 	// pairing. A listener here is an iOS-family device and never a Mac, which
 	// makes it the one positive tell an iPhone or iPad offers a scanner: they
 	// advertise no _device-info, and their MACs are randomized per SSID by
-	// default. earlier work's M2 concluded the OPEN PORT is the signal — its TLS
-	// QueryType handshake said no more about the family than the listener does.
+	// default. The OPEN PORT is the signal: a lockdownd TLS handshake says no
+	// more about the device family than the listener itself already does.
 	//
 	// It cannot separate an iPhone from an iPad; that needs a paired GetValue,
 	// which needs a trust relationship this project will never establish. The

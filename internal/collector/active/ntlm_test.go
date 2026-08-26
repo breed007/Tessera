@@ -54,7 +54,7 @@ func utf16LEBytes(s string) []byte {
 }
 
 // The case that motivated the port: the AvPair is absent and the build is in the
-// Version field at offset 48. earlier work read only the AvPair and lost it.
+// Version field at offset 48. Reading only the AvPair loses it.
 func TestChallengeReadsBuildFromVersionField(t *testing.T) {
 	r := parseNTLMChallenge(buildChallenge(10, 0, 26100, true, false, "WORKSTATION01"))
 	if r == nil {

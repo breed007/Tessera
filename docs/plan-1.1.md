@@ -40,9 +40,10 @@ maintainer running four commands by hand, or not at all.
 
 **A detection change cannot be proven safe.** There is no fixture corpus. The
 only way to know a new rule did not break an existing classification is to own
-the affected device. earlier work deferred this same corpus twice; its own
-postmortem calls it "the standing answer" to a failure mode that recurred four
-times in one release, and records it as still unbuilt.
+the affected device. A corpus like this is easy to defer and expensive to
+lack, because the failure it prevents is invisible: a change that is correct in
+isolation, silently breaking a classification nobody here owns the hardware to
+notice.
 
 **The project's standard is unwritten.** Tessera holds an unusually strict line —
 absence is never a fact, confidence must stay honest, refuse rather than guess,
@@ -83,9 +84,9 @@ gives full provenance for *sources*, and the 1.0 UI can already say which
 *signal* won — but a contributor debugging "why does my doorbell come out as a
 camera" has no way to ask which rule fired.
 
-That is the missing rung. earlier work reached the same conclusion from the other
-direction and made matched-rule capture (its 6a) the prerequisite for everything
-else in its rule arc.
+That is the missing rung, and it gates everything downstream of it: you cannot
+offer to generate a rule from an operator's correction until you can say which
+rule was wrong in the first place.
 
 ---
 
@@ -117,8 +118,8 @@ fixtures, or every fixture churns when the vocabulary is normalised.
 
 ### M2 — The identification regression corpus · *medium* · **the centerpiece**
 
-Tessera has a structural advantage earlier work never had: **the observation log is
-already a replayable fixture.** A slice of the log plus the entities it should
+Tessera has a structural advantage here: **the observation log is already a
+replayable fixture.** A slice of the log plus the entities it should
 fold into is a complete, deterministic test of the entire identification path —
 no network, no hardware, no mocking.
 
@@ -229,8 +230,8 @@ produced it.
 | **Correction feedback loop** (§5.7) | The strongest item on the roadmap, and an *operator* feature. This release is for contributors; shipping it here would be scope creep against the release's own stated audience. M5 is its prerequisite — build that, then do this properly in 1.2. |
 | Non-Apple exact-model table (§5.2) | Large, and it is precisely the licensing trap `NOTICE.md` already documents. Solving it means acquiring several more `UNVERIFIED` entries. |
 | TLS SNI / passive User-Agent (§5.1) | Real signals, but both are pcap-gated and the shipped build has capture off. Would deliver strong detection most installs cannot use. Revisit if that changes. |
-| Rule editor UI | earlier work's own experience: three malformed rules once took down all 1,124 because the rules file fails to decode as a unit. Not before M2 exists. |
-| Rule-pack sharing / marketplace | Audience mismatch, same as earlier work's finding. |
+| Rule editor UI | A user-editable rule store is a footgun without a corpus to validate against: a rule set that fails to decode as a unit takes every rule with it, and the self-checks pass vacuously because nothing is left to check. Not before M2 exists. |
+| Rule-pack sharing / marketplace | Audience mismatch — rule distribution serves fleet operators, and this release is for contributors. |
 | Monitoring and alerting expansion | The fastest route to being worse than LibreNMS at LibreNMS's job. |
 
 ### Permanently out of scope

@@ -1,0 +1,84 @@
+name: Device identified incorrectly
+description: Tessera called your device the wrong thing, or nothing at all
+labels: ["identification"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is the most useful kind of issue for Tessera, because you own
+        hardware the maintainer does not.
+
+        **Please redact before pasting.** Issues are public and permanent, and
+        scan output from a real network is a floor plan of your home: hostnames
+        carry people's names, an IoT subnet enumerates what is in which room,
+        and MACs are permanent hardware identifiers.
+
+        Replace hostnames, renumber addresses into documentation ranges, and
+        reduce MACs to the vendor prefix (`aa:bb:cc:…`) — that prefix is the
+        part identification actually uses, so redacting the rest costs nothing.
+
+  - type: input
+    id: device
+    attributes:
+      label: What is the device, really?
+      description: Make, model, and OS version if you know them.
+      placeholder: Reolink RLC-810A camera, firmware 3.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: reported
+    attributes:
+      label: What did Tessera call it?
+      placeholder: "IoT device / no OS / no model"
+    validations:
+      required: true
+
+  - type: input
+    id: expected
+    attributes:
+      label: What should it have said?
+      placeholder: "camera / Linux / RLC-810A"
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: |
+        The observations Tessera recorded for this host — the Observations view
+        filtered to it, or `/api/export/inventory.json`. **Redacted**, please.
+
+        This is the part that makes the issue actionable: it shows what signals
+        the device actually emitted, which is what any fix has to key on.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: ports
+    attributes:
+      label: Open ports, if you know them
+      description: |
+        Especially any port a probe might key on. Note that Tessera only probes
+        ports in its configured list, so a useful signal may be invisible to it
+        simply because the port is not scanned.
+      render: text
+
+  - type: input
+    id: version
+    attributes:
+      label: Tessera version and build
+      description: From `tessera version`, or the footer of any page.
+      placeholder: tessera 1.0.1 (build 2026.08.16.17.01)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Confirmation
+      options:
+        - label: I have redacted hostnames, addresses and MACs belonging to my network
+          required: true

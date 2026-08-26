@@ -1,0 +1,110 @@
+name: CI
+
+# The project's own four-step validation cadence, plus the two checks that only
+# a machine reliably remembers: formatting, and the capture-enabled build that
+# nothing compiles by hand.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: build · vet · test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Step 1 of the cadence.
+      - name: Build
+        run: go build ./...
+
+      # Step 2. The UI has NO build step, so this is the only thing standing
+      # between a syntax error in app.js and a blank page in production.
+      - name: Check UI syntax
+        run: node --check internal/web/assets/app.js
+
+      # Step 3.
+      - name: Vet
+        run: go vet ./...
+
+      # Step 4.
+      - name: Test
+        run: go test ./...
+
+      # Tessera's source cites evidence, not other projects. A reference a
+      # reader cannot follow is a dangling pointer — see CONTRIBUTING.md.
+      # Technical citations (RFCs, vendor specs, upstream projects) are fine and
+      # are not matched here.
+      - name: No references to other codebases
+        run: |
+          if git grep -nIiE 'ip.?recon|the project|recon suite' -- . ':!.github/workflows/ci.yml'; then
+            echo "::error::Tessera's source does not reference other projects. State the fact and the measurement instead — see CONTRIBUTING.md."
+            exit 1
+          fi
+          echo "clean"
+
+      # Enforceable only because the tree was formatted first; see 49d9610.
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l internal cmd)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::these files are not gofmt-clean:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+  pcap:
+    name: capture-enabled build
+    runs-on: ubuntu-latest
+    # The released binaries are pure Go, so nothing exercises the `pcap` build
+    # in normal work. It is therefore the build most likely to rot unnoticed —
+    # which is exactly why CI compiles it.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Install libpcap
+        run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+
+      - name: Build with -tags pcap
+        run: go build -tags pcap ./...
+
+      - name: Vet with -tags pcap
+        run: go vet -tags pcap ./...
+
+  release-config:
+    name: goreleaser config
+    runs-on: ubuntu-latest
+    # The release config is load-bearing and is otherwise only exercised at
+    # release time, when a mistake is most expensive to discover.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: latest
+          args: check

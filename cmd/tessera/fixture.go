@@ -4,13 +4,19 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/fixture"
 	"github.com/breed007/Tessera/internal/netid"
+	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/reconcile"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // cmdFixture captures a regression fixture from a live install.
@@ -95,7 +101,9 @@ func cmdFixture(args []string) error {
 	f := fixture.FromObservations(fxName, obs)
 	f.Note = *note
 	f.Description = fmt.Sprintf("Captured from a live install: %s", hostSummary(host))
-	f.Expect = fixture.Expect{Hosts: []map[string]string{expectFor(host)}}
+	// Only the identity for now; the fields are filled in AFTER redaction, from
+	// a replay of what the fixture will actually contain — see below.
+	f.Expect = fixture.Expect{Hosts: []map[string]string{{"stable_id": host.StableID}}}
 
 	if *noRedact {
 		fmt.Fprintln(os.Stderr,
@@ -105,6 +113,28 @@ func cmdFixture(args []string) error {
 				"         permanent hardware identifier.")
 	} else {
 		fixture.NewRedactor().Redact(f)
+	}
+
+	// THE EXPECTATION IS TAKEN FROM A REPLAY OF THE FIXTURE, NOT FROM THE LIVE
+	// ENTITY. Redaction rewrites hostnames to host-N, and several inference
+	// rules key on the hostname — so a device the live install classed via
+	// hostname:esp-iot or hostname:camera would replay to nothing, and a
+	// fixture captured from the live answer would fail the moment it joined the
+	// corpus. Replaying the redacted observations through a throwaway
+	// reconciler records what the corpus will genuinely see, which is the only
+	// thing worth telling the contributor is "what Tessera does today".
+	replayed, err := expectFromReplay(ctx, f, f.Expect.Hosts[0]["stable_id"], log)
+	if err != nil {
+		return fmt.Errorf("fixture: replay: %w", err)
+	}
+	f.Expect.Hosts[0] = replayed
+	if len(replayed) == 1 {
+		fmt.Fprintln(os.Stderr,
+			"NOTE: after redaction this device replays with NO classification. The live\n"+
+				"      install identified it from a signal redaction removes (usually its\n"+
+				"      hostname). The fixture is still valid — it documents that the\n"+
+				"      redacted evidence alone is not enough — but if you expected a class,\n"+
+				"      the fix belongs in a probe or vendor rule, not a hostname rule.")
 	}
 
 	path := *out
@@ -122,6 +152,54 @@ func cmdFixture(args []string) error {
 	fmt.Println("If it is not, edit `expect` to the right answer — the fixture then")
 	fmt.Println("becomes a failing test that describes the bug exactly.")
 	return nil
+}
+
+// expectFromReplay folds the fixture through a throwaway store and reconciler
+// and returns the resulting host's identification — the same path the corpus
+// test uses, so what is recorded here is what the corpus will assert.
+func expectFromReplay(ctx context.Context, f *fixture.Fixture, stableID string, log *slog.Logger) (map[string]string, error) {
+	dir, err := os.MkdirTemp("", "tessera-fixture-replay-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+
+	st, err := sqlite.Open(filepath.Join(dir, "replay.db"))
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		return nil, err
+	}
+
+	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	sink := observation.NewSink("fixture-replay", st)
+	last := t0
+	for _, o := range f.Replay(t0) {
+		if _, err := sink.Record(ctx, o.Source, o.SubjectType, o.Subject,
+			o.Attribute, o.Value, o.Confidence, observation.At(o.ObservedAt)); err != nil {
+			return nil, err
+		}
+		if o.ObservedAt.After(last) {
+			last = o.ObservedAt
+		}
+	}
+	recon := reconcile.New(st, log, reconcile.Params{Now: func() time.Time { return last.Add(time.Minute) }})
+	if _, err := recon.Rebuild(ctx); err != nil {
+		return nil, err
+	}
+	snap, err := st.LoadEntities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range snap.Hosts {
+		if h.StableID == stableID {
+			return expectFor(h), nil
+		}
+	}
+	// The host did not fold at all — still a valid (if empty) expectation.
+	return map[string]string{"stable_id": stableID}, nil
 }
 
 // findFixtureHost resolves a MAC, IP or stable id to a host.

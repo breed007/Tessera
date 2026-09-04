@@ -16,10 +16,12 @@ import (
 // working — device classes, OS versions, subnets, services, topology and a real
 // disagreement — without pointing Tessera at anything they own.
 //
-// EVERY VALUE HERE IS INVENTED. The addresses are RFC 5737/1918 documentation
-// ranges, the MACs are drawn from the reserved aa:bb:cc prefix (with a few
-// vendor-shaped ones where the OUI is the point), and no hostname, room or
-// person corresponds to anybody. That is deliberate: a screenshot of a real
+// EVERY VALUE HERE IS INVENTED. The addresses are RFC 1918 private ranges, the
+// MACs are drawn from 00:00:5e:00:53:xx — the RFC 7042 documentation range,
+// whose locally-administered bit is CLEAR so vendors survive §6 — and no
+// hostname, room or person corresponds to anybody. (An earlier prefix, aa:bb:cc,
+// had that bit SET, which silently flagged every demo device as randomized and
+// discarded every vendor.) That is deliberate: a screenshot of a real
 // network is a floor plan of somebody's house, and this file exists so nobody
 // has to publish one.
 //

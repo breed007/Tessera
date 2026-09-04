@@ -63,15 +63,17 @@ func cmdDemo(args []string) error {
 				"b8:27:eb:11:22:33", observation.AttrHostname, "pihole", 80,
 				observation.At(t0.Add(time.Second)))
 		},
-		// A randomized-MAC device (locally-administered bit set) — §6.
+		// A randomized-MAC device — §6. 0x02 in the first octet is the
+		// locally-administered bit; the documentation-range OUI 00:00:5e used
+		// elsewhere has it CLEAR, so this one deliberately does not use it.
 		func() (int64, error) {
 			return arp.Record(ctx, observation.SourcePassiveARP, observation.SubjectMAC,
-				"00:00:5e:00:53:01", observation.AttrIPBinding, "10.0.0.55", 95,
+				"02:00:5e:00:53:01", observation.AttrIPBinding, "10.0.0.55", 95,
 				observation.At(t0.Add(2*time.Second)))
 		},
 		func() (int64, error) {
 			return arp.Record(ctx, observation.SourcePassiveDHCP, observation.SubjectMAC,
-				"00:00:5e:00:53:01", observation.AttrHostname, "iPhone", 70,
+				"02:00:5e:00:53:01", observation.AttrHostname, "iPhone", 70,
 				observation.At(t0.Add(3*time.Second)))
 		},
 		// An IP seen alive by the active prober with no MAC yet → provisional host.

@@ -290,6 +290,22 @@ func (e *engine) host(key string) *hostAcc {
 }
 
 func (e *engine) hostAttr(h *hostAcc, obs observation.Observation) {
+	// device_class is normalised HERE, as it enters the accumulator, and nowhere
+	// downstream. Normalising only at the fold left conflict detection comparing
+	// raw spellings, so UniFi's "NAS" and mDNS's "nas" folded to one class and
+	// then opened a conflict between two spellings of it — an unresolvable
+	// disagreement about nothing. One normalisation point means the winner,
+	// precedence, and conflicts all reason about the same value.
+	//
+	// The log itself is untouched; this is the in-memory copy. A value that
+	// normalises to nothing (a behavioural statement, not a class) contributes
+	// no candidate at all, so it can neither win nor leave provenance behind.
+	if obs.Attribute == observation.AttrDeviceClass {
+		obs.Value = deviceclass.Normalize(obs.Value)
+		if obs.Value == "" {
+			return
+		}
+	}
 	r := h.attrs[obs.Attribute]
 	if r == nil {
 		r = &resolver{}
@@ -525,7 +541,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			// is retroactive: entities rebuild from the log, so a normalisation
 			// added today corrects every stored classification on the next
 			// reconcile, with no migration.
-			host.DeviceClass = deviceclass.Normalize(s.obs.Value)
+			host.DeviceClass = s.obs.Value // already canonical — see hostAttr
 			host.DeviceClassBy = string(s.obs.Source)
 			host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
 		}

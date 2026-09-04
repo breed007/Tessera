@@ -176,3 +176,109 @@ func TestScrubTextHandlesOverlappingNames(t *testing.T) {
 		t.Errorf("scrub lost a replacement: %q (want %s and %s)", got, shortName, longName)
 	}
 }
+
+// ── regressions from the 1.1 review ─────────────────────────────────────────
+
+// IPv6 must be renumbered, not passed through. The first redactor only parsed
+// dotted quads and let a contributor's ISP prefix into a "redacted" fixture.
+func TestRedactRenumbersIPv6(t *testing.T) {
+	f := &Fixture{Observations: []Observation{
+		{Source: "unifi", SubjectType: "ipv6", Subject: "2601:648:8a00:1234:1c2e:aabb:ccdd:eeff",
+			Attribute: "liveness", Value: "up", Confidence: 90},
+		{Source: "unifi", SubjectType: "ipv6", Subject: "2601:648:8a00:1234:1c2e:aabb:ccdd:0001",
+			Attribute: "liveness", Value: "up", Confidence: 90},
+		{Source: "unifi", SubjectType: "ipv6", Subject: "2601:648:8a00:9999::7",
+			Attribute: "liveness", Value: "up", Confidence: 90},
+	}}
+	NewRedactor().Redact(f)
+	blob, _ := json.Marshal(f)
+	if strings.Contains(string(blob), "2601:648") {
+		t.Fatalf("IPv6 prefix survived redaction: %s", blob)
+	}
+	// Two hosts on one /64 and one on another: grouping must survive.
+	nets := map[string]bool{}
+	for _, o := range f.Observations {
+		if !strings.HasPrefix(o.Subject, "2001:db8:") {
+			t.Errorf("IPv6 not in the documentation range: %q", o.Subject)
+		}
+		nets[o.Subject[:strings.LastIndex(o.Subject, "::")]] = true
+	}
+	if len(nets) != 2 {
+		t.Errorf("distinct /64s after redaction = %d, want 2 (%v)", len(nets), nets)
+	}
+}
+
+// A MAC in a shape the parser does not accept is replaced, never returned as-is.
+func TestRedactNeverPassesAMACThrough(t *testing.T) {
+	r := NewRedactor()
+	for _, in := range []string{"A8-51-AB-8A-6F-6B", "a851.ab8a.6f6b", "not a mac at all", "a8:51:ab"} {
+		out := r.mac(in)
+		if out == in || strings.Contains(strings.ToLower(out), "6f6b") || strings.Contains(strings.ToLower(out), "6f:6b") {
+			t.Errorf("mac(%q) = %q — original leaked", in, out)
+		}
+	}
+	// Dash and colon spellings of one address must map to the same replacement.
+	if r.mac("a8-51-ab-8a-6f-6b") != r.mac("A8:51:AB:8A:6F:6B") {
+		t.Error("the same MAC in two spellings got two replacements")
+	}
+}
+
+// An address quoted inside a banner must be rewritten to the SAME replacement
+// its subject got — otherwise the fixture both leaks it and breaks bijection.
+func TestRedactScrubsAddressesInsideFreeText(t *testing.T) {
+	f := &Fixture{Observations: []Observation{
+		{Source: "passive_arp", SubjectType: "mac", Subject: "a8:51:ab:8a:6f:6b",
+			Attribute: "ip_binding", Value: "192.168.60.121", Confidence: 95},
+		{Source: "passive_ssdp", SubjectType: "ipv4", Subject: "192.168.60.121",
+			Attribute: "service_banner", Value: "LOCATION: http://192.168.60.121:8080/desc.xml from a8:51:ab:8a:6f:6b", Confidence: 60},
+		// An address that appears ONLY inside free text, never as a subject.
+		{Source: "active_tcp", SubjectType: "ipv4", Subject: "192.168.60.121",
+			Attribute: "service_banner", Value: "upstream 192.168.60.1 via 10.0.0.9", Confidence: 60},
+	}}
+	NewRedactor().Redact(f)
+	blob := string(mustJSON(t, f))
+	for _, bad := range []string{"192.168.60.121", "192.168.60.1", "10.0.0.9", "8a:6f:6b"} {
+		if strings.Contains(blob, bad) {
+			t.Errorf("free text still contains %q", bad)
+		}
+	}
+	// Bijection: the subject and the quoted copy must agree.
+	subj := f.Observations[1].Subject
+	if !strings.Contains(f.Observations[1].Value, subj) {
+		t.Errorf("subject %q and its quoted copy diverged: %q", subj, f.Observations[1].Value)
+	}
+	// And a replacement must not be re-redacted on the next pass over the text.
+	if strings.Count(f.Observations[1].Value, "10.10.") != 1 {
+		t.Errorf("replacement was itself rewritten: %q", f.Observations[1].Value)
+	}
+}
+
+// NetBIOS reports names in uppercase; mDNS in lowercase. One machine, one
+// placeholder, and the uppercase echo must not survive in a banner.
+func TestRedactHostnamesCaseInsensitively(t *testing.T) {
+	f := &Fixture{Observations: []Observation{
+		{Source: "passive_mdns", SubjectType: "mac", Subject: "a8:51:ab:8a:6f:6b",
+			Attribute: "hostname", Value: "nas.local", Confidence: 80},
+		{Source: "active_ntlm", SubjectType: "mac", Subject: "a8:51:ab:8a:6f:6b",
+			Attribute: "hostname", Value: "NAS.LOCAL", Confidence: 78},
+		{Source: "active_ntlm", SubjectType: "mac", Subject: "a8:51:ab:8a:6f:6b",
+			Attribute: "service_banner", Value: "NTLM target: NAS.LOCAL", Confidence: 75},
+	}}
+	NewRedactor().Redact(f)
+	if f.Observations[0].Value != f.Observations[1].Value {
+		t.Errorf("case variants of one hostname got two placeholders: %q vs %q",
+			f.Observations[0].Value, f.Observations[1].Value)
+	}
+	if strings.Contains(strings.ToLower(f.Observations[2].Value), "nas") {
+		t.Errorf("uppercase hostname echo survived in banner: %q", f.Observations[2].Value)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

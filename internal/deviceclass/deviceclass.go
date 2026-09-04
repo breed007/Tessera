@@ -135,10 +135,20 @@ var fuzzy = []struct {
 	needle string
 	class  string
 }{
+	// Home-automation "switches" and "phones" must be caught BEFORE the
+	// infrastructure and mobile needles below, or a Z-Wave wall switch files
+	// as network gear and a desk phone as somebody's mobile. Verified against
+	// third-party phrasings: "Smart Switch", "Dimmer Switch", "Wall Switch",
+	// "light switch", "Smart Plug/Switch", "Cisco VoIP Phone", "VoIP Phone/ATA".
+	{"smart switch", IoTDevice}, {"wall switch", IoTDevice}, {"light switch", IoTDevice},
+	{"dimmer", IoTDevice}, {"plug", IoTDevice}, {"relay", IoTDevice},
+	{"voip", VoIPDevice}, {"sip phone", VoIPDevice}, {"ip phone", VoIPDevice},
+	{"desk phone", VoIPDevice}, {"/ata", VoIPDevice},
+
 	{"access point", AccessPoint},
 	{"router", RouterGateway}, {"gateway", RouterGateway},
 	{"firewall", Firewall},
-	{"switch", Switch}, // after smart plug / switch is handled by aliases
+	{"switch", Switch},
 	{"printer", Printer}, {"scanner", Printer},
 	{"camera", Camera}, {"doorbell", Camera},
 	{"speaker", Speaker},
@@ -148,7 +158,7 @@ var fuzzy = []struct {
 	{"server", Server},
 	{"laptop", Computer}, {"desktop", Computer}, {"computer", Computer},
 	{"thermostat", IoTDevice}, {"sensor", IoTDevice}, {"bulb", IoTDevice},
-	{"plug", IoTDevice}, {"lock", IoTDevice},
+	{"lock", IoTDevice},
 }
 
 // Normalize maps any device-class string to the vocabulary.

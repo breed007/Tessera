@@ -47,7 +47,7 @@ const (
 	catVendor     = "vendor"
 	catHostname   = "hostname"
 	catBanner     = "banner"
-	catDHCPVendor = "dhcp_vendor"
+	catDHCPVendor = "dhcp" // matches the "dhcp:" rule-id prefix; the two must not drift
 	catTCP        = "tcp"
 )
 
@@ -82,6 +82,14 @@ func (v voter) add(candidate, category, rule string, weight int) {
 	}
 	t.weight += weight
 	t.cats[category] = true
+	// One rule can be reached from two categories (applyAppleFamily fires from
+	// both the vendor and the hostname switch). Both votes count toward
+	// confidence; the rule is listed once.
+	for _, have := range t.rules {
+		if have == rule {
+			return
+		}
+	}
 	t.rules = append(t.rules, rule)
 }
 

@@ -351,9 +351,13 @@ func TestConflictRecorded(t *testing.T) {
 	if c == nil {
 		t.Fatal("expected a device_class conflict, got none")
 	}
-	// Winner (value_a) is SBC; the disagreeing value_b is NAS.
-	if c.ValueA != "SBC" || c.SourceA != "fingerbank" {
-		t.Errorf("conflict winner = %q/%q, want SBC/fingerbank", c.ValueA, c.SourceA)
+	// Winner (value_a) is Fingerbank's "SBC" — recorded as the vocabulary's
+	// `computer`, since device_class is normalised as it enters the accumulator
+	// and conflicts see the same value the fold does. The disagreeing value_b
+	// is NAS. (The two are genuinely different classes, so this conflict is
+	// real; a spelling-only difference would not open one.)
+	if c.ValueA != "computer" || c.SourceA != "fingerbank" {
+		t.Errorf("conflict winner = %q/%q, want computer/fingerbank", c.ValueA, c.SourceA)
 	}
 	if c.ValueB != "NAS" || c.SourceB != "unifi" {
 		t.Errorf("conflict runner-up = %q/%q, want NAS/unifi", c.ValueB, c.SourceB)
@@ -597,5 +601,55 @@ func TestOSVersionCorroboration(t *testing.T) {
 				t.Errorf("os_version = %q (set=%v), want set=%v", h.OSVersion, got, tc.wantVerSet)
 			}
 		})
+	}
+}
+
+// Two spellings of one class from two sources must fold to one class WITHOUT
+// opening a conflict. Before normalisation moved to ingestion, "NAS" vs "nas"
+// folded correctly and then recorded a disagreement about nothing.
+func TestSpellingVariantsDoNotConflict(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	sink := observation.NewSink("seed", st)
+	rec := func(src observation.Source, v string, c int) {
+		if _, err := sink.Record(ctx, src, observation.SubjectMAC, "00:00:5e:00:53:99",
+			observation.AttrDeviceClass, v, c, observation.At(testT0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(observation.SourceUniFi, "NAS", 75)
+	rec(observation.SourceActiveMDNS, "nas", 70)
+	rec(observation.SourceFingerbank, "Network Attached Storage", 65)
+	if _, err := New(st, nil, testParams()).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := st.LoadEntities(ctx)
+	if got := snap.Hosts[0].DeviceClass; got != "NAS" {
+		t.Errorf("device_class = %q, want NAS", got)
+	}
+	for _, c := range snap.Conflicts {
+		if c.Attribute == "device_class" {
+			t.Errorf("false conflict between spellings: %q vs %q", c.ValueA, c.ValueB)
+		}
+	}
+}
+
+// A value that normalises to nothing contributes no candidate, so it can
+// neither win nor leave provenance on a host with no class.
+func TestDroppedClassLeavesNoProvenance(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	sink := observation.NewSink("seed", st)
+	if _, err := sink.Record(ctx, observation.SourceUniFi, observation.SubjectMAC, "00:00:5e:00:53:98",
+		observation.AttrDeviceClass, "firewalled / embedded device", 70, observation.At(testT0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(st, nil, testParams()).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := st.LoadEntities(ctx)
+	h := snap.Hosts[0]
+	if h.DeviceClass != "" || h.DeviceClassBy != "" {
+		t.Errorf("dropped class left class=%q by=%q", h.DeviceClass, h.DeviceClassBy)
 	}
 }

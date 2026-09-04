@@ -103,6 +103,10 @@ func TestEmittedClassesAreInTheVocabulary(t *testing.T) {
 		regexp.MustCompile(`dev\.add\("([^"]+)"`),
 		regexp.MustCompile(`deviceClass\s*[:=]\s*"([^"]+)"`),
 		regexp.MustCompile(`return\s+"([^"]+)",\s*pick\(os`),
+		// The (class, os[, precise]) tuple shape the passive mDNS classifiers
+		// return. This was the blind spot: parse.go kept emitting a retired
+		// class for a full release because none of the patterns above matched.
+		regexp.MustCompile(`(?m)return\s+"([^"]+)",\s*"[^"]*"(?:,\s*(?:true|false))?\s*$`),
 	}
 
 	seen := map[string][]string{}
@@ -145,6 +149,31 @@ func TestEmittedClassesAreInTheVocabulary(t *testing.T) {
 				"Either use an existing class, or add one — the bar is that it must change what an "+
 				"operator would DO with the device, not merely what it is.",
 				lit, strings.Join(paths, ", "), got)
+		}
+	}
+}
+
+// ── regressions from the 1.1 review ─────────────────────────────────────────
+
+// A home-automation "switch" is not network infrastructure, and a desk phone is
+// not somebody's mobile. Both were misfiled by needle ordering.
+func TestNormalizeThirdPartyPhrasings(t *testing.T) {
+	cases := map[string]string{
+		"Smart Switch":      IoTDevice,
+		"Dimmer Switch":     IoTDevice,
+		"Wall Switch":       IoTDevice,
+		"light switch":      IoTDevice,
+		"Smart Plug/Switch": IoTDevice,
+		"Cisco VoIP Phone":  VoIPDevice,
+		"VoIP Phone/ATA":    VoIPDevice,
+		"Polycom IP Phone":  VoIPDevice,
+		// And the infrastructure meaning must still win when it is meant.
+		"Netgear Managed Switch": Switch,
+		"24-port PoE switch":     Switch,
+	}
+	for in, want := range cases {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -341,7 +341,7 @@ func classifyMDNSService(svc string) (dev, os string) {
 	case "_homekit", "_hap", "_hue", "_matter", "_matterc":
 		return "IoT device", ""
 	case "_apple-mobdev2":
-		return "Apple mobile device", "iOS"
+		return "mobile device", "iOS"
 	}
 	return "", ""
 }
@@ -369,9 +369,9 @@ func classifyMDNSModel(model string) (dev, os string, precise bool) {
 	case strings.HasPrefix(m, "audioaccessory"):
 		return "speaker", "", false
 	case strings.HasPrefix(m, "iphone"), strings.HasPrefix(m, "ipod"):
-		return "Apple mobile device", "iOS", false
+		return "mobile device", "iOS", false
 	case strings.HasPrefix(m, "ipad"):
-		return "Apple mobile device", "iPadOS", false
+		return "mobile device", "iPadOS", false
 	case strings.HasPrefix(m, "watch"):
 		return "smartwatch", "watchOS", false
 	case strings.HasPrefix(m, "macbook"), strings.HasPrefix(m, "imac"), strings.HasPrefix(m, "macmini"),

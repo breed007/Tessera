@@ -20,3 +20,6 @@
 # Editor / OS noise
 .DS_Store
 *.swp
+
+# Claude Code (machine-local)
+.claude/settings.local.json

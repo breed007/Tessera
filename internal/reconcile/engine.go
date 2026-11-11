@@ -255,7 +255,7 @@ func (e *engine) applyIP(h *hostAcc, obs observation.Observation) {
 		e.support(a, obs.ObservedAt)
 	case observation.AttrDeviceClass, observation.AttrOSGuess, observation.AttrOSVersion, observation.AttrTCPBehavior, observation.AttrModel,
 		observation.AttrDisplayName, observation.AttrIsExpected, observation.AttrIgnored, observation.AttrTags, observation.AttrNotes, observation.AttrIcon:
-		// IP-subject classification (SNMP), behavioural fingerprint, and IP-keyed
+		// IP-subject classification (SNMP), behavioral fingerprint, and IP-keyed
 		// manual annotations.
 		e.hostAttr(h, obs)
 	case observation.AttrReservation:
@@ -290,15 +290,15 @@ func (e *engine) host(key string) *hostAcc {
 }
 
 func (e *engine) hostAttr(h *hostAcc, obs observation.Observation) {
-	// device_class is normalised HERE, as it enters the accumulator, and nowhere
-	// downstream. Normalising only at the fold left conflict detection comparing
+	// device_class is normalized HERE, as it enters the accumulator, and nowhere
+	// downstream. Normalizing only at the fold left conflict detection comparing
 	// raw spellings, so UniFi's "NAS" and mDNS's "nas" folded to one class and
 	// then opened a conflict between two spellings of it — an unresolvable
-	// disagreement about nothing. One normalisation point means the winner,
+	// disagreement about nothing. One normalization point means the winner,
 	// precedence, and conflicts all reason about the same value.
 	//
 	// The log itself is untouched; this is the in-memory copy. A value that
-	// normalises to nothing (a behavioural statement, not a class) contributes
+	// normalizes to nothing (a behavioral statement, not a class) contributes
 	// no candidate at all, so it can neither win nor leave provenance behind.
 	if obs.Attribute == observation.AttrDeviceClass {
 		obs.Value = deviceclass.Normalize(obs.Value)
@@ -534,11 +534,11 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			host.Model = w
 		}
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrDeviceClass], e.precedence["device_class"]); ok {
-			// Normalised at the FOLD, not at emission. Collectors disagree on
+			// Normalized at the FOLD, not at emission. Collectors disagree on
 			// spelling, third-party enrichment has its own taxonomy, and the log
 			// is append-only — so the one place every value must pass through is
 			// the only place a vocabulary can be enforced. It also means the fix
-			// is retroactive: entities rebuild from the log, so a normalisation
+			// is retroactive: entities rebuild from the log, so a normalization
 			// added today corrects every stored classification on the next
 			// reconcile, with no migration.
 			host.DeviceClass = s.obs.Value // already canonical — see hostAttr

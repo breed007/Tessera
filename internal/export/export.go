@@ -75,7 +75,7 @@ func genInventoryJSON(w io.Writer, snap entity.Snapshot) error {
 // ── generic CSV ──────────────────────────────────────────────────────────────
 
 func genHostsCSV(w io.Writer, snap entity.Snapshot) error {
-	cw := csv.NewWriter(w)
+	cw := newCSV(w)
 	_ = cw.Write([]string{"stable_id", "display_name", "device_class", "os_guess", "confidence", "is_expected", "notes", "macs", "ips", "vendor", "first_seen", "last_seen"})
 	macs, ips, vendor := hostIdentities(snap)
 	for _, h := range snap.Hosts {
@@ -90,7 +90,7 @@ func genHostsCSV(w io.Writer, snap entity.Snapshot) error {
 }
 
 func genAddressesCSV(w io.Writer, snap entity.Snapshot) error {
-	cw := csv.NewWriter(w)
+	cw := newCSV(w)
 	_ = cw.Write([]string{"ip", "ip_version", "state", "mac", "host", "subnet", "first_seen", "last_seen"})
 	hostByID := hostByID(snap)
 	subnetByID := subnetByID(snap)
@@ -110,7 +110,7 @@ func genAddressesCSV(w io.Writer, snap entity.Snapshot) error {
 }
 
 func genSubnetsCSV(w io.Writer, snap entity.Snapshot) error {
-	cw := csv.NewWriter(w)
+	cw := newCSV(w)
 	_ = cw.Write([]string{"cidr", "vlan_id", "name", "gateway", "source", "first_seen", "last_seen"})
 	for _, s := range snap.Subnets {
 		_ = cw.Write([]string{s.CIDR, intPtr(s.VLANID), s.Name, s.Gateway, s.Source, ts(s.FirstSeen), ts(s.LastSeen)})
@@ -124,7 +124,7 @@ func genSubnetsCSV(w io.Writer, snap entity.Snapshot) error {
 // unlisted addresses in a prefix as available).
 
 func genNetBoxIPs(w io.Writer, snap entity.Snapshot) error {
-	cw := csv.NewWriter(w)
+	cw := newCSV(w)
 	_ = cw.Write([]string{"address", "status", "dns_name", "description"})
 	hostByID := hostByID(snap)
 	prefixLen := addressPrefixLen(snap)
@@ -147,7 +147,7 @@ func genNetBoxIPs(w io.Writer, snap entity.Snapshot) error {
 }
 
 func genNetBoxPrefixes(w io.Writer, snap entity.Snapshot) error {
-	cw := csv.NewWriter(w)
+	cw := newCSV(w)
 	_ = cw.Write([]string{"prefix", "status", "vlan", "description"})
 	for _, s := range snap.Subnets {
 		_ = cw.Write([]string{s.CIDR, "active", intPtr(s.VLANID), s.Name})
@@ -161,7 +161,7 @@ func genNetBoxPrefixes(w io.Writer, snap entity.Snapshot) error {
 // common shape and may need light mapping on import.
 
 func genPhpIPAMAddresses(w io.Writer, snap entity.Snapshot) error {
-	cw := csv.NewWriter(w)
+	cw := newCSV(w)
 	_ = cw.Write([]string{"ip_addr", "hostname", "mac", "description", "state"})
 	hostByID := hostByID(snap)
 	for _, a := range snap.Addresses {
@@ -308,4 +308,33 @@ func joinSlash(v []string) string {
 		out += s
 	}
 	return out
+}
+
+// safeCSV neutralizes spreadsheet formulas on the way out. Hostnames, display
+// names, and banners are whatever a device on the network chose to announce, and
+// a cell beginning with = + - or @ is executed by Excel and its relatives when
+// the export is opened.
+type safeCSV struct{ *csv.Writer }
+
+func newCSV(w io.Writer) safeCSV { return safeCSV{csv.NewWriter(w)} }
+
+func (c safeCSV) Write(record []string) error {
+	safe := make([]string, len(record))
+	for i, cell := range record {
+		safe[i] = neutralizeFormula(cell)
+	}
+	return c.Writer.Write(safe)
+}
+
+// neutralizeFormula prefixes a cell that a spreadsheet would evaluate with a
+// single quote, which spreadsheets read as "this is text" and do not display.
+func neutralizeFormula(cell string) string {
+	if cell == "" {
+		return cell
+	}
+	switch cell[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + cell
+	}
+	return cell
 }

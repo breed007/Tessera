@@ -51,7 +51,7 @@ const (
 //
 // Built to fail safe. Only versions confirmed against a shipped release are
 // listed, so a NEW Ubuntu reports no version rather than borrowing its nearest
-// neighbour's. And 9.0p1 is ABSENT ON PURPOSE: both 22.10 and 23.04 shipped it,
+// neighbor's. And 9.0p1 is ABSENT ON PURPOSE: both 22.10 and 23.04 shipped it,
 // and a coin flip between two releases is exactly the wrong thing to put in an
 // inventory.
 var ubuntuOpenSSHReleases = map[string]string{

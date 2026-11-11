@@ -37,7 +37,7 @@ func NewPoller(name string, cfg Config, interval time.Duration, log *slog.Logger
 
 func (p *Poller) Name() string { return p.name }
 
-// Run polls until ctx is cancelled; a failed cycle is logged and retried.
+// Run polls until ctx is canceled; a failed cycle is logged and retried.
 func (p *Poller) Run(ctx context.Context, sink *observation.Sink) error {
 	if err := p.pollOnce(ctx, sink); err != nil && ctx.Err() == nil {
 		p.log.Warn("proxmox initial poll failed", "err", err)

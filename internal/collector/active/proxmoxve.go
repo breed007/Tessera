@@ -67,7 +67,7 @@ func probeProxmoxVE(ctx context.Context, host string, client *http.Client) *prox
 // request so it can be exercised against the real page's shape without a
 // network.
 func parseProxmoxPage(body string) *proxmoxFindings {
-	// Identity first. Without this, any 8006 listener would be labelled a
+	// Identity first. Without this, any 8006 listener would be labeled a
 	// hypervisor on the strength of a port number.
 	if !strings.Contains(body, "Proxmox Virtual Environment") {
 		return nil
@@ -130,6 +130,11 @@ func newSelfSignedClient(timeout time.Duration) *http.Client {
 			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // see doc comment
 			DisableKeepAlives: true,
 		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		CheckRedirect: noRedirect,
 	}
 }
+
+// noRedirect stops an identity probe at the first response. A probed device
+// chooses its own Location header, so following it would let anything on the LAN
+// steer a request to an address outside the configured scope (§4.2).
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

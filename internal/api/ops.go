@@ -81,23 +81,48 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "restore unavailable (no database path)")
 		return
 	}
-	body := http.MaxBytesReader(w, r.Body, maxRestoreBytes)
-	data, err := io.ReadAll(body)
+	// Stream to disk beside the database: buffering a multi-gigabyte upload in
+	// memory would get the process killed on a small host.
+	tf, err := os.CreateTemp(filepath.Dir(s.dsn), "tessera-restore-*.upload")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	tmp := tf.Name()
+	defer os.Remove(tmp) // no-op once renamed into place
+	n, err := io.Copy(tf, http.MaxBytesReader(w, r.Body, maxRestoreBytes))
+	if cerr := tf.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "upload too large or unreadable")
 		return
 	}
-	if len(data) < len(sqliteMagic) || string(data[:len(sqliteMagic)]) != sqliteMagic {
+	if !hasSQLiteHeader(tmp) {
 		writeErr(w, http.StatusBadRequest, "not a SQLite database file")
 		return
 	}
-	if err := os.WriteFile(s.dsn+".restore", data, 0o600); err != nil {
+	if err := os.Rename(tmp, s.dsn+".restore"); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.log.Warn("database restore staged — restarting to apply", "bytes", len(data))
+	s.log.Warn("database restore staged — restarting to apply", "bytes", n)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restarting": true})
 	if s.onRestart != nil {
 		go s.onRestart()
 	}
+}
+
+// hasSQLiteHeader reports whether the file starts with the SQLite magic.
+func hasSQLiteHeader(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, len(sqliteMagic))
+	if _, err := io.ReadFull(f, head); err != nil {
+		return false
+	}
+	return string(head) == sqliteMagic
 }

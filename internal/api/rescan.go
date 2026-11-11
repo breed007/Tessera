@@ -126,7 +126,7 @@ func (s *Server) handleRescanSubnet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Asynchronous: a subnet can be hundreds of targets and take minutes. Detach
-	// from the request context so it isn't cancelled when we return 202; the UI
+	// from the request context so it isn't canceled when we return 202; the UI
 	// refreshes once the background reconcile lands.
 	bg := context.WithoutCancel(r.Context())
 	go func() {

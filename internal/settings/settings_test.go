@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/config"
@@ -35,6 +36,7 @@ func TestProxmoxInstanceSecretAlignment(t *testing.T) {
 
 	// Instances positioned at 0 and 2, with a deliberately-empty slot 1.
 	ed := Editable{
+		APIListenAddr:  "127.0.0.1:10404",
 		ProxmoxEnabled: true,
 		ProxmoxInstances: []config.ProxmoxInstance{
 			{Name: "primary", BaseURL: "https://pve0.lan:8006", AuthMode: "token"},
@@ -80,7 +82,7 @@ func TestProxmoxInstanceSecretAlignment(t *testing.T) {
 	if eff.Secrets.ProxmoxPasswords[2] != pass2 {
 		t.Errorf("password[2] = %q, want %q", eff.Secrets.ProxmoxPasswords[2], pass2)
 	}
-	// The empty slot's secrets stay empty — nothing bled across from a neighbour.
+	// The empty slot's secrets stay empty — nothing bled across from a neighbor.
 	if eff.Secrets.ProxmoxTokens[1] != "" || eff.Secrets.ProxmoxPasswords[1] != "" {
 		t.Errorf("interior slot 1 should have no secrets, got token=%q pass=%q",
 			eff.Secrets.ProxmoxTokens[1], eff.Secrets.ProxmoxPasswords[1])
@@ -95,5 +97,38 @@ func TestProxmoxLegacySecretKey(t *testing.T) {
 	}
 	if secProxmoxToken(1) != "secret.proxmox_token_1" {
 		t.Errorf("instance 1 token key = %q, want secret.proxmox_token_1", secProxmoxToken(1))
+	}
+}
+
+// An empty payload is every field at its zero value, not "no change"; storing it
+// would rebind the API to a random port on every interface.
+func TestSaveEditableRefusesBlankListenAddr(t *testing.T) {
+	cipher, err := secret.New(secret.GenerateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := memStore{}
+	svc := New(store, cipher)
+	for _, addr := range []string{"", "10404", "host:", "host:0", "host:70000", "host:http"} {
+		err := svc.SaveEditable(context.Background(), Editable{APIListenAddr: addr})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("listen %q: err = %v, want ErrInvalid", addr, err)
+		}
+	}
+	if len(store) != 0 {
+		t.Errorf("a refused payload was stored: %v", store)
+	}
+	for _, addr := range []string{":10404", "0.0.0.0:10404", "[::1]:8080"} {
+		if err := svc.SaveEditable(context.Background(), Editable{APIListenAddr: addr}); err != nil {
+			t.Errorf("listen %q refused: %v", addr, err)
+		}
+	}
+
+	// A blank address already in storage must not override the configured one.
+	c := config.Default()
+	want := c.API.ListenAddr
+	applyEditable(&c, Editable{})
+	if c.API.ListenAddr != want {
+		t.Errorf("blank stored address overrode config: %q", c.API.ListenAddr)
 	}
 }

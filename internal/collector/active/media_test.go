@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -70,7 +71,7 @@ func TestProbeGoogleCast(t *testing.T) {
 
 // A Mac answers /info on 7000 and an iOS device on 49152. Hardcoding 49152 is
 // why this probe returned nothing for every Mac on the network, so the port
-// walk is the behaviour worth pinning.
+// walk is the behavior worth pinning.
 func TestProbeAirPlayWalksPorts(t *testing.T) {
 	// A "Mac" that answers only on its own port, 404 on anything else.
 	var hitPaths []string
@@ -143,5 +144,35 @@ func TestOrderByOpenKeepsEveryCandidate(t *testing.T) {
 	// Nothing open (or no scan at all): the order is unchanged, nothing dropped.
 	if got := orderByOpen(cands, nil); len(got) != 3 || got[0] != 7000 {
 		t.Errorf("orderByOpen with no open ports = %v, want the candidates unchanged", got)
+	}
+}
+
+// A probed device controls its own Location header. Following it would let any
+// host on the LAN point a probe at an address outside the configured scope.
+func TestIdentityProbesDoNotFollowRedirects(t *testing.T) {
+	var outside atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		outside.Add(1)
+		w.Write([]byte(`{"name":"Elsewhere","model_name":"Chromecast Ultra"}`))
+	}))
+	defer elsewhere.Close()
+	device := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer device.Close()
+
+	p := NewProber(Config{}, nil)
+	for name, c := range map[string]*http.Client{"media": p.mediaClient, "esphome": p.esphomeClient, "proxmox": p.pveClient} {
+		resp, err := c.Get(device.URL + "/setup/eureka_info")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			t.Errorf("%s client followed the redirect (status %d)", name, resp.StatusCode)
+		}
+	}
+	if n := outside.Load(); n != 0 {
+		t.Errorf("%d request(s) reached the redirect target", n)
 	}
 }

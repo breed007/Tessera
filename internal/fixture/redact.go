@@ -23,7 +23,7 @@ import (
 // THE ONE RULE: NOTHING IDENTIFYING PASSES THROUGH. An identifier the redactor
 // does not understand is replaced with a placeholder, never returned as-is. The
 // first version of this file passed IPv6 addresses and non-colon MACs through
-// untouched because its parsers only recognised one shape each — a fixture
+// untouched because its parsers only recognized one shape each — a fixture
 // marked redacted:true that still carried a contributor's ISP prefix. Every
 // branch below now ends in a replacement.
 //
@@ -51,7 +51,7 @@ import (
 
 // Redactor rewrites identifiers consistently across one fixture.
 type Redactor struct {
-	macs  map[string]string // normalised original → replacement
+	macs  map[string]string // normalized original → replacement
 	ips   map[string]string // canonical original → replacement
 	hosts map[string]string // lower-cased original → replacement
 
@@ -60,7 +60,7 @@ type Redactor struct {
 	v4nets, v4next map[string]int
 	v6nets, v6next map[string]int
 
-	placeholders int // for identifiers no parser recognised
+	placeholders int // for identifiers no parser recognized
 
 	// issued is every replacement this redactor has handed out. The free-text
 	// sweep consults it so a value it already rewrote to 10.10.0.1 is not
@@ -275,7 +275,7 @@ func (r *Redactor) host(h string) string {
 	return repl
 }
 
-// placeholder replaces an identifier no parser recognised. Consistent within
+// placeholder replaces an identifier no parser recognized. Consistent within
 // the fixture, and never the original.
 func (r *Redactor) placeholder(orig string) string {
 	key := "?" + strings.ToLower(orig)

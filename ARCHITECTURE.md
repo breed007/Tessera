@@ -167,8 +167,11 @@ authentication methods only.
 
 ## 5. Configuration and defaults
 
-Defaults are chosen to be gentle and to work unattended: 20 probes/second, a
-15-minute cycle, 30-day observation retention.
+Defaults are chosen to be gentle and to work unattended: 20 probes/second and a
+15-minute cycle. The observation log is bounded by compaction — repeated
+identical facts collapse to their first and last sighting — not by age: there is
+no time-based retention, so a fact about a device stays until the device is
+forgotten (manually, or by the opt-in `forget_dormant_days`).
 
 The default TCP port list is **load-bearing**, not cosmetic. An identity probe
 never opens a port the scan did not find, so a port missing from the list
@@ -222,11 +225,11 @@ invisible to the person it misleads.
 
 ### The device-class vocabulary
 
-`device_class` is a controlled vocabulary (`internal/deviceclass`), normalised at
+`device_class` is a controlled vocabulary (`internal/deviceclass`), normalized at
 the fold rather than at emission — collectors disagree on spelling and
 third-party enrichment has its own taxonomy, so the one place every value passes
 through is the only place a vocabulary can be enforced. Because entities rebuild
-from the log, a normalisation added today corrects every stored classification on
+from the log, a normalization added today corrects every stored classification on
 the next reconcile, with no migration.
 
 **Few classes; models carry specificity.** A Raspberry Pi is a `computer` whose
@@ -265,7 +268,7 @@ Roughly, strongest first:
 | 72 | lockdownd listening → iOS family |
 | 55–70 | mDNS service types, SSDP, SNMP `sysDescr` |
 | 30–80 | Generic inference (below) |
-| 30 | TCP behavioural fingerprint — deliberately weak |
+| 30 | TCP behavioral fingerprint — deliberately weak |
 
 **The intent worth preserving:** a device's *self-report* outranks a *vendor's
 guess about it*. That is why a laptop shows its real model rather than a
@@ -275,7 +278,7 @@ controller's stale fingerprint.
 
 A last-pass classifier for hosts the authoritative collectors left unclassified.
 It combines weak-but-cheap signals — open ports, banners, OUI vendor, hostname,
-DHCP vendor class, TCP behaviour — and votes, with confidence scaled by
+DHCP vendor class, TCP behavior — and votes, with confidence scaled by
 independent agreement per §6.
 
 **It runs only where an authoritative collector left the attribute empty.** That

@@ -72,7 +72,7 @@ func AllProtocols() Protocols {
 }
 
 // parsePacket decodes one raw Ethernet frame and returns the observations it
-// supports, honouring the enabled-protocol set. It never panics on malformed
+// supports, honoring the enabled-protocol set. It never panics on malformed
 // input — every layer is optional and missing/short layers simply yield fewer
 // observations (SPAN is lossy; absence is never treated as a fact, §4.1).
 func parsePacket(data []byte, ts time.Time, p Protocols) []emit {
@@ -100,7 +100,7 @@ func parsePacket(data []byte, ts time.Time, p Protocols) []emit {
 		srcIP = ip6.SrcIP.String()
 	}
 
-	// NDP neighbour advertisement — IPv6 ground-truth binding (counts as ARP).
+	// NDP neighbor advertisement — IPv6 ground-truth binding (counts as ARP).
 	if na, ok := pkt.Layer(layers.LayerTypeICMPv6NeighborAdvertisement).(*layers.ICMPv6NeighborAdvertisement); ok {
 		if !p.ARP {
 			return nil
@@ -161,7 +161,16 @@ func handleARP(arp *layers.ARP, ts time.Time) []emit {
 	}
 }
 
+// dhcpMaxHWLen is the size of the BOOTP chaddr field; a hardware-address length
+// beyond it is malformed.
+const dhcpMaxHWLen = 16
+
 func handleDHCPv4(payload []byte, ts time.Time) []emit {
+	// The decoder computes 28+hlen in a uint8, so an hlen of 228 or more wraps
+	// and it slices out of range. Refuse the packet before it gets there.
+	if len(payload) < 3 || payload[2] > dhcpMaxHWLen {
+		return nil
+	}
 	var d layers.DHCPv4
 	if err := d.DecodeFromBytes(payload, gopacket.NilDecodeFeedback); err != nil {
 		return nil

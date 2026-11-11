@@ -58,7 +58,7 @@ func New(cfg Config) *Collector {
 func (c *Collector) Name() string { return "dhcp-leases" }
 
 // Run re-reads the lease files every interval, emitting observations, until ctx
-// is cancelled.
+// is canceled.
 func (c *Collector) Run(ctx context.Context, sink *observation.Sink) error {
 	t := time.NewTicker(c.cfg.Interval)
 	defer t.Stop()

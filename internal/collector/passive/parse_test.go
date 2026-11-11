@@ -254,3 +254,22 @@ func encodeNBNS(name string, suffix byte) []byte {
 	pkt = append(pkt, 0x00) // null terminator
 	return pkt
 }
+
+// A DHCP hardware-address length of 228+ wraps the decoder's uint8 arithmetic
+// and panics it. One such broadcast must be dropped, not end the capture loop.
+func TestOversizedDHCPHardwareLengthIsDropped(t *testing.T) {
+	for _, hlen := range []byte{17, 228, 255} {
+		payload := make([]byte, 300)
+		payload[0] = 1 // BOOTREQUEST
+		payload[1] = 1 // Ethernet
+		payload[2] = hlen
+		copy(payload[236:], []byte{99, 130, 83, 99}) // magic cookie
+		payload[240] = 255                           // end option
+		if got := handleDHCPv4(payload, now); got != nil {
+			t.Errorf("hlen %d: emitted %v, want nothing", hlen, got)
+		}
+	}
+	if got := handleDHCPv4([]byte{1, 1}, now); got != nil {
+		t.Errorf("truncated payload emitted %v", got)
+	}
+}

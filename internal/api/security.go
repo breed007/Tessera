@@ -14,7 +14,7 @@ import (
 )
 
 // SecFinding is one exposed-service / posture observation worth an operator's
-// attention. Severity drives ordering and the badge colour.
+// attention. Severity drives ordering and the badge color.
 type SecFinding struct {
 	Severity     string     `json:"severity"` // high | medium | low
 	Category     string     `json:"category"`

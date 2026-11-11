@@ -26,7 +26,7 @@ import (
 // identification path for that device is tested in CI on machines that have
 // never seen it.
 //
-// The captured `expect` block is CURRENT BEHAVIOUR, not desired behaviour. That
+// The captured `expect` block is CURRENT BEHAVIOR, not desired behavior. That
 // is deliberate: for a working device it locks in what already happens, and for
 // a broken one the contributor edits the block to what should happen, and the
 // fixture becomes a failing test that describes the bug precisely.

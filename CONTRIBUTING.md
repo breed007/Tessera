@@ -178,8 +178,8 @@ Two mechanical consequences:
   vocabulary. If you need a class that does not exist, add it to the package
   deliberately — do not invent one at the call site, which is how the previous
   vocabulary forked into `NAS`/`nas` and `switch`/`UniFi Switch`.
-- **Normalisation happens at the fold, not at emission.** Third-party enrichment
-  has its own taxonomy, so `deviceclass.Normalize` maps what it recognises and
+- **Normalization happens at the fold, not at emission.** Third-party enrichment
+  has its own taxonomy, so `deviceclass.Normalize` maps what it recognizes and
   passes through what it does not — losing a real answer to enforce tidiness
   would be the wrong trade. Your collector should still emit a canonical value.
 
@@ -222,7 +222,7 @@ somewhere else, keep the lesson and drop the source:
 document illustrating the rule must not violate it.)
 
 Ordinary technical citations are fine and encouraged — RFCs, vendor
-specifications, protocol documents, upstream projects whose data or behaviour
+specifications, protocol documents, upstream projects whose data or behavior
 Tessera depends on. The distinction is whether a reader can go and look.
 
 CI enforces this with a grep. If you are adding a legitimate reference the check
@@ -266,7 +266,7 @@ be declined regardless of quality:
   Flagging a risky exposed port is in scope. Testing whether it is exploitable is
   not — it changes both the character of the tool and its legal posture.
 
-If you want one of these, fork it. That is what the licence is for.
+If you want one of these, fork it. That is what the license is for.
 
 ---
 

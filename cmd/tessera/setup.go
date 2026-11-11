@@ -402,7 +402,11 @@ func render(s setupAnswers) (configText, envText string) {
 	env.WriteString("# Keep this file root:tessera 0640. Never commit it.\n")
 	env.WriteString("TESSERA_API_PASSWORD_HASH=" + s.PassHash + "\n")
 	env.WriteString("TESSERA_API_TOKEN=" + s.Token + "\n")
-	env.WriteString("TESSERA_SECRET_KEY=" + s.SecretKey + "  # master key for settings secrets — back this up; losing it makes stored secrets unrecoverable\n")
+	// The comment sits on its own line: systemd's EnvironmentFile has no trailing
+	// comments, so one after the value becomes part of the key and the daemon
+	// refuses to start.
+	env.WriteString("# Master key for settings secrets — back this up; losing it makes stored secrets unrecoverable.\n")
+	env.WriteString("TESSERA_SECRET_KEY=" + s.SecretKey + "\n")
 	if s.UnifiURL != "" {
 		env.WriteString("# TESSERA_UNIFI_USERNAME=tessera-ro\n")
 		env.WriteString("# TESSERA_UNIFI_PASSWORD=\n")

@@ -4,12 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/breed007/Tessera/internal/account"
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	client := clientAddr(r)
+	if wait := s.logins.retryAfter(client); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "too many failed sign-ins — try again shortly")
+		return
+	}
 	var req struct{ Username, Password string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
@@ -18,12 +25,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, u, err := s.accounts.Login(r.Context(), req.Username, req.Password)
 	if err != nil {
 		if errors.Is(err, account.ErrInvalidCredentials) {
+			s.logins.fail(client)
 			writeErr(w, http.StatusUnauthorized, "invalid username or password")
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.logins.succeed(client)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    token,

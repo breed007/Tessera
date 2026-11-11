@@ -66,6 +66,15 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// AppliedMigrations counts the schema migrations recorded in this database. It
+// errors on a file that has never been migrated, which is how a restore tells a
+// Tessera database from any other SQLite file.
+func (s *Store) AppliedMigrations(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM schema_migrations`).Scan(&n)
+	return n, err
+}
+
 // ── ObservationLog ───────────────────────────────────────────────────────────
 
 // Append writes one immutable observation and returns its assigned id.

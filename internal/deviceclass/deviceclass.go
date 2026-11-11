@@ -123,7 +123,7 @@ var aliases = map[string]string{
 	"ip camera":         Camera, "nvr": Camera,
 	"voip phone": VoIPDevice, "voip device": VoIPDevice,
 
-	// Dropped: a statement about TCP behaviour, not about what a device IS.
+	// Dropped: a statement about TCP behavior, not about what a device IS.
 	// Mapping it to nothing is more honest than inventing a class from silence.
 	"firewalled / embedded device": "",
 }
@@ -163,7 +163,7 @@ var fuzzy = []struct {
 
 // Normalize maps any device-class string to the vocabulary.
 //
-// An unrecognised value is returned UNCHANGED rather than dropped. Third-party
+// An unrecognized value is returned UNCHANGED rather than dropped. Third-party
 // enrichment can produce classes Tessera has never seen, and a slightly
 // off-vocabulary class is more useful to an operator than no class at all —
 // losing a real answer to enforce tidiness would be the wrong trade. Our own

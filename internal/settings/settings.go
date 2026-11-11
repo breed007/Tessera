@@ -7,8 +7,11 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"strconv"
 
 	"github.com/breed007/Tessera/internal/config"
 	"github.com/breed007/Tessera/internal/secret"
@@ -231,8 +234,30 @@ func (s *Service) Current(ctx context.Context, base config.Config) (Editable, Se
 	return extractEditable(eff), s.secretFlags(ctx), nil
 }
 
+// ErrInvalid marks a settings payload that was refused before it was stored.
+var ErrInvalid = errors.New("invalid settings")
+
+// Validate refuses a payload that would leave the instance unreachable. The
+// editable settings are stored and applied as a whole, so an empty body is not
+// "no change" — it is every field at its zero value, including a blank listen
+// address, which binds a random port on every interface at the next start.
+func (e Editable) Validate() error {
+	host, port, err := net.SplitHostPort(e.APIListenAddr)
+	if err != nil {
+		return fmt.Errorf("%w: listen address must be host:port", ErrInvalid)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("%w: listen port must be 1-65535", ErrInvalid)
+	}
+	_ = host // empty host (":10404") is a legitimate all-interfaces bind
+	return nil
+}
+
 // SaveEditable persists the non-secret editable settings.
 func (s *Service) SaveEditable(ctx context.Context, e Editable) error {
+	if err := e.Validate(); err != nil {
+		return err
+	}
 	b, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -282,7 +307,11 @@ func (s *Service) secretFlags(ctx context.Context) SecretFlags {
 
 // applyEditable overlays the editable values onto a config.Config.
 func applyEditable(c *config.Config, e Editable) {
-	c.API.ListenAddr = e.APIListenAddr
+	// A blank address in a stored row predates validation; keep the configured
+	// one rather than bind a random port.
+	if e.APIListenAddr != "" {
+		c.API.ListenAddr = e.APIListenAddr
+	}
 	c.UniFi.Enabled = e.UniFiEnabled
 	c.UniFi.BaseURL = e.UniFiBaseURL
 	c.UniFi.PathPrefix = e.UniFiPathPrefix

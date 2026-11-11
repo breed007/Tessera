@@ -45,7 +45,7 @@ func NewCollector(enricher Enricher, reader Reader, interval time.Duration, log 
 
 func (c *Collector) Name() string { return "fingerbank" }
 
-// Run enriches immediately, then once per interval, until ctx is cancelled.
+// Run enriches immediately, then once per interval, until ctx is canceled.
 func (c *Collector) Run(ctx context.Context, sink *observation.Sink) error {
 	c.runOnce(ctx, sink)
 	ticker := time.NewTicker(c.interval)

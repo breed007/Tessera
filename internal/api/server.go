@@ -88,6 +88,7 @@ type Server struct {
 	http          *http.Server
 
 	firstRun       atomic.Bool // unconfigured: serve token-gated setup
+	logins         *loginThrottle
 	restartPending atomic.Bool // a settings change is awaiting a restart
 }
 
@@ -121,6 +122,7 @@ func New(opts Options) *Server {
 		log:           log,
 	}
 	s.firstRun.Store(opts.FirstRun)
+	s.logins = newLoginThrottle()
 	s.http = &http.Server{
 		Addr:              opts.ListenAddr,
 		Handler:           s.routes(),
@@ -223,10 +225,10 @@ func (s *Server) routes() http.Handler {
 
 	mux.Handle("/", web.Handler())
 
-	return securityHeaders(logRequests(s.log, v1Alias(s.authGate(mux))))
+	return securityHeaders(logRequests(s.log, limitBody(sameOrigin(v1Alias(s.authGate(mux))))))
 }
 
-// ListenAndServe binds and serves (HTTP or HTTPS) until ctx is cancelled.
+// ListenAndServe binds and serves (HTTP or HTTPS) until ctx is canceled.
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.http.Addr)
 	if err != nil {

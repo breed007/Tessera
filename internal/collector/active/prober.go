@@ -18,7 +18,7 @@ import (
 // (§4.2: never unscoped) — the caller (config validation) guarantees this. The
 // technique flags (TCP/Banners/RDNS/ARPTable/SNMP/TCPBehavioral/ThoroughWake)
 // come from the Discovery settings; they default ON when constructed via
-// buildCollectors. A zero-value Config (used in tests) is normalised in
+// buildCollectors. A zero-value Config (used in tests) is normalized in
 // NewProber so the classic ICMP+TCP+banner+rDNS+ARP sweep still runs.
 type Config struct {
 	Subnets         []string
@@ -123,9 +123,9 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 		tcpBehavior:     cfg.TCPBehavioral,
 		thoroughWake:    cfg.ThoroughWake,
 		snmpCommunities: cfg.SNMPCommunities,
-		mediaClient:     &http.Client{Timeout: 3 * time.Second},
+		mediaClient:     &http.Client{Timeout: 3 * time.Second, CheckRedirect: noRedirect},
 		pveClient:       newSelfSignedClient(4 * time.Second),
-		esphomeClient:   &http.Client{},
+		esphomeClient:   &http.Client{CheckRedirect: noRedirect},
 		limiter:         newLimiter(cfg.MaxProbesPerSec),
 		cycleInterval:   cycle,
 		concurrency:     32,
@@ -142,7 +142,7 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 
 func (p *Prober) Name() string { return "active" }
 
-// Run sweeps the scope immediately, then once per cycle, until ctx is cancelled.
+// Run sweeps the scope immediately, then once per cycle, until ctx is canceled.
 func (p *Prober) Run(ctx context.Context, sink *observation.Sink) error {
 	if len(p.subnets) == 0 {
 		return nil
@@ -197,7 +197,7 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	// Thorough Wake (opt-in, default ON): aggressively power-saving devices
 	// (wired cameras, thermostats, smart plugs, TVs, sleeping phones) often miss
 	// the first sweep. Pause briefly, then re-ping every target — the goal is to
-	// populate the kernel neighbour table — and harvest ARP again. Trades a little
+	// populate the kernel neighbor table — and harvest ARP again. Trades a little
 	// scan time for materially better coverage on mixed networks.
 	if p.thoroughWake && p.pinger != nil && ctx.Err() == nil {
 		select {
@@ -360,8 +360,8 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 		return
 	}
 
-	// TCP behavioural fingerprint: time a connect to a (very likely) closed port
-	// to infer the host's TCP-stack / firewall behaviour. A weak, corroborating
+	// TCP behavioral fingerprint: time a connect to a (very likely) closed port
+	// to infer the host's TCP-stack / firewall behavior. A weak, corroborating
 	// signal the inference layer folds into the OS guess.
 	if p.tcpBehavior {
 		if behavior := probeTCPBehavior(ctx, ipStr, p.connectTimeout, p.sourceIP, p.limiter); behavior != "" {

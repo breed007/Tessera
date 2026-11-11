@@ -58,8 +58,8 @@ func TestSmartPlugIsNotANetworkSwitch(t *testing.T) {
 	}
 }
 
-// A statement about TCP behaviour is not a statement about what a device is.
-func TestBehaviouralNonClassIsDropped(t *testing.T) {
+// A statement about TCP behavior is not a statement about what a device is.
+func TestBehavioralNonClassIsDropped(t *testing.T) {
 	if got := Normalize("firewalled / embedded device"); got != "" {
 		t.Errorf("Normalize = %q, want empty — silence is not a device class", got)
 	}
@@ -93,7 +93,7 @@ func TestNormalizeIsIdempotent(t *testing.T) {
 // THE GUARD THAT STOPS THE VOCABULARY FORKING AGAIN.
 //
 // Scans Tessera's own source for the device-class literals it emits and requires
-// every one to normalise into the vocabulary. Four classes were added during
+// every one to normalize into the vocabulary. Four classes were added during
 // 1.0.1 by following the example of the code around them; this makes that a
 // build failure rather than a habit.
 func TestEmittedClassesAreInTheVocabulary(t *testing.T) {
@@ -145,7 +145,7 @@ func TestEmittedClassesAreInTheVocabulary(t *testing.T) {
 			continue // deliberately dropped
 		}
 		if !IsCanonical(got) {
-			t.Errorf("device class %q (in %s) normalises to %q, which is not in the vocabulary.\n"+
+			t.Errorf("device class %q (in %s) normalizes to %q, which is not in the vocabulary.\n"+
 				"Either use an existing class, or add one — the bar is that it must change what an "+
 				"operator would DO with the device, not merely what it is.",
 				lit, strings.Join(paths, ", "), got)

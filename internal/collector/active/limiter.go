@@ -30,7 +30,7 @@ func newLimiter(ratePerSec int) *limiter {
 	}
 }
 
-// wait blocks until the next probe is permitted or ctx is cancelled.
+// wait blocks until the next probe is permitted or ctx is canceled.
 func (l *limiter) wait(ctx context.Context) error {
 	l.mu.Lock()
 	now := l.now()

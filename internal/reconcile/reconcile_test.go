@@ -264,12 +264,12 @@ func TestRebuildEntities(t *testing.T) {
 	}
 	// device_class winner: Fingerbank "SBC" (conf 88) beats UniFi "NAS" (conf 70)
 	// on effective confidence, despite UniFi's higher tier (tier is only a
-	// tiebreak). The winning value is then normalised — "SBC" is the vocabulary's
+	// tiebreak). The winning value is then normalized — "SBC" is the vocabulary's
 	// `computer`, since specificity belongs in the model — so this asserts both
-	// that the right side won AND that the fold normalises what it folds.
+	// that the right side won AND that the fold normalizes what it folds.
 	if pi == nil || pi.DeviceClass != "computer" {
 		t.Errorf("pi device_class = %q, want computer (Fingerbank's SBC wins on "+
-			"confidence, normalised at the fold)", pi.DeviceClass)
+			"confidence, normalized at the fold)", pi.DeviceClass)
 	}
 	if pi != nil && pi.Confidence < 80 {
 		t.Errorf("pi confidence = %d, want ~88 (barely decayed, no randomized penalty)", pi.Confidence)
@@ -352,7 +352,7 @@ func TestConflictRecorded(t *testing.T) {
 		t.Fatal("expected a device_class conflict, got none")
 	}
 	// Winner (value_a) is Fingerbank's "SBC" — recorded as the vocabulary's
-	// `computer`, since device_class is normalised as it enters the accumulator
+	// `computer`, since device_class is normalized as it enters the accumulator
 	// and conflicts see the same value the fold does. The disagreeing value_b
 	// is NAS. (The two are genuinely different classes, so this conflict is
 	// real; a spelling-only difference would not open one.)
@@ -605,7 +605,7 @@ func TestOSVersionCorroboration(t *testing.T) {
 }
 
 // Two spellings of one class from two sources must fold to one class WITHOUT
-// opening a conflict. Before normalisation moved to ingestion, "NAS" vs "nas"
+// opening a conflict. Before normalization moved to ingestion, "NAS" vs "nas"
 // folded correctly and then recorded a disagreement about nothing.
 func TestSpellingVariantsDoNotConflict(t *testing.T) {
 	st := newStore(t)
@@ -634,7 +634,7 @@ func TestSpellingVariantsDoNotConflict(t *testing.T) {
 	}
 }
 
-// A value that normalises to nothing contributes no candidate, so it can
+// A value that normalizes to nothing contributes no candidate, so it can
 // neither win nor leave provenance on a host with no class.
 func TestDroppedClassLeavesNoProvenance(t *testing.T) {
 	st := newStore(t)

@@ -75,7 +75,7 @@ func New(cfg Config) *Collector {
 
 func (c *Collector) Name() string { return "dns" }
 
-// Run re-reads the sources every interval until ctx is cancelled.
+// Run re-reads the sources every interval until ctx is canceled.
 func (c *Collector) Run(ctx context.Context, sink *observation.Sink) error {
 	t := time.NewTicker(c.cfg.Interval)
 	defer t.Stop()

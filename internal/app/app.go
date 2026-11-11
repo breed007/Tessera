@@ -1,10 +1,11 @@
 // Package app wires Tessera's pieces together and runs the daemon lifecycle:
 // open storage, migrate, start the enabled collectors, and run the reconcile
-// loop until the context is cancelled, then shut down cleanly.
+// loop until the context is canceled, then shut down cleanly.
 package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -38,7 +39,7 @@ import (
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
 // ldflag-injected values, then surfaced to the UI footer via the API.
 var (
-	Version = "1.1.1"
+	Version = "1.1.2"
 	Build   = "dev"
 )
 
@@ -401,42 +402,83 @@ func buildEnricher(cfg config.Config) (fingerbank.Enricher, error) {
 // openStore returns the concrete *sqlite.Store, which satisfies store.Store plus
 // the account.Store and settings.Store capability interfaces used by §M10.
 // applyPendingRestore swaps in a database staged by the restore endpoint
-// (<dsn>.restore) before the store opens. It validates the staged file by
-// opening it and checking the schema; an invalid file is discarded so a bad
-// upload can never replace a working database. The replaced DB is kept as
-// <dsn>.prev for one generation.
+// (<dsn>.restore) before the store opens. The staged file must already be a
+// migrated Tessera database AND accept this build's migrations; anything else is
+// discarded, so a bad upload can never replace a working database. The replaced
+// DB is kept as <dsn>.prev for one generation, and is put back if the swap fails.
 func applyPendingRestore(dsn string, log *slog.Logger) {
 	restore := dsn + ".restore"
 	if _, err := os.Stat(restore); err != nil {
 		return // nothing staged
 	}
-	// Validate: it must open and have the core schema.
-	if vst, err := sqlite.Open(restore); err != nil {
-		log.Error("restore rejected — cannot open staged database", "err", err)
+	sidecars := []string{"-wal", "-shm"}
+	discard := func() {
 		_ = os.Remove(restore)
-		return
-	} else {
-		_, qErr := vst.CountObservations(context.Background())
-		_ = vst.Close()
-		if qErr != nil {
-			log.Error("restore rejected — staged database is not a Tessera DB", "err", qErr)
-			_ = os.Remove(restore)
-			_ = os.Remove(restore + "-wal")
-			_ = os.Remove(restore + "-shm")
-			return
+		for _, sfx := range sidecars {
+			_ = os.Remove(restore + sfx)
 		}
 	}
-	// Swap: drop the live DB + its WAL/SHM, then move the staged file into place.
-	for _, sfx := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(dsn + sfx)
-	}
-	_ = os.Remove(restore + "-wal")
-	_ = os.Remove(restore + "-shm")
-	if err := os.Rename(restore, dsn); err != nil {
-		log.Error("restore failed — could not swap database into place", "err", err)
+	if err := validateRestore(restore); err != nil {
+		log.Error("restore rejected — the live database is untouched", "err", err)
+		discard()
 		return
 	}
-	log.Warn("database restored from staged backup", "dsn", dsn)
+	// Validation opened the staged file in WAL mode and closed it cleanly, which
+	// checkpoints it; any leftover sidecars are empty.
+	for _, sfx := range sidecars {
+		_ = os.Remove(restore + sfx)
+	}
+
+	// Swap: set the live DB aside as .prev, then move the staged file into place.
+	prev := dsn + ".prev"
+	for _, sfx := range append([]string{""}, sidecars...) {
+		_ = os.Remove(prev + sfx)
+	}
+	live := false
+	if _, err := os.Stat(dsn); err == nil {
+		if err := os.Rename(dsn, prev); err != nil {
+			log.Error("restore failed — could not set the live database aside", "err", err)
+			discard()
+			return
+		}
+		live = true
+		for _, sfx := range sidecars {
+			_ = os.Rename(dsn+sfx, prev+sfx)
+		}
+	}
+	if err := os.Rename(restore, dsn); err != nil {
+		log.Error("restore failed — could not swap database into place", "err", err)
+		if live {
+			for _, sfx := range append([]string{""}, sidecars...) {
+				_ = os.Rename(prev+sfx, dsn+sfx)
+			}
+		}
+		return
+	}
+	log.Warn("database restored from staged backup", "dsn", dsn, "previous", prev)
+}
+
+// validateRestore checks a staged file is a Tessera database this build can run:
+// it has a migration history, an observation log, and takes the current
+// migrations without error. Migrating the staged copy here is what startup would
+// do to it anyway — doing it before the swap means a failure costs nothing.
+func validateRestore(path string) error {
+	st, err := sqlite.Open(path)
+	if err != nil {
+		return fmt.Errorf("cannot open staged database: %w", err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if n, err := st.AppliedMigrations(ctx); err != nil || n == 0 {
+		return errors.New("staged file is not a Tessera database (no migration history)")
+	}
+	if _, err := st.CountObservations(ctx); err != nil {
+		return fmt.Errorf("staged database has no observation log: %w", err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		return fmt.Errorf("staged database does not accept this version's schema: %w", err)
+	}
+	return nil
 }
 
 func openStore(cfg config.Config) (*sqlite.Store, error) {
@@ -456,7 +498,7 @@ func (a *App) Reconciler() *reconcile.Reconciler { return a.recon }
 
 // Run starts the collectors (each in its own panic-recovering goroutine) and
 // then periodically rebuilds the entity layer from the log until ctx is
-// cancelled, after which it waits for the collectors to stop.
+// canceled, after which it waits for the collectors to stop.
 func (a *App) Run(ctx context.Context) error {
 	a.log.Info("tessera running", "collectors", len(a.collectors), "reconcile_interval", reconcileInterval)
 
@@ -547,25 +589,39 @@ func (a *App) processAlerts(ctx context.Context) {
 // compactLoop periodically collapses repeated observations so the append-only
 // log doesn't grow without bound (pollers re-emit identical facts every cycle).
 func (a *App) compactLoop(ctx context.Context, interval time.Duration) {
-	t := time.NewTicker(interval)
+	// The first pass runs shortly after startup rather than a full interval
+	// later. Every settings save and restore restarts the process, so an
+	// instance restarted more often than the interval would otherwise never
+	// compact at all.
+	first := min(compactStartupDelay, interval)
+	t := time.NewTimer(first)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if n, err := a.store.CompactLog(ctx); err != nil {
-				a.log.Error("log compaction failed", "err", err)
-			} else if n > 0 {
-				a.log.Info("log compacted", "rows_removed", n)
-			}
-			// Bound the change-history table the same way (keep the most recent N).
-			if n, err := a.store.PruneEvents(ctx, maxEvents); err != nil {
-				a.log.Error("event prune failed", "err", err)
-			} else if n > 0 {
-				a.log.Info("events pruned", "rows_removed", n)
-			}
+			a.compactOnce(ctx)
+			t.Reset(interval)
 		}
+	}
+}
+
+// compactStartupDelay lets the first collectors and reconcile settle before the
+// first compaction pass.
+const compactStartupDelay = 2 * time.Minute
+
+func (a *App) compactOnce(ctx context.Context) {
+	if n, err := a.store.CompactLog(ctx); err != nil {
+		a.log.Error("log compaction failed", "err", err)
+	} else if n > 0 {
+		a.log.Info("log compacted", "rows_removed", n)
+	}
+	// Bound the change-history table the same way (keep the most recent N).
+	if n, err := a.store.PruneEvents(ctx, maxEvents); err != nil {
+		a.log.Error("event prune failed", "err", err)
+	} else if n > 0 {
+		a.log.Info("events pruned", "rows_removed", n)
 	}
 }
 

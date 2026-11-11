@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -107,6 +108,9 @@ type Manager struct {
 	store      Store
 	sessionTTL time.Duration
 	now        func() time.Time
+
+	// setupMu serializes first-run setup so its count-then-insert is atomic.
+	setupMu sync.Mutex
 }
 
 func NewManager(store Store) *Manager {
@@ -134,6 +138,11 @@ func (m *Manager) EnsureBootstrapAdmin(ctx context.Context, username, passwordHa
 // CreateFirstAdmin creates the initial admin during first-run setup; it refuses
 // once any account exists (so the open setup endpoint can't be abused later).
 func (m *Manager) CreateFirstAdmin(ctx context.Context, username, password string) error {
+	// Hashing takes tens of milliseconds, so without this lock concurrent setup
+	// requests all pass the empty-table check and each becomes an admin.
+	m.setupMu.Lock()
+	defer m.setupMu.Unlock()
+
 	n, err := m.store.CountUsers(ctx)
 	if err != nil {
 		return err

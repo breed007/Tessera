@@ -68,7 +68,7 @@ func (b *BufferedAppender) Append(_ context.Context, obs Observation) (int64, er
 // Dropped returns the total number of observations dropped due to backpressure.
 func (b *BufferedAppender) Dropped() int64 { return b.dropped.Load() }
 
-// Run flushes batches until ctx is cancelled, then drains and flushes whatever
+// Run flushes batches until ctx is canceled, then drains and flushes whatever
 // remains so a clean shutdown doesn't lose buffered observations.
 func (b *BufferedAppender) Run(ctx context.Context) {
 	buf := make([]Observation, 0, b.batchSize)

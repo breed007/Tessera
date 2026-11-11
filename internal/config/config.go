@@ -114,7 +114,7 @@ type Discovery struct {
 	ActiveNTLM       *bool `yaml:"active_ntlm"`        // NTLMSSP challenge on SMB/RDP → Windows release + build
 	ActiveProxmox    *bool `yaml:"active_proxmox"`     // unauthenticated Proxmox VE login page → identity + version
 	ActiveESPHome    *bool `yaml:"active_esphome"`     // ESPHome /events → device title + entity set
-	TCPBehavioral    *bool `yaml:"tcp_behavioral"`     // closed-port timing → OS/firewall behaviour (weak, corroborating)
+	TCPBehavioral    *bool `yaml:"tcp_behavioral"`     // closed-port timing → OS/firewall behavior (weak, corroborating)
 	ThoroughWake     *bool `yaml:"thorough_wake"`      // extra wake pass for power-saving devices (slower)
 }
 

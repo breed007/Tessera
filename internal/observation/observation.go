@@ -24,7 +24,7 @@ const (
 	SourceActiveARP       Source = "active_arp"
 	SourceActiveTCP       Source = "active_tcp"
 	SourceActiveUDP       Source = "active_udp"          // UDP service probe
-	SourceActiveTCPBeh    Source = "active_tcp_behavior" // TCP behavioural fingerprint
+	SourceActiveTCPBeh    Source = "active_tcp_behavior" // TCP behavioral fingerprint
 	SourceActiveRDNS      Source = "active_rdns"
 	SourceActiveSNMP      Source = "active_snmp"
 	SourceActiveMDNS      Source = "active_mdns"       // unicast mDNS query (service types, model=)
@@ -90,7 +90,7 @@ const (
 	AttrModel          Attribute = "model"    // precise hardware model (mDNS self-report > UniFi)
 	AttrOpenPort       Attribute = "open_port"
 	AttrServiceBanner  Attribute = "service_banner"
-	AttrTCPBehavior    Attribute = "tcp_behavior" // closed-port behaviour: rst_immediate|silent_drop|icmp_unreachable
+	AttrTCPBehavior    Attribute = "tcp_behavior" // closed-port behavior: rst_immediate|silent_drop|icmp_unreachable
 	AttrSwitchPort     Attribute = "switch_port"
 	AttrVLANMembership Attribute = "vlan_membership"
 	AttrSubnetHint     Attribute = "subnet_hint"

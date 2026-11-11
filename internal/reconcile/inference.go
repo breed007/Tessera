@@ -10,7 +10,7 @@ import (
 // hosts the high-confidence collectors (UniFi, SNMP, SSDP, Fingerbank) left
 // unclassified. It combines several weak-but-cheap signals — open ports, service
 // banners, OUI vendor, hostname, DHCP vendor-class (option 60), and the TCP
-// behavioural fingerprint — and votes.
+// behavioral fingerprint — and votes.
 //
 // Confidence follows §6 (honest confidence with provenance): it scales with how
 // many INDEPENDENT signal categories agree, not with raw vote weight. One lone
@@ -259,11 +259,11 @@ func inferIdentity(in inferInput) inferResult {
 		}
 	}
 
-	// ── TCP behavioural fingerprint (genuinely weak; corroboration only) ─────
+	// ── TCP behavioral fingerprint (genuinely weak; corroboration only) ─────
 	switch in.tcpBehavior {
 	case "silent_drop":
 		// A silent drop says the host is firewalled or embedded. That is a
-		// statement about TCP behaviour, not about what the device IS, and the
+		// statement about TCP behavior, not about what the device IS, and the
 		// vocabulary has no class for it — so it contributes nothing here.
 		_ = dev
 	case "rst_immediate":

@@ -13,7 +13,7 @@ import (
 	"github.com/breed007/Tessera/internal/observation"
 )
 
-// Collector is a long-running signal source. Run blocks until ctx is cancelled
+// Collector is a long-running signal source. Run blocks until ctx is canceled
 // and must return promptly on cancellation. Per §10, a collector recovers any
 // panic at its own edge — no panic crosses the goroutine boundary into the app.
 type Collector interface {
@@ -21,7 +21,7 @@ type Collector interface {
 	// collector_id.
 	Name() string
 	// Run executes the collection loop, emitting observations via sink, until
-	// ctx is cancelled.
+	// ctx is canceled.
 	Run(ctx context.Context, sink *observation.Sink) error
 }
 

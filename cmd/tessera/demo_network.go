@@ -253,7 +253,7 @@ func seedDemoNetwork(ctx context.Context, sink *observation.Sink, t0 time.Time) 
 }
 
 // osSource maps a synthetic OS string back to the probe that would really have
-// produced it, so the demo's evidence trail matches the code's behaviour.
+// produced it, so the demo's evidence trail matches the code's behavior.
 func osSource(os string) observation.Source {
 	switch os {
 	case "Windows":

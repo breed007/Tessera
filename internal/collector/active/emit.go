@@ -28,7 +28,7 @@ const (
 	// port-unreachable (surfaced as ECONNREFUSED) proves the host is alive.
 	confUDPOpen = 75
 	confUDPLive = 78
-	// TCP behaviour is a genuinely weak signal (we can't see SYN-ACK options from
+	// TCP behavior is a genuinely weak signal (we can't see SYN-ACK options from
 	// a userspace connect) — kept low so it only ever corroborates, never wins.
 	confTCPBehavior = 30
 

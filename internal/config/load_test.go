@@ -237,7 +237,7 @@ func TestDefaultTCPPortsGateTheIdentityProbes(t *testing.T) {
 	}
 }
 
-// An omitted tcp_ports keeps the defaults; an explicit empty list is honoured as
+// An omitted tcp_ports keeps the defaults; an explicit empty list is honored as
 // the operator saying so.
 func TestTCPPortsOverlay(t *testing.T) {
 	base := "storage:\n  driver: sqlite\n  dsn: test.db\n"

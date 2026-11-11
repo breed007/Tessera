@@ -39,7 +39,7 @@ func newGovernor(maxPerHour, burst int) *governor {
 }
 
 // acquire blocks until a token is available (respecting any active backoff) or
-// ctx is cancelled.
+// ctx is canceled.
 func (g *governor) acquire(ctx context.Context) error {
 	for {
 		g.mu.Lock()

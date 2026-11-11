@@ -195,7 +195,11 @@ Settings that reconfigure collectors prompt a one-click **restart to apply**.
 The server **binds all interfaces by default** (set `api.listen_addr: 127.0.0.1:10404`
 for localhost-only). Set `api.tls: true` to serve over a self-signed certificate so
 credentials aren't sent in cleartext, and `api.require_setup_token: true` to gate
-first-run setup on untrusted networks. An optional bearer token
+first-run setup on untrusted networks. Repeated failed sign-ins from one address
+are locked out with an increasing delay, and state-changing requests from another
+origin are refused — behind a reverse proxy over plain HTTP, pass the original
+host through (`Host` or `X-Forwarded-Host`) or the UI's own writes will be
+refused too. An optional bearer token
 (`TESSERA_API_TOKEN`, admin-level) authenticates scripts via `Authorization: Bearer …`.
 
 ### Enabling the passive sensor

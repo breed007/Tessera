@@ -618,7 +618,7 @@ async function renderSecurity() {
   for (const b of $("security-body").querySelectorAll(".sec-suppress")) {
     b.onclick = async () => {
       const dur = prompt("Suppress for how long?\n• blank = indefinitely\n• a number = that many days (e.g. 30)\n• a date = until then (YYYY-MM-DD or YYYY-MM-DDTHH:MM)");
-      if (dur === null) return; // cancelled
+      if (dur === null) return; // canceled
       const body = fkey(b.closest(".sec-row"));
       const s = dur.trim();
       if (s) {
@@ -632,7 +632,7 @@ async function renderSecurity() {
         }
       }
       const note = prompt("Note (optional, e.g. “intentional, firewalled off”):");
-      if (note === null) return; // cancelled
+      if (note === null) return; // canceled
       body.note = note;
       await post("/api/security/suppress", body);
       toast("Finding suppressed"); renderSecurity();
@@ -835,7 +835,7 @@ let onlineFilter = "all";
 let subnetFilter = "";
 
 // subnetOptions lists the subnets present in the inventory with host counts,
-// labelled with their VLAN when one is known.
+// labeled with their VLAN when one is known.
 function subnetOptions() {
   const byCIDR = new Map();
   for (const h of hostsData) {

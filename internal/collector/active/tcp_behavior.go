@@ -15,7 +15,7 @@ import (
 // connections — without touching a real service.
 var behaviorPorts = []int{47802, 53901}
 
-// Closed-port behaviour classes (the AttrTCPBehavior value). These are NOT
+// Closed-port behavior classes (the AttrTCPBehavior value). These are NOT
 // classic p0f/nmap -O fingerprints — a userspace CONNECT can't see SYN-ACK
 // options — so the signal is weak and only ever corroborates (confTCPBehavior).
 const (

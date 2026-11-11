@@ -39,7 +39,7 @@ func NewPoller(cfg Config, interval time.Duration, log *slog.Logger) (*Poller, e
 // Name identifies the collector (basis of its collector_id).
 func (p *Poller) Name() string { return "unifi" }
 
-// Run polls the controller every interval until ctx is cancelled. One poll
+// Run polls the controller every interval until ctx is canceled. One poll
 // failure is logged and retried next cycle — a controller hiccup never stops the
 // collector (and never panics across the goroutine boundary; the app's runner
 // also recovers).

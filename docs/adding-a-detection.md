@@ -1,6 +1,6 @@
 # Adding a detection
 
-How to teach Tessera to recognise a device it currently gets wrong.
+How to teach Tessera to recognize a device it currently gets wrong.
 
 This is the most likely contribution to this project and the most welcome one,
 because **contributors own hardware the maintainer does not**. It is also the
@@ -99,7 +99,7 @@ The bands, and what each is asserting:
 | **76–85** | A first-party read, or a derived value from a self-report | AirPlay model, controller-reported gear model |
 | **62–75** | A vendor's *guess* about the device, or an inference from a stated fact | Controller fingerprint, an Ubuntu release inferred from an OpenSSH version |
 | **50–61** | A protocol tell that narrows the field without settling it | mDNS service types, SSDP |
-| **30–49** | One weak correlate | TCP behaviour, a lone hostname match |
+| **30–49** | One weak correlate | TCP behavior, a lone hostname match |
 
 Two rules that decide most placements:
 

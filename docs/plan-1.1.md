@@ -29,7 +29,7 @@ Not a refactor, not a UI change. It will be some version of:
 > *"I own a Reolink doorbell / a Windows Server box / a Pixel, Tessera calls it
 > `IoT device`, here is a patch that identifies it."*
 
-That is the path this release should optimise, because it is the only one that
+That is the path this release should optimize, because it is the only one that
 arrives unprompted — and because **contributors own hardware the author does
 not.** 1.0.1 shipped six identification probes that have never touched a real
 device (§6). That debt is not payable alone: there is no Windows Server, no
@@ -98,7 +98,7 @@ rule was wrong in the first place.
 ## 2. Milestones
 
 Ordered by dependency. M1 unblocks enforcement; M3 must land before M2 freezes
-fixtures, or every fixture churns when the vocabulary is normalised.
+fixtures, or every fixture churns when the vocabulary is normalized.
 
 ### M1 — CI, and the gate that makes review mechanical · *small* · **shipped**
 
@@ -155,7 +155,7 @@ produced it.
 
 ### M3 — A canonical device-class vocabulary · *small/medium* · **shipped**
 
-- Constants for the vocabulary, and a normaliser applied at the fold step.
+- Constants for the vocabulary, and a normalizer applied at the fold step.
 - A test that **fails when any collector emits a class outside the set** — so the
   taxonomy cannot fork again, including by the maintainer.
 - Resolve the collisions listed in §1.
@@ -184,10 +184,10 @@ would DO with the device**, not merely what it is. `printer` and `camera` clear
 that bar. `smart light` does not.
 
 A pleasant property of the architecture: entities are rebuilt from the log, so
-**no migration is required.** Normalising at the fold retroactively fixes every
+**no migration is required.** Normalizing at the fold retroactively fixes every
 stored classification on the next reconcile.
 
-*Verify:* done. `TestEmittedClassesAreInTheVocabulary` scans the source and was proved to fail on a planted class; the demo inventory folds to 14 classes with zero case or synonym collisions; and a `vocabulary-normalised` fixture pins the four collision shapes in the corpus.
+*Verify:* done. `TestEmittedClassesAreInTheVocabulary` scans the source and was proved to fail on a planted class; the demo inventory folds to 14 classes with zero case or synonym collisions; and a `vocabulary-normalized` fixture pins the four collision shapes in the corpus.
 
 ### M4 — "Adding a detection", written down · *medium* · **shipped**
 
@@ -311,7 +311,7 @@ Ubuntu host, an ESPHome board, and an iPhone with Wi-Fi sync enabled.
 ## 7. Order of work
 
 1. **M1** — unblocks enforcement for everything after it.
-2. **M3** — before M2, or every fixture churns when the vocabulary normalises.
+2. **M3** — before M2, or every fixture churns when the vocabulary normalizes.
 3. **M2** — the centerpiece; nothing else is safe without it.
 4. **M4** — documents the path M2 makes testable.
 5. **M5** — independent; can run in parallel from the start.

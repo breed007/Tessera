@@ -3,7 +3,6 @@ package active
 import (
 	"context"
 	"net"
-	"net/netip"
 	"testing"
 	"time"
 )
@@ -28,7 +27,7 @@ func TestProbeUDPOpen(t *testing.T) {
 	}()
 
 	port := pc.LocalAddr().(*net.UDPAddr).Port
-	res := probeUDP(context.Background(), "127.0.0.1", port, time.Second, netip.Addr{})
+	res := probeUDP(context.Background(), newSender(nil), "127.0.0.1", port, time.Second)
 	if !res.open {
 		t.Fatalf("expected open, got %+v", res)
 	}
@@ -41,7 +40,7 @@ func TestProbeUDPOpen(t *testing.T) {
 // returns an ICMP port-unreachable (→ refused); on some CI sandboxes it is
 // swallowed (→ timeout). Both are acceptable — neither must report "open".
 func TestProbeUDPClosed(t *testing.T) {
-	res := probeUDP(context.Background(), "127.0.0.1", 9, 300*time.Millisecond, netip.Addr{})
+	res := probeUDP(context.Background(), newSender(nil), "127.0.0.1", 9, 300*time.Millisecond)
 	if res.open {
 		t.Fatalf("closed port must not be reported open: %+v", res)
 	}

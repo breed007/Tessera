@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/export"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
@@ -21,6 +22,7 @@ func cmdExport(args []string) error {
 	format := fs.String("format", "inventory.json", "export format: "+strings.Join(export.Names(), ", "))
 	out := fs.String("out", "", "output file (default: stdout)")
 	list := fs.Bool("list", false, "list available export formats and exit")
+	includeHidden := fs.Bool("include-hidden", false, "include devices a hidden exclusion covers")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -51,6 +53,14 @@ func cmdExport(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Hidden devices stay out of exports unless asked for, as in the API. Load
+	// uses the addresses FQDN targets last resolved to; an export never
+	// touches DNS.
+	excl := exclusion.New(st, nil)
+	if err := excl.Load(ctx); err != nil {
+		return fmt.Errorf("export: load exclusions: %w", err)
+	}
+	snap = excl.View(snap, *includeHidden)
 
 	w := os.Stdout
 	if *out != "" {

@@ -51,7 +51,7 @@ func suppressionKey(stableID, proto string, port int) string {
 
 func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	snap, err := s.store.LoadEntities(ctx)
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

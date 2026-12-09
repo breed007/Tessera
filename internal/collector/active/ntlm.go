@@ -7,8 +7,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"net"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -63,14 +61,14 @@ func (r ntlmResult) hostname() string {
 // probeNTLM tries the transports the open-port scan justifies and returns the
 // first CHALLENGE that parses. A host that answers neither yields nothing —
 // absence is never recorded as a fact.
-func probeNTLM(ctx context.Context, ip string, smbOpen, rdpOpen bool, timeout time.Duration, localIP netip.Addr) *ntlmResult {
+func probeNTLM(ctx context.Context, s *sender, ip string, smbOpen, rdpOpen bool, timeout time.Duration) *ntlmResult {
 	if smbOpen {
-		if r := probeNTLMOverSMB(ctx, ip, timeout, localIP); r != nil && !r.empty() {
+		if r := probeNTLMOverSMB(ctx, s, ip, timeout); r != nil && !r.empty() {
 			return r
 		}
 	}
 	if rdpOpen {
-		if r := probeNTLMOverRDP(ctx, ip, timeout, localIP); r != nil && !r.empty() {
+		if r := probeNTLMOverRDP(ctx, s, ip, timeout); r != nil && !r.empty() {
 			return r
 		}
 	}
@@ -298,8 +296,8 @@ func utf16LE(b []byte) string {
 // probeNTLMOverSMB runs SMB2 NEGOTIATE then SESSION_SETUP carrying an NTLMSSP
 // NEGOTIATE inside SPNEGO. The server replies STATUS_MORE_PROCESSING_REQUIRED
 // with the CHALLENGE — the exchange stops there.
-func probeNTLMOverSMB(ctx context.Context, ip string, timeout time.Duration, localIP netip.Addr) *ntlmResult {
-	conn, err := dialProbe(ctx, ip, 445, timeout, localIP)
+func probeNTLMOverSMB(ctx context.Context, s *sender, ip string, timeout time.Duration) *ntlmResult {
+	conn, err := s.dial(ctx, "tcp", ip, 445, timeout)
 	if err != nil {
 		return nil
 	}
@@ -422,8 +420,8 @@ func derTag(tag byte, content []byte) []byte {
 // self-signed certificate by default, and this probe reads a version string
 // rather than making a trust decision. Nothing is sent over the channel except
 // the NEGOTIATE message.
-func probeNTLMOverRDP(ctx context.Context, ip string, timeout time.Duration, localIP netip.Addr) *ntlmResult {
-	conn, err := dialProbe(ctx, ip, 3389, timeout, localIP)
+func probeNTLMOverRDP(ctx context.Context, s *sender, ip string, timeout time.Duration) *ntlmResult {
+	conn, err := s.dial(ctx, "tcp", ip, 3389, timeout)
 	if err != nil {
 		return nil
 	}
@@ -520,14 +518,4 @@ func credSSPRequest(ntlm []byte) []byte {
 	token := derTag(0x30, derTag(0xA0, derTag(0x04, ntlm)))
 	negoTokens := derTag(0xA1, derTag(0x30, token))
 	return derTag(0x30, append(version, negoTokens...))
-}
-
-// dialProbe opens a TCP connection pinned to the management interface, matching
-// the egress discipline the rest of the prober follows.
-func dialProbe(ctx context.Context, ip string, port int, timeout time.Duration, localIP netip.Addr) (net.Conn, error) {
-	d := net.Dialer{Timeout: timeout}
-	if localIP.IsValid() {
-		d.LocalAddr = &net.TCPAddr{IP: localIP.AsSlice()}
-	}
-	return d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 }

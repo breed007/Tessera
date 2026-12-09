@@ -40,11 +40,15 @@ func (s *Server) handleSubnet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "missing or bad id")
 		return
 	}
-	snap, err := s.store.LoadEntities(r.Context())
+	// The address map keeps hidden devices' addresses: they are in use, and
+	// showing them as free would offer them for reuse. Only the device behind
+	// them is left out, unless include_hidden asks for it.
+	snap, err := s.entitiesAll(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	showHidden := includeHidden(r)
 	var sn *entity.Subnet
 	for i := range snap.Subnets {
 		if snap.Subnets[i].ID == id {
@@ -60,6 +64,9 @@ func (s *Server) handleSubnet(w http.ResponseWriter, r *http.Request) {
 	name := map[int64]string{}
 	stable := map[int64]string{}
 	for _, h := range snap.Hosts {
+		if !showHidden && h.Exclusion != nil && h.Exclusion.Reach.Hidden() {
+			continue
+		}
 		name[h.ID], stable[h.ID] = h.DisplayName, h.StableID
 	}
 	observed := map[string]entity.Address{}

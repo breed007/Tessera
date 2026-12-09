@@ -15,7 +15,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "unknown export format")
 		return
 	}
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

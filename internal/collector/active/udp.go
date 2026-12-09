@@ -3,9 +3,6 @@ package active
 import (
 	"context"
 	"errors"
-	"net"
-	"net/netip"
-	"strconv"
 	"syscall"
 	"time"
 )
@@ -34,13 +31,8 @@ var udpPayloads = map[int][]byte{
 // probeUDP sends one datagram to ip:port on a connected UDP socket and waits for
 // a reply. localIP, when valid, pins the source address to the management
 // interface so probes never egress a capture NIC (§4.1).
-func probeUDP(ctx context.Context, ip string, port int, timeout time.Duration, localIP netip.Addr) udpResult {
-	addr := net.JoinHostPort(ip, strconv.Itoa(port))
-	d := net.Dialer{Timeout: 2 * time.Second}
-	if localIP.IsValid() {
-		d.LocalAddr = &net.UDPAddr{IP: localIP.AsSlice()}
-	}
-	conn, err := d.DialContext(ctx, "udp", addr)
+func probeUDP(ctx context.Context, s *sender, ip string, port int, timeout time.Duration) udpResult {
+	conn, err := s.dial(ctx, "udp", ip, port, 2*time.Second)
 	if err != nil {
 		return udpResult{}
 	}

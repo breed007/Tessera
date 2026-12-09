@@ -16,7 +16,8 @@
     { "name": "posture", "description": "Security findings and conflicts" },
     { "name": "changes", "description": "Change history for incremental sync" },
     { "name": "metrics", "description": "Counts, trends, Prometheus, system health" },
-    { "name": "account", "description": "The caller's identity and interface preferences" }
+    { "name": "account", "description": "The caller's identity and interface preferences" },
+    { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list" }
   ],
   "paths": {
     "/me": {
@@ -30,10 +31,10 @@
       }
     },
     "/summary": {
-      "get": { "tags": ["metrics"], "summary": "Top-line counts (hosts, addresses, subnets, services, conflicts, observations)", "responses": { "200": { "description": "Counts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Summary" } } } } } }
+      "get": { "tags": ["metrics"], "summary": "Top-line counts (hosts, addresses, subnets, services, conflicts, observations)", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Counts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Summary" } } } } } }
     },
     "/hosts": {
-      "get": { "tags": ["inventory"], "summary": "All hosts with bound identities (MACs, IPs), vendor, online state, and effective icon", "responses": { "200": { "description": "Host rows", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/HostRow" } } } } } } }
+      "get": { "tags": ["inventory"], "summary": "All hosts with bound identities (MACs, IPs), vendor, online state, and effective icon", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Host rows", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/HostRow" } } } } } } }
     },
     "/host": {
       "get": {
@@ -48,24 +49,24 @@
     "/subnet": {
       "get": {
         "tags": ["inventory"], "summary": "One subnet's address map + utilization",
-        "parameters": [{ "name": "id", "in": "query", "required": true, "schema": { "type": "integer" } }],
+        "parameters": [{ "name": "id", "in": "query", "required": true, "schema": { "type": "integer" } }, { "$ref": "#/components/parameters/IncludeHidden" }],
         "responses": { "200": { "description": "Subnet detail", "content": { "application/json": { "schema": { "type": "object" } } } }, "404": { "description": "Unknown subnet" } }
       }
     },
     "/services": {
-      "get": { "tags": ["inventory"], "summary": "All reachable services (proto/port, banner, host)", "responses": { "200": { "description": "Services", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
+      "get": { "tags": ["inventory"], "summary": "All reachable services (proto/port, banner, host)", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Services", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
     },
     "/topology": {
-      "get": { "tags": ["topology"], "summary": "Network tree (gateway → switches → APs → clients) + unplaced devices", "responses": { "200": { "description": "Topology", "content": { "application/json": { "schema": { "type": "object" } } } } } }
+      "get": { "tags": ["topology"], "summary": "Network tree (gateway → switches → APs → clients) + unplaced devices", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Topology", "content": { "application/json": { "schema": { "type": "object" } } } } } }
     },
     "/portmap": {
-      "get": { "tags": ["topology"], "summary": "Per-switch port map (patch-panel view): every port with its occupant", "responses": { "200": { "description": "Port map", "content": { "application/json": { "schema": { "type": "object" } } } } } }
+      "get": { "tags": ["topology"], "summary": "Per-switch port map (patch-panel view): every port with its occupant", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Port map", "content": { "application/json": { "schema": { "type": "object" } } } } } }
     },
     "/security": {
-      "get": { "tags": ["posture"], "summary": "Exposed-service findings (active + suppressed) with severity counts", "responses": { "200": { "description": "Security view", "content": { "application/json": { "schema": { "type": "object" } } } } } }
+      "get": { "tags": ["posture"], "summary": "Exposed-service findings (active + suppressed) with severity counts", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Security view", "content": { "application/json": { "schema": { "type": "object" } } } } } }
     },
     "/conflicts": {
-      "get": { "tags": ["posture"], "summary": "Open conflicts, resolutions, and source-precedence policy", "responses": { "200": { "description": "Conflicts view", "content": { "application/json": { "schema": { "type": "object" } } } } } }
+      "get": { "tags": ["posture"], "summary": "Open conflicts, resolutions, and source-precedence policy", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Conflicts view", "content": { "application/json": { "schema": { "type": "object" } } } } } }
     },
     "/events": {
       "get": {
@@ -106,8 +107,38 @@
     "/export/{name}": {
       "get": {
         "tags": ["inventory"], "summary": "Download an export (inventory.json, hosts.csv, netbox-ips.csv, …)",
-        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/IncludeHidden" }],
         "responses": { "200": { "description": "Export file" }, "404": { "description": "Unknown export" } }
+      }
+    },
+    "/exclusions": {
+      "get": {
+        "tags": ["exclusions"], "summary": "Every exclusion, including expired ones and suggestions awaiting approval, with its state and what a MAC or FQDN target resolves to now",
+        "responses": { "200": { "description": "Exclusions", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Exclusion" } } } } } }
+      },
+      "post": {
+        "tags": ["exclusions"], "summary": "Create an operator exclusion (operator token; audited). Takes effect at once, including for a sweep in progress.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ExclusionRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Exclusion" } } } },
+          "400": { "description": "Invalid target, reach, reason or expiry; an unconfirmed broad range; an origin other than operator" },
+          "403": { "description": "Operator role required" },
+          "409": { "description": "An exclusion in effect already covers this target with this reach" }
+        }
+      }
+    },
+    "/exclusions/{id}": {
+      "delete": {
+        "tags": ["exclusions"], "summary": "Delete an exclusion (operator token; audited). Controller exclusions are managed on the controller and are refused.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Deleted" }, "403": { "description": "Operator role required" }, "404": { "description": "Unknown exclusion" }, "409": { "description": "A controller exclusion" } }
+      }
+    },
+    "/exclusions/{id}/approve": {
+      "post": {
+        "tags": ["exclusions"], "summary": "Approve a suggested exclusion so it takes effect (operator token; audited)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Approved" }, "403": { "description": "Operator role required" }, "404": { "description": "No pending suggestion with that id" } }
       }
     }
   },
@@ -115,6 +146,9 @@
     "securitySchemes": {
       "bearerAuth": { "type": "http", "scheme": "bearer", "description": "Authorization: Bearer <token>" },
       "apiTokenHeader": { "type": "apiKey", "in": "header", "name": "X-API-Token" }
+    },
+    "parameters": {
+      "IncludeHidden": { "name": "include_hidden", "in": "query", "schema": { "type": "boolean" }, "description": "Include devices a hidden exclusion covers (left out by default)" }
     },
     "schemas": {
       "Preferences": {
@@ -141,7 +175,45 @@
           "ignored": { "type": "boolean" }, "tags": { "type": "array", "items": { "type": "string" } },
           "macs": { "type": "array", "items": { "type": "string" } }, "ips": { "type": "array", "items": { "type": "string" } },
           "vendor": { "type": "string" }, "online": { "type": "boolean" }, "icon_url": { "type": "string" },
-          "first_seen": { "type": "string", "format": "date-time" }, "last_seen": { "type": "string", "format": "date-time" }
+          "first_seen": { "type": "string", "format": "date-time" }, "last_seen": { "type": "string", "format": "date-time" },
+          "exclusion": {
+            "type": "object", "description": "The exclusion in effect for this host (the widest reach when several apply). Absent when none does. `ignored` is true when its reach is no-alert or hidden.",
+            "properties": { "id": { "type": "integer" }, "target": { "type": "string" }, "reach": { "$ref": "#/components/schemas/Reach" }, "reason": { "type": "string" }, "origin": { "$ref": "#/components/schemas/Origin" } }
+          }
+        }
+      },
+      "Reach": { "type": "string", "enum": ["no-probe", "no-alert", "hidden"], "description": "no-probe: the prober sends nothing. no-alert: shown, never alerts or enters review. hidden: both, and left out of lists and exports unless include_hidden is set." },
+      "Origin": { "type": "string", "enum": ["operator", "controller", "suggested"], "description": "suggested exclusions take no effect until approved" },
+      "Exclusion": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "target": { "type": "string", "description": "Normalized IP, CIDR, MAC or FQDN" },
+          "kind": { "type": "string", "enum": ["ip", "cidr", "mac", "fqdn"] },
+          "reach": { "$ref": "#/components/schemas/Reach" },
+          "reason": { "type": "string" },
+          "origin": { "$ref": "#/components/schemas/Origin" },
+          "state": { "type": "string", "enum": ["active", "expired", "pending"] },
+          "created_at": { "type": "string", "format": "date-time" },
+          "created_by": { "type": "string" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "approved_at": { "type": "string", "format": "date-time" },
+          "approved_by": { "type": "string" },
+          "resolved": { "type": "array", "items": { "type": "string" }, "description": "FQDN targets: the addresses of the last successful resolution" },
+          "resolved_at": { "type": "string", "format": "date-time" },
+          "addresses": { "type": "array", "items": { "type": "string" }, "description": "MAC and FQDN targets: what the target excludes right now" }
+        }
+      },
+      "ExclusionRequest": {
+        "type": "object", "required": ["target", "reach"],
+        "properties": {
+          "target": { "type": "string", "description": "IP, CIDR (no host bits), MAC, or host name" },
+          "reach": { "$ref": "#/components/schemas/Reach" },
+          "reason": { "type": "string", "maxLength": 500, "description": "One line, shown wherever the exclusion takes effect" },
+          "origin": { "type": "string", "enum": ["operator"] },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "expires_in_days": { "type": "integer", "minimum": 1 },
+          "confirm_broad": { "type": "boolean", "description": "Required for a range wider than /16 (IPv4) or /48 (IPv6)" }
         }
       },
       "EventsPage": {

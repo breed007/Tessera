@@ -2,11 +2,9 @@ package active
 
 import (
 	"context"
-	"crypto/tls"
 	"io"
 	"net/http"
 	"strings"
-	"time"
 )
 
 // Proxmox VE identity and version from the unauthenticated login page on 8006.
@@ -116,23 +114,12 @@ func proxmoxNode(body string) string {
 	return strings.TrimSpace(title[:dash])
 }
 
-// newSelfSignedClient builds an HTTP client that accepts the self-signed
-// certificate Proxmox ships by default.
-//
-// Scoped to this probe so it cannot loosen trust for anything else, and the
-// request reads a version string rather than making a trust decision. Redirects
-// are refused: a redirect off the host would take an unverified-TLS client
-// somewhere we never chose to go.
-func newSelfSignedClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // see doc comment
-			DisableKeepAlives: true,
-		},
-		CheckRedirect: noRedirect,
-	}
-}
+// The Proxmox probe's client (sender.httpClient with insecureTLS) accepts the
+// self-signed certificate Proxmox ships by default. That is scoped to this
+// probe so it cannot loosen trust for anything else, and the request reads a
+// version string rather than making a trust decision. Redirects are refused: a
+// redirect off the host would take an unverified-TLS client somewhere we never
+// chose to go.
 
 // noRedirect stops an identity probe at the first response. A probed device
 // chooses its own Location header, so following it would let anything on the LAN

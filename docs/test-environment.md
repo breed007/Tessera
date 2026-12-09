@@ -1,12 +1,13 @@
 # Test Environment
 
-How Tessera builds are deployed and tested during 2.0 development. Two tiers,
-because one machine cannot answer both kinds of question.
+How Tessera builds are deployed and tested during 2.0 development. Every
+build is tested on the LXC; Docker is a fallback, used only when the LXC
+cannot do the job.
 
-| Tier | Where | Answers | Used from |
-|---|---|---|---|
-| **Local** | Docker Desktop on the development Mac | Does the build run, upgrade, serve the API and UI correctly, survive abuse? | F1 onward |
-| **LAN** | One Linux LXC on the Proxmox host (`tessera-test`) | Does discovery see, identify and leave alone what it should, on a real network? | Before E2 merges |
+| Tier | Where | Role |
+|---|---|---|
+| **LAN (primary)** | One Linux LXC on the Proxmox host, reached as `tessera-test` | Every milestone's build is installed and tested here: discovery, API, UI, upgrades, abuse testing |
+| **Local (fallback)** | Docker Desktop on the development Mac | Only when the LXC is unavailable, or a test would damage its state (destructive restore experiments, many throwaway instances at once) |
 
 Host names, addresses, keys, controller credentials and API tokens are kept in
 the maintainer's local configuration (`~/.ssh/config`, a local `.env` outside
@@ -19,9 +20,12 @@ reads its database or uses its tokens.
 
 ---
 
-## Why two tiers
+## Why the LXC comes first
 
-Docker Desktop runs containers inside a Linux VM. A container there sits behind
+It is how Tessera is actually installed: a `.deb`, systemd, an unprivileged
+container on the LAN. Testing there exercises the package, the service unit and
+the postinstall script along with the code. And Docker Desktop runs containers
+inside a Linux VM. A container there sits behind
 the VM's network, not on the LAN, so it cannot do what Tessera's discovery is
 for: ARP on the local segment, the passive sensor (DHCP, mDNS, ARP), and ICMP
 and TCP probes that land on real devices from a real address. A local container
@@ -29,13 +33,13 @@ can still poll a controller over HTTPS and probe addresses it can route to, but
 what it discovers is the view from inside a VM, and E2–E5 verification on that
 view would prove nothing.
 
-The local tier is still where most testing happens: it is fast, disposable, and
-covers everything that is not discovery — API, UI, auth, migrations, backup and
-restore, `tessera diff` on copied databases, fuzzing and abuse sweeps.
+The local tier remains available for work that needs no network view and would
+be awkward on a single long-lived host. Any test run there says so in its
+report.
 
 ---
 
-## Local tier: Docker Desktop
+## Local tier (fallback): Docker Desktop
 
 ### Layout
 
@@ -112,7 +116,7 @@ and curations survive.
 
 ---
 
-## LAN tier: `tessera-test` LXC
+## LAN tier (primary): `tessera-test` LXC
 
 One unprivileged Debian LXC on the Proxmox host, created with
 `scripts/proxmox-ct.sh`, on the same network as the controller, with routes to
@@ -131,6 +135,9 @@ honeypot.
 - `sqlite3` is installed. Read the database through a copy
   (`sqlite3 /var/lib/tessera/tessera.db ".backup /tmp/qa.db"`), never by writing
   to the live file.
+
+A baseline 1.1.2 install runs first, so each milestone's build has something to
+be diffed against and upgraded from.
 
 ### What only this tier can verify
 

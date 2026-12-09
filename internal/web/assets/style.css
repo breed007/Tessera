@@ -1,5 +1,5 @@
-/* Visual language: dark terminal aesthetic, a single phosphor-green accent,
-   JetBrains Mono throughout. */
+/* Visual language (1.x): a dark ground, one green accent, JetBrains Mono
+   throughout. The 2.0 interface replaces this palette; see docs/design-2.0.md. */
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -17,18 +17,18 @@
 }
 
 :root {
-  /* Palette (sRGB ×255). */
-  --bg: #121417;            /* background   18,20,23  */
-  --surface: #1a1c1f;       /* surface      26,28,31  */
-  --surface-raised: #23262b;/* derived raised tone     */
-  --hairline: #33383d;      /* border       51,56,61   */
-  --accent: #33d973;        /* accent/present 51,217,115 */
+  /* Palette: dark grounds stepping up in lightness, one green accent. */
+  --bg: #121417;            /* page ground */
+  --surface: #1a1c1f;       /* panels and cards */
+  --surface-raised: #23262b;/* hover and raised controls */
+  --hairline: #33383d;      /* borders and dividers */
+  --accent: #33d973;        /* present, focus, counts and active state */
   --accent-dim: rgba(51, 217, 115, 0.65);
-  --text: #e6ebed;          /* textPrimary  230,235,237 */
-  --muted: #949ea8;         /* textSecondary 148,158,168 */
-  --faint: #666e78;         /* textTertiary 102,110,120 */
-  --absent: #d9734d;        /* absent       217,115,77  */
-  --warning: #d9734d;       /* the suite signals present(green) vs absent(orange) */
+  --text: #e6ebed;          /* body text */
+  --muted: #949ea8;         /* labels and secondary text */
+  --faint: #666e78;         /* hints and least-important text */
+  --absent: #d9734d;        /* absent, stale, errors and destructive actions */
+  --warning: #d9734d;       /* shares the absent orange: green means present, orange means absent or needs attention */
   --error: #d9734d;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }

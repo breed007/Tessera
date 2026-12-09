@@ -8,7 +8,19 @@
      third-party origins); this file loads them from Google Fonts for review. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@200..800&display=swap" rel="stylesheet">
+<script>
+  // Appearance: light, dark or system (the default). System follows the
+  // browser's prefers-color-scheme and keeps following it if it changes.
+  // The shipped UI stores the choice on the user's account so it follows them
+  // between browsers; before sign-in, and in this mockup, it lives in
+  // localStorage, which can be unavailable, so every access is guarded.
+  (function () {
+    let choice = "system";
+    try { choice = localStorage.getItem("tessera.appearance") || "system"; } catch (e) {}
+    if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
+  })();
+</script>
 <style>
 :root {
   /* Ground and ink */
@@ -35,18 +47,28 @@
   --tile: 30px;
   --gap: 3px;
   --font: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, sans-serif;
+
+  /* Light text on a dark ground reads heavier than the same weight in ink on
+     a light one, so dark mode steps every weight down a little. The face is
+     variable, which makes that a token rather than a second font file. */
+  --w-body: 400;
+  --w-strong: 600;
+  --w-display: 800;
+  color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --mortar: #1b2125; --bed: #252c31; --ink: #e3e7e2; --ink-2: #a7b2b4; --ink-3: #78858a; --rule: #38424a;
     --t-infra: #4f72bd; --t-compute: #3aa392; --t-periph: #9a7a5c; --t-media: #a9557f;
     --t-personal: #d9a540; --t-things: #9aad50; --t-unknown: #5f686c; --risk: #e0574e; --fresh: #e3e7e2;
+    --w-body: 370; --w-strong: 560; --w-display: 740; color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --mortar: #1b2125; --bed: #252c31; --ink: #e3e7e2; --ink-2: #a7b2b4; --ink-3: #78858a; --rule: #38424a;
   --t-infra: #4f72bd; --t-compute: #3aa392; --t-periph: #9a7a5c; --t-media: #a9557f;
   --t-personal: #d9a540; --t-things: #9aad50; --t-unknown: #5f686c; --risk: #e0574e; --fresh: #e3e7e2;
+    --w-body: 370; --w-strong: 560; --w-display: 740; color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -55,6 +77,7 @@ body {
   background: var(--mortar);
   color: var(--ink);
   font: 15px/1.5 var(--font);
+  font-weight: var(--w-body);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
@@ -75,7 +98,7 @@ button { font: inherit; color: inherit; }
   background: var(--bed);
   border-bottom: 1px solid var(--rule);
 }
-.mark { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: -0.01em; }
+.mark { display: flex; align-items: center; gap: 10px; font-weight: var(--w-display); font-size: 19px; letter-spacing: -0.01em; }
 .mark svg { display: block; }
 .search {
   flex: 1; max-width: 460px;
@@ -83,15 +106,18 @@ button { font: inherit; color: inherit; }
   border-radius: 6px; padding: 7px 12px; font: inherit;
 }
 .search::placeholder { color: var(--ink-3); }
+.appearance { flex-shrink: 0; display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; font-size: 13px; }
+.appearance button { background: none; border: 0; padding: 4px 10px; cursor: pointer; color: var(--ink-2); }
+.appearance button[aria-pressed="true"] { background: var(--mortar); color: var(--ink); font-weight: var(--w-strong); }
 .changes { margin-left: auto; color: var(--ink-2); font-size: 14px; }
 .changes button {
   background: none; border: 0; padding: 0; cursor: pointer;
-  color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+  color: var(--ink); font-weight: var(--w-strong); text-decoration: underline; text-underline-offset: 3px;
 }
 
 /* ── network rail ──────────────────────────────────────────────────── */
 .rail { padding: 18px 14px; display: flex; flex-direction: column; gap: 22px; }
-.rail h2 { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0 0 8px 6px; }
+.rail h2 { font-size: 13px; font-weight: var(--w-strong); color: var(--ink-2); margin: 0 0 8px 6px; }
 .net {
   display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: center;
   width: 100%; text-align: left; cursor: pointer;
@@ -104,7 +130,7 @@ button { font: inherit; color: inherit; }
   padding: 2px; background: var(--mortar); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--rule);
 }
 .thumb i { border-radius: 1px; }
-.net div b { display: block; font-weight: 600; }
+.net div b { display: block; font-weight: var(--w-strong); }
 .net div span { display: block; font-size: 13px; color: var(--ink-2); }
 .rail .plain {
   display: block; width: 100%; text-align: left; cursor: pointer;
@@ -116,11 +142,11 @@ button { font: inherit; color: inherit; }
 /* ── the mosaic ────────────────────────────────────────────────────── */
 .floor { padding: 22px 28px 40px; min-width: 0; }
 .floor-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
-.floor-head h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+.floor-head h1 { font-size: 30px; font-weight: var(--w-display); letter-spacing: -0.02em; margin: 0; }
 .floor-head p { margin: 0; color: var(--ink-2); }
 .views { margin-left: auto; display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
 .views button { background: none; border: 0; padding: 5px 12px; cursor: pointer; color: var(--ink-2); }
-.views button[aria-pressed="true"] { background: var(--bed); color: var(--ink); font-weight: 600; }
+.views button[aria-pressed="true"] { background: var(--bed); color: var(--ink); font-weight: var(--w-strong); }
 
 .board { display: grid; grid-template-columns: 34px auto; gap: 0 10px; width: max-content; max-width: 100%; overflow-x: auto; }
 .rows { display: grid; grid-auto-rows: var(--tile); row-gap: var(--gap); padding-top: 0; }
@@ -185,17 +211,17 @@ button { font: inherit; color: inherit; }
   padding: 22px 22px 40px; overflow-y: auto; max-height: calc(100vh - 57px); position: sticky; top: 0;
 }
 .ledger .addr { color: var(--ink-2); margin: 0; }
-.ledger h2 { font-size: 24px; line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; margin: 2px 0 4px; }
+.ledger h2 { font-size: 24px; line-height: 1.2; font-weight: var(--w-display); letter-spacing: -0.015em; margin: 2px 0 4px; }
 .ledger .what { margin: 0 0 16px; color: var(--ink); }
 .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 2px; background: var(--glaze); margin-right: 6px; vertical-align: -1px; }
-.ledger h3 { font-size: 15px; font-weight: 600; margin: 22px 0 8px; }
+.ledger h3 { font-size: 15px; font-weight: var(--w-strong); margin: 22px 0 8px; }
 .ledger p.note { color: var(--ink-2); font-size: 14px; margin: 0 0 10px; }
 .claims { width: 100%; border-collapse: collapse; font-size: 14px; }
-.claims th { text-align: left; font-weight: 400; color: var(--ink-2); width: 30%; vertical-align: top; padding: 7px 8px 7px 0; }
+.claims th { text-align: left; font-weight: var(--w-body); color: var(--ink-2); width: 30%; vertical-align: top; padding: 7px 8px 7px 0; }
 .claims td { padding: 7px 0; vertical-align: top; border-top: 1px solid var(--rule); }
 .claims tr:first-child td, .claims tr:first-child th { border-top: 0; }
 .claims th { border-top: 1px solid var(--rule); }
-.claims .val { font-weight: 600; display: block; }
+.claims .val { font-weight: var(--w-strong); display: block; }
 .claims .why { color: var(--ink-2); display: block; }
 .meter { display: inline-block; width: 46px; height: 5px; border-radius: 3px; background: var(--rule); vertical-align: 2px; margin-left: 6px; overflow: hidden; }
 .meter b { display: block; height: 100%; background: var(--ink); }
@@ -217,7 +243,7 @@ button { font: inherit; color: inherit; }
   :root { --tile: 17px; --gap: 2px; }
   .app { grid-template-columns: 1fr; }
   .top { flex-wrap: wrap; padding: 12px 16px; }
-  .changes { margin-left: 0; width: 100%; }
+  .changes { margin-left: 0; width: 100%; order: 3; }
   .rail { flex-direction: row; overflow-x: auto; padding: 12px 16px; gap: 12px; }
   .rail section:not(:first-child) { display: none; }
   .rail section:first-child { display: flex; gap: 8px; }
@@ -244,6 +270,11 @@ button { font: inherit; color: inherit; }
     </div>
     <input class="search" type="search" placeholder="Find a device, address, MAC or vendor" aria-label="Search">
     <p class="changes">Since you last looked: <button>3 devices appeared</button>, <button>1 left</button>, <button>2 were reclassified</button></p>
+    <div class="appearance" role="group" aria-label="Appearance">
+      <button data-theme-choice="light">Light</button>
+      <button data-theme-choice="dark">Dark</button>
+      <button data-theme-choice="system">System</button>
+    </div>
   </header>
 
   <nav class="rail" aria-label="Networks">
@@ -507,6 +538,20 @@ function renderLedger() {
       <button>Keep out</button>
     </div>`;
 }
+
+function setAppearance(choice) {
+  if (choice === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = choice;
+  try { localStorage.setItem("tessera.appearance", choice); } catch (e) {}
+  for (const b of document.querySelectorAll("[data-theme-choice]"))
+    b.setAttribute("aria-pressed", b.dataset.themeChoice === choice ? "true" : "false");
+}
+for (const b of document.querySelectorAll("[data-theme-choice]")) b.onclick = () => setAppearance(b.dataset.themeChoice);
+(function () {
+  let choice = "system";
+  try { choice = localStorage.getItem("tessera.appearance") || "system"; } catch (e) {}
+  setAppearance(choice);
+})();
 
 render();
 </script>

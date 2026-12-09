@@ -59,7 +59,7 @@ left to right and top to bottom like the addresses themselves.
   something unfamiliar in it.
 
 Larger prefixes (/23, /22) show as stacked /24 beds. IPv6 does not fit a grid and
-is shown as a list per host (E8), not forced into the mosaic.
+is not part of 2.0 (plan §8).
 
 ---
 
@@ -89,20 +89,66 @@ never the only carrier (U8 checks this under color-vision simulation).
 
 ### Type
 
-**Atkinson Hyperlegible Next** (SIL OFL, bundled), one family throughout,
-regular 400, semibold 600 and extra-bold 800. Chosen for legibility of the
-characters that matter in this product — `0/O`, `1/l/I`, `5/S`, `8/B` in
-addresses, MACs and model numbers — and set with tabular figures everywhere so
-columns of addresses align. No monospace for labels; code-like values (MACs,
-fingerprints) get tabular figures, not a second typeface.
+**Atkinson Hyperlegible Next** (SIL OFL, bundled), one family throughout.
+Chosen for legibility of the characters that matter in this product — `0/O`,
+`1/l/I`, `5/S`, `8/B` in addresses, MACs and model numbers — and set with
+tabular figures everywhere so columns of addresses align. No monospace for
+labels; code-like values (MACs, fingerprints) get tabular figures, not a second
+typeface.
 
 Scale: 30 / 24 / 19 / 15 / 13, at 1.5 line height for body text.
+
+**One family serves both themes; the weights change, not the face.** Light text
+on a dark ground looks heavier and slightly blurred compared with the same weight
+in dark ink on a light ground (the glyphs bloom). The face is variable, so dark
+mode steps each weight down a little instead of loading a second font:
+
+| Token | Light | Dark |
+|---|---|---|
+| `--w-body` | 400 | 370 |
+| `--w-strong` | 600 | 560 |
+| `--w-display` | 800 | 740 |
+
+**No font picker.** Every additional face is another set of files to bundle under
+the CSP, and every screen would need checking in each face × each theme × phone
+width. What an operator actually adjusts is size and density, so U7 offers those
+instead:
+
+- **Text size:** default, large (+2 px across the scale). Tiles do not scale with
+  it; the mosaic stays a map.
+- **Density:** comfortable (default) or compact (tighter list rows and ledger,
+  for large networks).
+
+If a second face is ever offered, it should be the operating system's own UI face
+(`system-ui`): zero bytes to bundle, and the one alternative an operator might
+reasonably want.
 
 ### Shape
 
 Tiles 30 px with 3 px mortar joints, 3 px radius. Panels have no shadow; they sit
 on the mortar like a floated bed. Interactive elements use a 6 px radius. One
 radius per kind of thing, not one radius for everything.
+
+### Appearance: light, dark and system
+
+Three choices, as the operating system offers them: **Light**, **Dark** and
+**System**. System is the default, so a first visit matches the browser's
+`prefers-color-scheme` with no setup, and keeps following it if the OS switches
+at sunset.
+
+- The choice is stored on the user's account, so it follows them between
+  browsers. Before sign-in (login and first-run setup) it is kept in
+  `localStorage`, guarded, because storage can be unavailable.
+- The theme is applied by a few lines of script in `<head>` before the first
+  paint, so a dark-mode user never sees a light flash.
+- Each theme is a full set of tokens (§4 table), not an inversion. Dark mode
+  lifts the glazes so they hold their contrast against a dark mortar, and lowers
+  the weights (above). `color-scheme` is set so form controls and scrollbars
+  follow.
+- The switch sits in the top bar and in Settings → Appearance. The mockup has
+  it.
+- Both themes meet WCAG AA contrast for text (4.5:1) and non-text marks (3:1,
+  tile edges and state marks against the mortar); U8 checks both.
 
 ---
 
@@ -169,13 +215,13 @@ explained in one line each.
 
 | Milestone | Screens |
 |---|---|
-| U1 | Tokens, type, icons, the new mark; a component sheet (tile states, buttons, claim rows, timeline) |
+| U1 | Tokens for both themes, type and weight tokens, the appearance switch, icons, the new mark; a component sheet (tile states, buttons, claim rows, timeline) in both themes |
 | U2 | Shell, network rail, mosaic floor, list view |
 | U3 | Device ledger |
 | U4 | Changes view and the top-bar sentence |
 | U5 | Exclusions and accepted findings: list, create, expire, and the "kept out" marks wherever an exclusion takes effect |
 | U6 | Sources and coverage (dead probes, what the install cannot see, collector health); corrections |
-| U7 | Settings, users, API tokens, backup and restore, first-run setup |
+| U7 | Settings (including appearance, text size and density), users, API tokens, backup and restore, first-run setup |
 | U8 | Keyboard paths through every screen, focus order, screen-reader names for tiles, phone width, both themes, color-vision check |
 
 ---

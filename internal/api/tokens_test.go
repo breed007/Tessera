@@ -35,7 +35,7 @@ func TestAPITokens(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	// Create a viewer token (via the admin env token).
-	r := authPost(t, ts.URL+"/api/tokens", map[string]any{"name": "cablemap", "role": "viewer"})
+	r := authPost(t, ts.URL+"/api/tokens", map[string]any{"name": "dashboard", "role": "viewer"})
 	if r.StatusCode != 200 {
 		t.Fatalf("create token → %d", r.StatusCode)
 	}

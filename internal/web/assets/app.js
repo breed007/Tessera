@@ -1656,11 +1656,11 @@ async function openSettings() {
     </div>
 
     <div class="settings-section"><h3>API tokens</h3>
-      <p class="muted-note">Named tokens for API consumers (dashboards, CableMap, the runbook generator, scripts). Send as <code>Authorization: Bearer &lt;token&gt;</code> or <code>X-API-Token</code>. Viewer = read-only (recommended). Pin the stable <code>/api/v1</code> base for integrations; the contract is at <a href="/api/openapi.json" target="_blank">/api/openapi.json</a>. Poll <code>/api/v1/events?since=&lt;cursor&gt;</code> to sync just what changed.</p>
+      <p class="muted-note">Named tokens for API consumers (dashboards, documentation generators, inventory sync jobs, scripts). Send as <code>Authorization: Bearer &lt;token&gt;</code> or <code>X-API-Token</code>. Viewer = read-only (recommended). Pin the stable <code>/api/v1</code> base for integrations; the contract is at <a href="/api/openapi.json" target="_blank">/api/openapi.json</a>. Poll <code>/api/v1/events?since=&lt;cursor&gt;</code> to sync just what changed.</p>
       <div id="token-new"></div>
       <div id="token-list">${(tokens || []).map(tokenRow).join("") || `<p class="muted-note">No tokens yet.</p>`}</div>
       <div class="field row" style="margin-top:10px">
-        <input type="text" id="tok-name" placeholder="token name (e.g. cablemap)" style="flex:1">
+        <input type="text" id="tok-name" placeholder="token name (e.g. grafana)" style="flex:1">
         <select id="tok-role"><option value="viewer">viewer (read-only — reporting)</option><option value="operator">operator (curate inventory)</option><option value="admin">admin</option></select>
         <button class="btn" id="btn-add-token">Create token</button>
       </div>

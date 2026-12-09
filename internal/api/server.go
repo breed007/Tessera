@@ -327,7 +327,7 @@ func securityHeaders(next http.Handler) http.Handler {
 
 // v1Alias serves the stable /api/v1/* surface by rewriting to the same /api/*
 // handlers — one contract, one implementation, guaranteed parity. New consumers
-// (CableMap, runbook generator, scripts) pin /api/v1 for a stable path; the bare
+// (dashboards, sync jobs, scripts) pin /api/v1 for a stable path; the bare
 // /api/* stays as a convenience alias that tracks latest. Rewriting happens
 // before authGate, so auth applies to the resolved path unchanged.
 func v1Alias(next http.Handler) http.Handler {

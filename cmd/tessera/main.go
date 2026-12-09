@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -37,7 +38,18 @@ func main() {
 	}
 }
 
+// run dispatches a subcommand. A help request (-h, -help) is not an error:
+// the flag package has already printed the usage, and exiting 1 after doing
+// what was asked breaks scripts that probe for a flag.
 func run(args []string) error {
+	err := dispatch(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
+}
+
+func dispatch(args []string) error {
 	cmd := "run"
 	if len(args) > 0 && !isFlag(args[0]) {
 		cmd, args = args[0], args[1:]
@@ -127,12 +139,5 @@ func cmdMigrate(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	a, err := app.New(ctx, cfg, log)
-	if err != nil {
-		return err
-	}
-	defer a.Close()
-	log.Info("migrations applied")
-	return nil
+	return app.Migrate(context.Background(), cfg, log)
 }

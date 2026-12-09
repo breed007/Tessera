@@ -105,6 +105,8 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 # Replay a copy of a database with this build and list, host by host, every
 # classification that would change. Exit 0: no differences, 1: differences,
 # 2: error. The file is only read; take the copy with sqlite3 ".backup".
+# Reconcile thresholds come from /etc/tessera/config.yaml when it exists
+# (-config to choose another file, -config none for the defaults).
 ./tessera diff -db tessera-copy.db
 ./tessera diff -db tessera-copy.db -json -against ./tessera-previous
 

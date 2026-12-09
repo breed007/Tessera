@@ -112,21 +112,42 @@ that visible before it ships: it replays the copy's log with this build and
 compares the result, host by host, with the entities stored in the copy, or
 with another build's replay of the same log (`-against <binary>`). Identity
 key, device class, OS, OS version, model, display name and confidence are
-compared, with the source and rules that decided the class and the OS.
+compared, with the source and rules that decided the class and the OS, and so
+is the set of MACs each host owns.
 
 - **The input is never written.** It is opened read-only and copied into a
   private temporary directory; only the copy is migrated and read, and SQLite
-  never opens the original. A `-wal` beside the input is copied with it.
+  never opens the original. A `-wal` beside the input is copied with it, and
+  if either file changes while it is read the copy is taken again, so a
+  checkpoint between the two reads cannot produce a torn copy. The copy is
+  removed on exit, including on an interrupt.
+- **A database from a newer build is refused** (exit 2). An older build cannot
+  read what later migrations mean, and "no differences" from it would be false.
+  A file with no recorded migrations or no observation log is not a Tessera
+  database and is refused too.
+- **The reconcile thresholds come from the instance's config.** The half-life
+  decides which value wins a contest, not only the confidence shown, so a
+  replay on other thresholds reports changes no rule made. `-config auto` (the
+  default) reads `/etc/tessera/config.yaml` when it exists and uses the built-in
+  defaults when it does not; a file that exists but cannot be read is an error.
+  `-config none` forces the defaults. The report names the thresholds and
+  where they came from.
 - **The clock is pinned** to the newest observation in the log. Confidence
   decays with age, so a replay against the wall clock would change minute to
   minute. The daemon rebuilds every 30 seconds, so on a live log its stored
   entities were written at almost the same instant.
 - **Hosts are matched by key.** A host that vanished under one key and appeared
-  under another is reported as re-keyed when they share a MAC (or, failing
-  that, an address) and the match is one-to-one.
-- **`-against`** runs `<binary> diff -replay -db <input>`, which prints that
-  build's replay as JSON. Builds before 2.0 have no such output, so the other
-  binary must itself have `tessera diff`.
+  under another is reported as re-keyed when they share a MAC and the match is
+  one-to-one. An address alone links them only when one side has no MAC: two
+  devices with different MACs that held the same lease are two devices.
+- **`-against`** runs `<binary> diff -replay -db <input> -config <same>`, which
+  prints that build's replay as JSON, including the observation count and the
+  thresholds it used. Both must match this build's, or the comparison is
+  refused. Builds before 2.0 have no such output, so the other binary must
+  itself have `tessera diff`. The child has a deadline (`-against-timeout`,
+  default 10 minutes) and an output cap, and is interrupted (then killed)
+  rather than orphaned. The `-replay` flags and JSON are a contract between
+  builds: change them only by bumping the schema version.
 - **Fields the baseline cannot know** (a database written before OS version or
   provenance were stored) are listed as not compared instead of reported as
   changed on every host.

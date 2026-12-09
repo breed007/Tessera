@@ -1,34 +1,19 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-  <!-- Tessera app icon master — "address-block map".
-       Full-bleed 1024 square (macOS / Scripts/render-appicon.swift applies the squircle mask).
-       Suite palette: ground #0f1310, accent #3ad17a, dim #2f7a4d. -->
-  <rect width="1024" height="1024" fill="#0f1310"/>
-
-  <!-- range ticks (shared recon scope cue) -->
-  <g stroke="#2f7a4d" stroke-width="12" stroke-linecap="round">
-    <line x1="512" y1="103" x2="512" y2="61"/>
-    <line x1="512" y1="921" x2="512" y2="963"/>
-    <line x1="103" y1="512" x2="61" y2="512"/>
-    <line x1="921" y1="512" x2="963" y2="512"/>
-  </g>
-
-  <!-- free / unobserved parcels (dim outline) -->
-  <g fill="none" stroke="#2f7a4d" stroke-width="12">
-    <rect x="648" y="202" width="173" height="173" rx="30"/>
-    <rect x="202" y="425" width="173" height="173" rx="30"/>
-    <rect x="648" y="425" width="173" height="173" rx="30"/>
-    <rect x="202" y="648" width="173" height="173" rx="30"/>
-    <rect x="425" y="648" width="173" height="173" rx="30"/>
-  </g>
-
-  <!-- allocated / discovered parcels (filled accent) -->
-  <g fill="#3ad17a">
-    <rect x="202" y="202" width="173" height="173" rx="30"/>
-    <rect x="425" y="202" width="173" height="173" rx="30"/>
-    <rect x="648" y="648" width="173" height="173" rx="30"/>
-  </g>
-
-  <!-- center parcel: the live discovery — dim frame holding the suite's device-core square -->
-  <rect x="425" y="425" width="173" height="173" rx="30" fill="none" stroke="#2f7a4d" stroke-width="12"/>
-  <rect x="466" y="466" width="92" height="92" rx="15" fill="#3ad17a"/>
+  <!-- Tessera mark: four tiles of the address-space mosaic (docs/design-2.0.md).
+       Three glazed tiles stand for the device families (lapis: network
+       infrastructure, verdigris: servers and compute, ochre: personal devices);
+       the outlined tile is an address with nothing on it yet.
+       Geometry is the 26-unit top-bar mark from docs/design/mosaic-mockup.html,
+       scaled by 28 and centered on a full-bleed square, so platforms that mask
+       the icon (rounded corners, circles) never clip a tile.
+       Ground is the light-theme mortar #d5d9d3, the bed these glaze values were
+       chosen against. The outline uses ink-2 #53636b rather than the mockup's
+       lighter ink-3 so the empty tile keeps its edge at favicon size. -->
+  <rect width="1024" height="1024" fill="#d5d9d3"/>
+  <rect x="176" y="176" width="308" height="308" rx="56" fill="#2c4a86"/>
+  <rect x="540" y="176" width="308" height="308" rx="56" fill="#2b7a6f"/>
+  <rect x="176" y="540" width="308" height="308" rx="56" fill="#c08a26"/>
+  <!-- Stroke inset by half its width so the outline's outer edge lines up with
+       the glazed tiles; a centered stroke made this tile read larger. -->
+  <rect x="568" y="568" width="252" height="252" rx="28" fill="none" stroke="#53636b" stroke-width="56"/>
 </svg>

@@ -111,6 +111,10 @@ own. Start there; the rest of this section is the short version.
 saw, on what device, on what date. If you inferred rather than observed it, say
 so — an honest inference is fine, an inference described as a measurement is not.
 
+**Write it clean-room.** A detection comes from a public specification or from
+Tessera's own measurement, captured as a fixture. Never from another product's
+code or rule tables; see [Clean room](#clean-room-where-a-rule-may-come-from).
+
 **Mind the port gate.** An identity probe never opens a port the TCP scan did not
 find. If your probe targets a port that is not in the default list
 (`config.Default()`), it will compile, pass tests, and **never run**. This has
@@ -220,6 +224,23 @@ somewhere else, keep the lesson and drop the source:
 
 (The example is written that way on purpose — CI greps for the real names, so a
 document illustrating the rule must not violate it.)
+
+### Clean room: where a rule may come from
+
+Every detection, identifier and naming rule in Tessera comes from one of two
+places:
+
+- **A public specification** a reader can look up: an RFC, an IEEE registry, a
+  vendor's published protocol or API documentation.
+- **A measurement Tessera took itself**, recorded as a fixture (see
+  [Capture a fixture](#capture-a-fixture-instead-of-describing-the-problem)) so
+  the evidence lives in the tree next to the rule it supports.
+
+Nothing is ported from, quoted from or attributed to another product, including
+the maintainer's own. That covers code, rule tables, signature lists and naming
+schemes, not only comments. If you know a fact because another tool showed it to
+you, measure it again with Tessera, capture the fixture, and write the rule from
+that.
 
 Ordinary technical citations are fine and encouraged — RFCs, vendor
 specifications, protocol documents, upstream projects whose data or behavior

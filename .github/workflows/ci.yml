@@ -55,10 +55,30 @@ jobs:
       # are not matched here.
       - name: No references to other codebases
         run: |
-          # The bracket in 4[0]4tools is deliberate: it matches the same text
+          # The bracket in 4[0]4 is deliberate: it matches the same text
           # while keeping this file from containing the literal token, so a
           # history scrub cannot rewrite the check that enforces the rule.
-          if git grep -nIiE 'ip.?recon|4[0]4tools|recon[ ]suite' -- . ':!.github/workflows/ci.yml'; then
+          #
+          # Each name may be written joined or with one space, hyphen,
+          # underscore or dot between its parts, in any case. The leading
+          # (^|[^a-z0-9]) stands in for a word boundary so "skip", "zip" and
+          # "multip" before a recon- word do not count.
+          #
+          # ERE has no lookahead, so a second pass drops matches that are
+          # ordinary English: anything continuing as reconcil- (this repo has
+          # a reconcile package) and an HTTP 404 status. The filter reads only
+          # the matched text, never the file name, so a hit inside
+          # internal/reconcile/ is still reported.
+          #
+          # Known misses, accepted and left to review: a non-breaking space or
+          # other Unicode separator, HTML entities, and a name split across
+          # two lines.
+          NAMES='(^|[^a-z0-9])(ip[ ._-]?recon[a-z]*|(http[ ._-]?)?4[0]4[ ._-]?tools|recon[ ._-]?suite)'
+          DROP='reconcil|^.?http'
+          hits=$(git grep -nIioE "$NAMES" -- . ':!.github/workflows/ci.yml' |
+            awk -v drop="$DROP" '{ m = $0; sub(/^[^:]*:[^:]*:/, "", m); if (tolower(m) !~ drop) print }')
+          if [ -n "$hits" ]; then
+            echo "$hits"
             echo "::error::Tessera's source does not reference other projects. State the fact and the measurement instead — see CONTRIBUTING.md."
             exit 1
           fi

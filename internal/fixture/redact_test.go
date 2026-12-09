@@ -163,13 +163,13 @@ func TestRedactSetsTheFlag(t *testing.T) {
 }
 
 // Scrubbing longest-first: a short hostname must not corrupt a longer one that
-// contains it.
+// contains it. (Not "nas": that is a device-class word, which free text keeps.)
 func TestScrubTextHandlesOverlappingNames(t *testing.T) {
 	r := NewRedactor()
-	shortName := r.host("nas")
-	longName := r.host("nas-backup")
-	got := r.scrubText("connected to nas-backup via nas")
-	if strings.Contains(got, "nas-backup") || strings.Contains(got, "nas ") {
+	shortName := r.host("vault")
+	longName := r.host("vault-backup")
+	got := r.scrubText("connected to vault-backup via vault")
+	if strings.Contains(got, "vault") {
 		t.Errorf("scrub left an original name: %q", got)
 	}
 	if !strings.Contains(got, longName) || !strings.Contains(got, shortName) {

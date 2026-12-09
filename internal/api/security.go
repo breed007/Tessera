@@ -231,6 +231,12 @@ func (s *Server) handleUnsuppressFinding(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
+	// Same requirement as suppress; without it an empty body wrote a blank
+	// audit row for an unsuppress that touched nothing.
+	if strings.TrimSpace(req.StableID) == "" {
+		writeErr(w, http.StatusBadRequest, "stable_id is required")
+		return
+	}
 	if err := s.store.DeleteSecuritySuppression(r.Context(), req.StableID, req.Proto, req.Port); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

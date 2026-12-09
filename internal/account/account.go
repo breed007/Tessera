@@ -76,8 +76,8 @@ type Store interface {
 	TouchAPIToken(ctx context.Context, id int64, at time.Time) error
 }
 
-// APIToken is a named, revocable credential for API consumers (CableMap, the
-// runbook generator, scripts). Only the SHA-256 hash is stored; the plaintext is
+// APIToken is a named, revocable credential for API consumers (dashboards,
+// inventory sync jobs, scripts). Only the SHA-256 hash is stored; the plaintext is
 // shown once at creation.
 type APIToken struct {
 	ID         int64     `json:"id"`

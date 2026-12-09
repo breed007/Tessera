@@ -184,7 +184,8 @@ collector stub returning a tenth of its median raises the warning and no
 
 ## E7 — Correction feedback loop
 
-Gated (plan §7). If built:
+Gated (plan §7): built if the QA instance has about five real manual
+corrections when E6 merges. If built:
 
 - When a manual value wins, the inference result it displaced is kept.
 - A list of hosts where Tessera disagrees with the operator; rules ranked by how
@@ -194,11 +195,6 @@ Gated (plan §7). If built:
 
 *Verify:* an override records the displaced verdict; a report round-trips
 through `tessera fixture` replay and passes the F2 redactor leak test.
-
-## E8 — IPv6 visibility
-
-Gated (plan §7). Attach IPv6 addresses the controller, DHCPv6 or DNS already
-report to their hosts and show them. Active v6 discovery stays out.
 
 ---
 
@@ -214,6 +210,7 @@ The interface milestones need these from the API; each is additive under
 | Changes since a point in time, grouped | `GET /api/v1/events/summary?since=…` |
 | Exclusions | `/api/v1/exclusions` (E2) |
 | Coverage and health | `/api/v1/coverage` (E6) |
+| Per-user interface preferences: appearance (`light`, `dark`, `system`, default `system`), text size, density | `GET /api/v1/me` gains `preferences`; `PUT /api/v1/me/preferences` |
 
 ## R1 — Release
 

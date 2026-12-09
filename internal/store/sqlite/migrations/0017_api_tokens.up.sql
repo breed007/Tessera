@@ -1,4 +1,4 @@
--- Named, revocable API tokens for consumers (CableMap, runbook generator,
+-- Named, revocable API tokens for consumers (dashboards, inventory sync jobs,
 -- scripts). Only the SHA-256 hash is stored; the plaintext is shown once.
 CREATE TABLE IF NOT EXISTS api_tokens (
 	id           INTEGER PRIMARY KEY AUTOINCREMENT,

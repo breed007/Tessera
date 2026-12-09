@@ -7,8 +7,7 @@ Planned: 2026-12-08. Baseline: 1.1.2 (`main` @ `3298885`).
 Companion documents: [`spec-2.0.md`](spec-2.0.md) (what each piece does, exactly)
 and [`design-2.0.md`](design-2.0.md) (the interface).
 
-Status: **draft for discussion.** No development starts until the open questions
-in §7 are answered.
+Status: **agreed 2026-12-08** (decisions in §7). Development starts with F1.
 
 ---
 
@@ -89,8 +88,7 @@ milestone that depends on it starts.
 | E4 | Identity without a MAC | medium/large | E1 |
 | E5 | Naming quality | small/medium | E1 |
 | E6 | Rule coverage and collector health | medium | F2 |
-| E7 | Correction feedback loop | medium | F2, E6 |
-| E8 | IPv6 visibility (conditional, §7) | small | E4 |
+| E7 | Correction feedback loop (gated, §7) | medium | F2, E6 |
 
 ### Interface
 
@@ -142,9 +140,18 @@ A major version is the place for these; each is an upgrade note.
    pull request against `main`.
 2. Wes runs a break-it pass on the branch: the milestone's verification list from
    `spec-2.0.md`, plus whatever he can find. Findings are fixed on the branch.
-3. Merge. For engine milestones, the QA instance (`tessera-test` LXC) runs the
-   merged build, and a `tessera diff` of its database against the previous build
-   is read host by host before the next classification milestone merges.
+3. Merge. For engine milestones, the QA instances run the merged build, and a
+   `tessera diff` of their databases against the previous build is read host by
+   host before the next classification milestone merges.
+
+**Test hosts.** Wes has SSH access to every Tessera test host, whether an LXC or
+a Docker host, so he can deploy a build, read logs, restart the service and
+inspect the database in place. Tessera's database is a SQLite file, not a server,
+so "database access" means reading that file over SSH (`sqlite3` on the host, or
+a copy pulled for `tessera diff`) and the read API with a viewer token. Host
+names, keys and tokens live in the maintainer's local configuration, never in this
+repository. Test hosts are only test hosts: the production homelab instance is
+not on the list.
 
 **Release gate (R2):** the release candidate runs on the QA instance for seven
 days. Wes runs the full regression — fuzzing, the API abuse sweep, the race
@@ -159,23 +166,28 @@ ported from, quoted from or attributed to any other product (`ARCHITECTURE.md`
 
 ---
 
-## 7. Open questions
+## 7. Decisions (2026-12-08)
 
-1. **IPv6 (E8).** The homelab queries that were meant to decide this cannot run
-   until an instance is up. Proposal: build E8 only if the QA instance's database
-   holds v6 subjects from the controller, DHCPv6 or DNS by the time E4 merges.
-2. **The correction loop (E7).** Same gate: it needs about five real manual
-   corrections to be worth building. Proposal: the QA instance runs from F2
-   onward, and E7 is decided when E6 merges.
-3. **QA instance access.** Wes needs to read the `tessera-test` database and its
-   logs. How should he reach it — a periodic copy of the database, or SSH?
-4. **Out-of-tree references.** `CableMap` and "the runbook generator" are named
-   in the API docs, the token screen and a migration comment as example API
-   consumers. They are not part of any product family, but they are the
-   author's own projects. Keep, or replace with generic examples?
-5. **An earlier plan in history.** Commit `5ace222` (the 1.2 plan, now replaced by
-   this one) contained detection specifics that did not come from Tessera's own
-   measurements. Removing them from history needs a force push to `main`. Do it,
-   or leave history alone now that this plan supersedes it?
-6. **Typeface.** The design uses Atkinson Hyperlegible Next (SIL OFL, bundled).
-   Confirm, or name a preference.
+| Question | Decision |
+|---|---|
+| One release or two | One: 2.0 |
+| Defaults (§5) | As proposed |
+| Typeface | Atkinson Hyperlegible Next, one family, both themes (`design-2.0.md` §4) |
+| Appearance | Light, Dark and System; System is the default and follows the browser |
+| Named API consumers | Replaced with generic examples |
+| The superseded 1.2 plan | Removed from repository history |
+| QA access | SSH and database access to every test host (§6) |
+| IPv6 | Not in 2.0 (§8) |
+| Correction loop (E7) | Built if the QA instance has about five real manual corrections when E6 merges; otherwise deferred with F2's redactor fixes shipped alone |
+
+---
+
+## 8. Not in 2.0
+
+| Item | Why |
+|---|---|
+| IPv6 visibility | Rare on home networks, and where it exists it is mostly addressing an ISP's modem assigns automatically. Worth less than any IPv4 milestone here. |
+| Rule editor, rule-pack sharing | No audience yet. |
+| TLS SNI / passive User-Agent | Packet capture is still off in shipped builds. |
+| Monitoring expansion | The fastest way to be a worse LibreNMS. |
+| A choice of typefaces | Cost multiplies across every screen and both themes; text size and density are offered instead (`design-2.0.md` §4). |

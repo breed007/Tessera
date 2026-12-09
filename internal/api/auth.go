@@ -43,7 +43,7 @@ func (s *Server) principal(r *http.Request) (principal, bool) {
 	if s.token != "" && presented != "" && ctEqual(presented, s.token) {
 		return principal{"api-token", account.RoleAdmin}, true
 	}
-	// Named, revocable API tokens (for consumers like CableMap / the runbook gen).
+	// Named, revocable API tokens (for dashboards, sync jobs and scripts).
 	if presented != "" {
 		if name, role, ok := s.accounts.VerifyAPIToken(r.Context(), presented); ok {
 			return principal{"token:" + name, role}, true

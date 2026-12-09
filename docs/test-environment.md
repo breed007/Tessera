@@ -118,7 +118,7 @@ and curations survive.
 
 ## LAN tier (primary): `tessera-test` LXC
 
-One unprivileged Debian LXC on the Proxmox host, created with
+One unprivileged Debian or Ubuntu LXC on the Proxmox host, created with
 `scripts/proxmox-ct.sh`, on the same network as the controller, with routes to
 every VLAN Tessera should scan, including the network that hosts the UniFi
 honeypot.
@@ -129,9 +129,10 @@ honeypot.
   production instance's.
 - `CAP_NET_RAW` for ICMP; the passive sensor is enabled in a `-tags pcap` build
   when a milestone needs it.
-- Wes's SSH key is authorized for a `qa` user with `sudo` limited to
-  `systemctl restart|stop|start tessera`, `journalctl -u tessera`, and
-  `apt install` of Tessera packages.
+- Dev and QA reach it as a non-root test user over SSH with a dedicated key
+  (password login is not used), with passwordless `sudo` for installing and
+  removing builds. The account's name and the key live in the maintainer's
+  `~/.ssh/config`. Root itself is reached only through `sudo`.
 - `sqlite3` is installed. Read the database through a copy
   (`sqlite3 /var/lib/tessera/tessera.db ".backup /tmp/qa.db"`), never by writing
   to the live file.

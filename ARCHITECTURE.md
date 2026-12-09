@@ -339,13 +339,14 @@ logs.
   maintainer's own. A reference a reader cannot follow is a dangling pointer, and
   the measurement is complete without it. Technical citations a reader *can*
   follow — RFCs, vendor specifications, upstream projects — are encouraged.
-  Enforced by CI.
-  **Clean room:** detections, identifiers and naming rules are written from
+  The product-name check is enforced by CI.
+- **Clean room.** Detections, identifiers and naming rules are written from
   public specifications and from Tessera's own measurements, and those
   measurements are recorded as fixtures. Nothing is ported from, quoted from or
   attributed to another product, including the maintainer's own. The fixture is
   what makes a rule reviewable; a rule with no public source and no fixture
-  behind it has no evidence a reviewer can check.
+  behind it has no evidence a reviewer can check. Enforced by review; no
+  automated check can tell where a rule came from.
 - **RBAC:** three roles — `admin` (everything, including settings and
   credentials), `operator` (curation only), `viewer` (read-only). Curation writes
   are audited.

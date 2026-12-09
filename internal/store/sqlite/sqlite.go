@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -73,6 +74,57 @@ func (s *Store) AppliedMigrations(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM schema_migrations`).Scan(&n)
 	return n, err
+}
+
+// ErrNotTessera means a file is a SQLite database but not one Tessera wrote:
+// no recorded migrations, or no observation log.
+var ErrNotTessera = errors.New("not a Tessera database")
+
+// InspectSchema reports how many migrations this database records and which of
+// them this build does not know (a database written by a newer build). It
+// returns ErrNotTessera for a file with no migrations or no observation log, so
+// a stray SQLite file is never migrated from scratch and taken for an empty
+// Tessera install. Read-only.
+func (s *Store) InspectSchema(ctx context.Context) (applied int, unknown []string, err error) {
+	var logs int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations', 'observations')`,
+	).Scan(&logs); err != nil {
+		return 0, nil, err
+	}
+	if logs != 2 {
+		return 0, nil, ErrNotTessera
+	}
+	known := map[string]bool{}
+	names, err := fs.Glob(migrationsFS, "migrations/*.up.sql")
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, n := range names {
+		known[strings.TrimSuffix(strings.TrimPrefix(n, "migrations/"), ".up.sql")] = true
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return 0, nil, err
+		}
+		applied++
+		if !known[v] {
+			unknown = append(unknown, v)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	if applied == 0 {
+		return 0, nil, ErrNotTessera
+	}
+	return applied, unknown, nil
 }
 
 // ── ObservationLog ───────────────────────────────────────────────────────────

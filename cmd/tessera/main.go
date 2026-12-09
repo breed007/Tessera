@@ -6,6 +6,7 @@
 //	tessera migrate [-config path]   apply schema migrations and exit
 //	tessera demo    [-config path] [-full]  seed synthetic observations, reconcile, print entities
 //	tessera fixture -subject <mac|ip|id>    capture a redacted regression fixture
+//	tessera diff    -db <copy> [-json] [-against <binary>]  replay a log and compare (exit 0 same, 1 differ, 2 error)
 //	tessera version                  print version and exit
 package main
 
@@ -32,10 +33,21 @@ var (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
-		os.Exit(1)
+	err := run(os.Args[1:])
+	if err == nil {
+		return
 	}
+	// A subcommand with its own exit statuses (diff: 1 means "differences",
+	// not "failed") says so; everything else is a failure, status 1.
+	var st exitStatus
+	if errors.As(err, &st) {
+		if st.err != nil {
+			fmt.Fprintln(os.Stderr, "tessera: "+st.err.Error())
+		}
+		os.Exit(st.code)
+	}
+	fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
+	os.Exit(1)
 }
 
 // run dispatches a subcommand. A help request (-h, -help) is not an error:
@@ -71,8 +83,10 @@ func dispatch(args []string) error {
 		return cmdExport(args)
 	case "setup":
 		return cmdSetup(args)
+	case "diff":
+		return cmdDiff(args)
 	default:
-		return fmt.Errorf("unknown command %q (run|setup|migrate|demo|fixture|export|version)", cmd)
+		return fmt.Errorf("unknown command %q (run|setup|migrate|demo|fixture|export|diff|version)", cmd)
 	}
 }
 

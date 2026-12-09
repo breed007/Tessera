@@ -102,6 +102,14 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 ./tessera export -config configs/tessera.example.yaml -list
 ./tessera export -config configs/tessera.example.yaml -format netbox-ips.csv -out ips.csv
 
+# Replay a copy of a database with this build and list, host by host, every
+# classification that would change. Exit 0: no differences, 1: differences,
+# 2: error. The file is only read; take the copy with sqlite3 ".backup".
+# Reconcile thresholds come from /etc/tessera/config.yaml when it exists
+# (-config to choose another file, -config none for the defaults).
+./tessera diff -db tessera-copy.db
+./tessera diff -db tessera-copy.db -json -against ./tessera-previous
+
 # Run the daemon (reconcile loop; Ctrl-C for graceful shutdown).
 ./tessera run -config configs/tessera.example.yaml
 ```

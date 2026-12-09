@@ -114,6 +114,11 @@ func (v voter) winner() (string, int, []string) {
 	return best, voteConfidence(len(v[best].cats), v[best].weight), v[best].rules
 }
 
+// infer is the inference layer the fold calls. It is a variable only so a test
+// can plant a rule change and check that `tessera diff` reports exactly the
+// hosts it touches; nothing outside tests assigns it.
+var infer = inferIdentity
+
 // inferIdentity votes a device class and OS from the available weak signals.
 func inferIdentity(in inferInput) inferResult {
 	dev := voter{}

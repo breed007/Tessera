@@ -6,10 +6,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -315,69 +317,149 @@ func TestProbeOnceHonorsExclusions(t *testing.T) {
 // name. A new technique that dials on its own fails here before it can send a
 // packet the guard never saw.
 func TestNoTechniqueBypassesTheSender(t *testing.T) {
-	// Each exception is a send the guard cannot apply to, with the reason.
-	allowed := map[string]map[string]bool{
-		"sender.go": nil, // the seam itself
+	// Packages that talk only to endpoints the operator configured by name
+	// (a controller, hypervisors, a DNS server, Fingerbank). Exclusions govern
+	// discovery probes, not integrations, so these are outside the guard by
+	// design (ARCHITECTURE §4.4). Webhook alerts live outside the collectors.
+	configuredEndpoints := map[string]string{
+		"unifi":      "the configured UniFi controller",
+		"proxmox":    "the configured Proxmox hypervisors",
+		"dns":        "the configured DNS server",
+		"fingerbank": "the Fingerbank API",
+	}
+	// Each exception is a send the guard cannot apply to, scoped to the
+	// function that makes it, with the reason. A file mapped to nil is
+	// skipped entirely.
+	allowed := map[string]map[string][]string{
+		"active/sender.go": nil, // the seam itself
 		// A UDP "connect" to a public address asks the kernel which source
 		// address it would use. A UDP connect sends nothing.
-		"egress.go": {"net.Dial": true},
-		// The ICMP socket is opened once; every echo it carries goes through
-		// ping, which checks the guard first (TestEveryTechniqueChecksTheGuard).
-		"icmp.go": {"icmp.ListenPacket": true, ".WriteTo": true},
+		"active/egress.go": {"*": {"net.Dial"}},
+		// The ICMP socket is opened once; every echo goes through ping, which
+		// checks the guard first (TestEveryTechniqueChecksTheGuard).
+		"active/icmp.go": {"listenICMP": {"icmp.ListenPacket"}, "ping": {".WriteTo"}},
+		// Reads the local ARP cache; nothing goes on the wire.
+		"active/arpcache.go": {"*": {"exec.Command"}},
 	}
 	forbidden := map[string]bool{
-		"Dial": true, "DialContext": true, "DialTCP": true, "DialUDP": true, "DialIP": true, "DialTimeout": true,
-		"Listen": true, "ListenPacket": true, "ListenUDP": true, "ListenIP": true,
-		"WriteTo": true, "WriteToUDP": true, "WriteMsgUDP": true,
+		"Dial": true, "DialContext": true, "DialTCP": true, "DialUDP": true, "DialIP": true, "DialUnix": true, "DialTimeout": true,
+		"Listen": true, "ListenPacket": true, "ListenUDP": true, "ListenIP": true, "ListenMulticastUDP": true,
+		"WriteTo": true, "WriteToUDP": true, "WriteToUDPAddrPort": true, "WriteToIP": true, "WriteMsgUDP": true, "WriteMsgIP": true,
 		"LookupAddr": true, "LookupHost": true, "LookupIP": true, "LookupNetIP": true,
 		"dialFn": true, "lookupAddrFn": true,
 	}
-	// Package-level helpers that send with a client the sender did not build.
+	// Package-level calls that send with something the sender did not build.
 	forbiddenQualified := map[string]bool{
 		"http.Get": true, "http.Post": true, "http.Head": true, "http.PostForm": true,
 		"http.DefaultClient": true, "http.DefaultTransport": true,
+		"exec.Command": true, "exec.CommandContext": true,
 	}
-	files, err := filepath.Glob("*.go")
+	// Raw socket packages: their sending calls are sends the guard cannot see.
+	// (Their error constants, such as ECONNREFUSED, are fine.)
+	rawPackages := map[string]bool{"syscall": true, "golang.org/x/sys/unix": true}
+	rawSends := map[string]bool{
+		"Socket": true, "Connect": true, "Bind": true, "Write": true, "Writev": true, "Pwrite": true,
+		"Sendto": true, "Sendmsg": true, "SendmsgN": true, "Sendmmsg": true,
+		"Syscall": true, "Syscall6": true, "RawSyscall": true, "RawSyscall6": true,
+	}
+
+	root := ".."
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if _, ok := configuredEndpoints[d.Name()]; ok {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			files = append(files, path)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(files) < 20 {
+		t.Fatalf("scanned only %d files; the walk is broken", len(files))
+	}
 	fset := token.NewFileSet()
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		exceptions, listed := allowed[f]
+	for _, path := range files {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		exceptions, listed := allowed[rel]
 		if listed && exceptions == nil {
 			continue
 		}
-		file, err := parser.ParseFile(fset, f, nil, 0)
+		file, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.SelectorExpr:
-				name := "." + n.Sel.Name
-				if id, ok := n.X.(*ast.Ident); ok {
-					name = id.Name + "." + n.Sel.Name
+		raw := map[string]bool{}
+		for _, imp := range file.Imports {
+			ip := strings.Trim(imp.Path.Value, `"`)
+			if rawPackages[ip] {
+				name := filepath.Base(ip)
+				if imp.Name != nil {
+					name = imp.Name.Name
 				}
-				if !forbidden[n.Sel.Name] && !forbiddenQualified[name] {
+				raw[name] = true
+			}
+		}
+		ok := func(scope, name string) bool {
+			for _, sc := range []string{scope, "*"} {
+				if slices.Contains(exceptions[sc], name) {
 					return true
 				}
-				if exceptions[name] || exceptions["."+n.Sel.Name] {
-					return true
-				}
-				t.Errorf("%s: %s sends or resolves outside the sender", fset.Position(n.Pos()), name)
-			case *ast.CompositeLit:
-				if sel, ok := n.Type.(*ast.SelectorExpr); ok {
-					if id, ok := sel.X.(*ast.Ident); ok && ((id.Name == "net" && (sel.Sel.Name == "Dialer" || sel.Sel.Name == "Resolver")) ||
-						(id.Name == "http" && (sel.Sel.Name == "Client" || sel.Sel.Name == "Transport"))) {
-						t.Errorf("%s: %s.%s built outside the sender", fset.Position(n.Pos()), id.Name, sel.Sel.Name)
+			}
+			return false
+		}
+		for _, decl := range file.Decls {
+			scope := ""
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				scope = d.Name.Name
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					if vs, isVal := sp.(*ast.ValueSpec); isVal && len(vs.Names) > 0 {
+						scope = vs.Names[0].Name
 					}
 				}
 			}
-			return true
-		})
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.SelectorExpr:
+					name := "." + n.Sel.Name
+					pkg := ""
+					if id, isIdent := n.X.(*ast.Ident); isIdent {
+						pkg = id.Name
+						name = id.Name + "." + n.Sel.Name
+					}
+					if raw[pkg] && rawSends[n.Sel.Name] {
+						t.Errorf("%s: %s uses a raw socket package outside the sender", fset.Position(n.Pos()), name)
+						return true
+					}
+					if !forbidden[n.Sel.Name] && !forbiddenQualified[name] {
+						return true
+					}
+					if ok(scope, name) || ok(scope, "."+n.Sel.Name) {
+						return true
+					}
+					t.Errorf("%s: %s sends or resolves outside the sender", fset.Position(n.Pos()), name)
+				case *ast.CompositeLit:
+					if sel, isSel := n.Type.(*ast.SelectorExpr); isSel {
+						if id, isIdent := sel.X.(*ast.Ident); isIdent && ((id.Name == "net" && (sel.Sel.Name == "Dialer" || sel.Sel.Name == "Resolver")) ||
+							(id.Name == "http" && (sel.Sel.Name == "Client" || sel.Sel.Name == "Transport"))) {
+							t.Errorf("%s: %s.%s built outside the sender", fset.Position(n.Pos()), id.Name, sel.Sel.Name)
+						}
+					}
+				}
+				return true
+			})
+		}
 	}
 }
 

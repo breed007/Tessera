@@ -75,7 +75,13 @@ func (s *Server) handleUnmergeHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	if err := s.store.DeleteMerge(r.Context(), strings.TrimSpace(req.Secondary)); err != nil {
+	// An empty body used to delete nothing and still write a blank audit row.
+	req.Secondary = strings.TrimSpace(req.Secondary)
+	if req.Secondary == "" {
+		writeErr(w, http.StatusBadRequest, "secondary is required")
+		return
+	}
+	if err := s.store.DeleteMerge(r.Context(), req.Secondary); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

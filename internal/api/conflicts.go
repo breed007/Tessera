@@ -136,7 +136,14 @@ func (s *Server) handleReopenConflict(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	if err := s.store.DeleteResolution(r.Context(), strings.TrimSpace(req.Subject), strings.TrimSpace(req.Attribute)); err != nil {
+	// An empty body used to "succeed": it deleted nothing and wrote a blank
+	// audit row, which reads as a curation action that never happened.
+	req.Subject, req.Attribute = strings.TrimSpace(req.Subject), strings.TrimSpace(req.Attribute)
+	if req.Subject == "" || req.Attribute == "" {
+		writeErr(w, http.StatusBadRequest, "subject and attribute are required")
+		return
+	}
+	if err := s.store.DeleteResolution(r.Context(), req.Subject, req.Attribute); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

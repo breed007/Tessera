@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/netip"
 
@@ -59,7 +60,7 @@ func (s *Server) handleRescanHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	snap, err := s.store.LoadEntities(ctx)
+	snap, err := s.entitiesAll(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -68,6 +69,15 @@ func (s *Server) handleRescanHost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeErr(w, http.StatusNotFound, "host not found")
 		return
+	}
+	// A device excluded from probing is refused as a whole, whatever its
+	// current address bindings say: a MAC exclusion follows the device, and
+	// the device's addresses here may be newer than the registry's view.
+	for _, m := range host.Exclusions {
+		if m.Reach.NoProbe() {
+			writeErr(w, http.StatusConflict, fmt.Sprintf("this device is excluded from probing (exclusion %d on %s: %s)", m.ID, m.Target, m.Reason))
+			return
+		}
 	}
 	var targets []netip.Addr
 	for _, a := range snap.Addresses {

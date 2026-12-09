@@ -11,10 +11,10 @@ package exclusion
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/breed007/Tessera/internal/entity"
 )
@@ -22,6 +22,11 @@ import (
 // MaxReasonLen bounds the free-text reason. It is shown wherever the exclusion
 // takes effect, so a paragraph is the most it should ever be.
 const MaxReasonLen = 500
+
+// MaxExpiryDays bounds an expiry. Anything further out is "never" in
+// practice, and an unbounded value overflowed the stored timestamp, which
+// then never expired at all.
+const MaxExpiryDays = 3650
 
 // Broad-prefix thresholds. A no-probe exclusion of a wide range is safe in the
 // sense that it only ever sends less, but a typo there (a /8 for a /28) quietly
@@ -63,18 +68,24 @@ func ParseTarget(raw string) (entity.TargetKind, string, error) {
 		}
 		return entity.TargetCIDR, p.String(), nil
 	}
+	// MAC forms go first: a bare 12-digit hex string is a MAC, never a host
+	// name, and an eight-group string of short hex groups is a 64-bit
+	// hardware address that IPv6 parsing would otherwise accept.
+	if hw, ok, err := parseMAC(t); ok {
+		if err != nil {
+			return "", "", err
+		}
+		return entity.TargetMAC, hw, nil
+	}
 	if a, err := netip.ParseAddr(t); err == nil {
 		if a.Zone() != "" {
 			return "", "", fmt.Errorf("target %q: zoned addresses are not supported", t)
 		}
-		return entity.TargetIP, a.Unmap().String(), nil
-	}
-	if looksLikeMAC(t) {
-		hw, err := net.ParseMAC(t)
-		if err != nil || len(hw) != 6 {
-			return "", "", fmt.Errorf("target %q is not a valid 48-bit MAC address", t)
+		a = a.Unmap()
+		if a.IsUnspecified() || a.IsLoopback() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return "", "", fmt.Errorf("target %q is not a device address", t)
 		}
-		return entity.TargetMAC, hw.String(), nil
+		return entity.TargetIP, a.String(), nil
 	}
 	name := strings.ToLower(strings.TrimSuffix(t, "."))
 	if err := validFQDN(name); err != nil {
@@ -99,31 +110,89 @@ func IsBroad(kind entity.TargetKind, target string) bool {
 	return p.Bits() < broadIPv6Bits
 }
 
-// looksLikeMAC reports whether s is shaped like a MAC (separators : - or .),
-// so a malformed MAC gets a MAC error rather than a host-name one.
-func looksLikeMAC(s string) bool {
-	if len(s) < 14 || len(s) > 17 {
-		return false
+// parseMAC recognizes the MAC spellings an operator is likely to paste:
+// six colon- or hyphen-separated octets, three dotted groups of four, or 12
+// bare hex digits. ok reports that t is shaped like a hardware address at all,
+// so a malformed MAC gets a MAC error rather than a host-name one. All-zero and
+// broadcast MACs identify no device and are refused.
+func parseMAC(t string) (mac string, ok bool, err error) {
+	isHex := func(s string) bool {
+		for _, c := range s {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
+		}
+		return s != ""
 	}
-	seps := 0
-	for _, c := range s {
-		switch {
-		case c == ':' || c == '-' || c == '.':
-			seps++
-		case (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'):
-		default:
-			return false
+	var hexDigits string
+	switch {
+	case len(t) == 12 && isHex(t):
+		hexDigits = t
+	case strings.Count(t, ".") == 2 && len(t) == 14 && t[4] == '.' && t[9] == '.':
+		g := strings.Split(t, ".")
+		hexDigits = g[0] + g[1] + g[2]
+		if !isHex(g[0]) {
+			return "", false, nil // a host name that happens to have this shape
+		}
+		if !isHex(hexDigits) {
+			return "", true, fmt.Errorf("target %q is not a valid MAC address", t)
+		}
+	default:
+		sep := ":"
+		if strings.Contains(t, "-") {
+			sep = "-"
+		}
+		g := strings.Split(t, sep)
+		if len(g) < 6 {
+			return "", false, nil
+		}
+		short := true
+		for _, x := range g {
+			if len(x) > 2 || !isHex(x) {
+				short = false
+			}
+		}
+		if !short {
+			if sep == "-" {
+				return "", true, fmt.Errorf("target %q is not a valid MAC address", t)
+			}
+			return "", false, nil // an IPv6 address
+		}
+		if len(g) != 6 {
+			return "", true, fmt.Errorf("target %q is a %d-octet hardware address; only 48-bit MACs are supported (write IPv6 addresses in compressed form)", t, len(g))
+		}
+		for _, x := range g {
+			hexDigits += strings.Repeat("0", 2-len(x)) + x
 		}
 	}
-	return seps >= 2
+	hexDigits = strings.ToLower(hexDigits)
+	if hexDigits == "000000000000" || hexDigits == "ffffffffffff" {
+		return "", true, fmt.Errorf("target %q is the all-zero or broadcast MAC, which identifies no device", t)
+	}
+	parts := make([]string, 6)
+	for i := range parts {
+		parts[i] = hexDigits[2*i : 2*i+2]
+	}
+	return strings.Join(parts, ":"), true, nil
 }
 
-// validFQDN checks host-name syntax (RFC 1123 labels). A single label is
-// allowed, since search domains resolve it, but an all-numeric name is not:
-// it is a mistyped address, not a host.
+// validFQDN checks host-name syntax (RFC 1123 labels). It must be fully
+// qualified: a single label depends on the resolver's search list, which can
+// change under it. The last label must contain a letter, so a mistyped address
+// is never taken for a name, and localhost is refused.
 func validFQDN(name string) error {
 	if len(name) > 253 {
 		return errors.New("longer than 253 characters")
+	}
+	if !strings.Contains(name, ".") {
+		return errors.New("a host name must be fully qualified (contain a dot)")
+	}
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return errors.New("localhost is not a device")
+	}
+	labels := strings.Split(name, ".")
+	if !strings.ContainsFunc(labels[len(labels)-1], func(c rune) bool { return c >= 'a' && c <= 'z' }) {
+		return errors.New("the last label needs a letter")
 	}
 	letter := false
 	for _, label := range strings.Split(name, ".") {
@@ -166,12 +235,18 @@ func NewOperator(target string, reach entity.Reach, reason string, expires *time
 	if len(reason) > MaxReasonLen {
 		return entity.Exclusion{}, fmt.Errorf("reason is longer than %d characters", MaxReasonLen)
 	}
-	if strings.ContainsAny(reason, "\x00\r\n") {
-		return entity.Exclusion{}, errors.New("reason must be a single line of text")
+	// Control characters break the line; format characters (bidi overrides,
+	// zero-width joiners) make the reason display differently from what it
+	// says, which is the last thing a reason shown in the UI should do.
+	if strings.ContainsFunc(reason, func(r rune) bool { return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) }) {
+		return entity.Exclusion{}, errors.New("reason must be a single line of plain text (no control, bidi or zero-width characters)")
 	}
 	if expires != nil {
 		if !expires.After(now) {
 			return entity.Exclusion{}, errors.New("expires_at must be in the future")
+		}
+		if expires.After(now.AddDate(0, 0, MaxExpiryDays)) {
+			return entity.Exclusion{}, fmt.Errorf("expiry is more than %d days away; leave it empty for an exclusion that never expires", MaxExpiryDays)
 		}
 		t := expires.UTC()
 		expires = &t

@@ -73,8 +73,8 @@ func (s *Server) handleCreateExclusion(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	var expires *time.Time
 	switch {
-	case req.ExpiresInDays < 0:
-		writeErr(w, http.StatusBadRequest, "expires_in_days must be positive")
+	case req.ExpiresInDays < 0 || req.ExpiresInDays > exclusion.MaxExpiryDays:
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("expires_in_days must be between 1 and %d; omit it for an exclusion that never expires", exclusion.MaxExpiryDays))
 		return
 	case req.ExpiresInDays > 0:
 		t := now.AddDate(0, 0, req.ExpiresInDays)
@@ -205,14 +205,23 @@ const ignoredReason = "Ignored from the device list"
 
 // hostTarget is the exclusion target that names a host: its MAC when it is
 // keyed by one, otherwise its address.
+// The value must parse as that kind of target, so a malformed id cannot turn
+// into a host-name exclusion that matches nothing.
 func hostTarget(stableID string) (string, error) {
-	if v, ok := strings.CutPrefix(stableID, "mac:"); ok && v != "" {
-		return v, nil
+	want := entity.TargetMAC
+	v, ok := strings.CutPrefix(stableID, "mac:")
+	if !ok {
+		want = entity.TargetIP
+		v, ok = strings.CutPrefix(stableID, "ip:")
 	}
-	if v, ok := strings.CutPrefix(stableID, "ip:"); ok && v != "" {
-		return v, nil
+	if !ok {
+		return "", errBadStableID
 	}
-	return "", errBadStableID
+	kind, norm, err := exclusion.ParseTarget(v)
+	if err != nil || kind != want {
+		return "", errBadStableID
+	}
+	return norm, nil
 }
 
 // setIgnored maps the 1.x "ignored" flag (annotate and bulk actions) onto
@@ -251,9 +260,23 @@ func (s *Server) setIgnored(ctx context.Context, who principal, host entity.Host
 		}
 		return nil, nil
 	}
-	changed := false
+	// Un-ignore. Decide before changing anything: if an exclusion other than
+	// the host's own ignore rows keeps it out of review, refuse and leave
+	// those rows in place, so a refused request has no side effects.
+	own := map[int64]bool{}
 	for _, x := range rows {
 		if x.Target == target && x.Reach == entity.ReachNoAlert && x.Origin == entity.OriginOperator {
+			own[x.ID] = true
+		}
+	}
+	for i, m := range host.Exclusions {
+		if m.Reach.NoAlert() && !own[m.ID] {
+			return &host.Exclusions[i], nil
+		}
+	}
+	changed := false
+	for _, x := range rows {
+		if own[x.ID] {
 			if err := s.store.DeleteExclusion(ctx, x.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
@@ -266,13 +289,6 @@ func (s *Server) setIgnored(ctx context.Context, who principal, host entity.Host
 	}
 	if changed {
 		s.loadExclusions(ctx)
-	}
-	snap, err := s.entitiesAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if h, ok := findHost(snap, host.StableID); ok && h.Ignored {
-		return h.Exclusion, nil
 	}
 	return nil, nil
 }

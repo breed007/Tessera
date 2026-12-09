@@ -207,6 +207,8 @@ func TestExclusionValidation(t *testing.T) {
 		{"target": exIPa, "reach": "no-probe", "expires_at": "tomorrow"},
 		{"target": exIPa, "reach": "no-probe", "expires_at": time.Now().Add(-time.Hour).Format(time.RFC3339)},
 		{"target": exIPa, "reach": "no-probe", "expires_in_days": -1},
+		{"target": exIPa, "reach": "no-probe", "expires_in_days": 99999999},
+		{"target": exIPa, "reach": "no-probe", "expires_in_days": 3651},
 		{"target": "0.0.0.0/0", "reach": "no-probe"}, // broad, unconfirmed
 	} {
 		if code, out := h.do(h.operator, "POST", "/api/v1/exclusions", body); code != http.StatusBadRequest {
@@ -335,11 +337,54 @@ func TestIgnoredFlagMapsToExclusions(t *testing.T) {
 	if n := len(h.list(h.viewer)); n != 0 {
 		t.Errorf("expected left %d exclusions", n)
 	}
-	// Under a covering range, un-ignoring is refused with the reason.
+	// Under a covering range, un-ignoring is refused with the reason, and the
+	// refusal changes nothing: the device's own Ignore stays.
+	h.do(h.operator, "POST", "/api/v1/host/annotate", map[string]any{"stable_id": id, "ignored": true})
 	h.create(h.operator, map[string]any{"target": "192.0.2.0/24", "reach": "no-alert", "reason": "lab"})
 	code, msg := h.do(h.operator, "POST", "/api/v1/host/annotate", map[string]any{"stable_id": id, "ignored": false, "display_name": "x"})
-	if code != http.StatusConflict || !strings.Contains(msg, "192.0.2.0/24") {
-		t.Errorf("un-ignore under a range → %d %s, want 409 naming the range", code, msg)
+	if code != http.StatusConflict || !strings.Contains(msg, "192.0.2.0/24") || !strings.Contains(msg, "/api/v1/exclusions/") {
+		t.Errorf("un-ignore under a range → %d %s, want 409 naming the range and the API", code, msg)
+	}
+	if n := len(h.list(h.viewer)); n != 2 {
+		t.Errorf("a refused un-ignore left %d exclusions, want the Ignore and the range", n)
+	}
+
+	// A malformed stable id is refused, not turned into a host-name
+	// exclusion that matches nothing.
+	for _, bad := range []string{"mac:zz", "mac:00005e005399", "ip:zz", "ip:192.0.2"} {
+		if code, out := h.do(h.operator, "POST", "/api/v1/host/annotate", map[string]any{"stable_id": bad, "ignored": true}); code != http.StatusBadRequest {
+			t.Errorf("annotate %q → %d %s, want 400", bad, code, out)
+		}
+	}
+	if n := len(h.list(h.viewer)); n != 2 {
+		t.Errorf("malformed stable ids created exclusions: %d rows", n)
+	}
+}
+
+// A MAC exclusion keeps a device out of Rescan even when its address binding
+// has aged out (freed) by the time anyone asks.
+func TestRescanRefusesAMACExcludedDeviceWithAFreedAddress(t *testing.T) {
+	h := newExclusionHarness(t)
+	ctx := context.Background()
+	const mac, addr = "00:00:5e:00:53:33", "192.0.2.33"
+	sink := observation.NewSink("seed", h.st)
+	if _, err := sink.Record(ctx, observation.SourcePassiveARP, observation.SubjectMAC, mac, observation.AttrIPBinding, addr, 95, observation.At(time.Now().AddDate(0, 0, -30))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconcile.New(h.st, nil, reconcile.DefaultParams()).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := h.create(h.operator, map[string]any{"target": mac, "reach": "no-probe", "reason": "fragile"}); code != http.StatusCreated {
+		t.Fatalf("create → %d", code)
+	}
+	code, out := h.do(h.operator, "POST", "/api/v1/host/rescan", map[string]any{"stable_id": "mac:" + mac})
+	if code != http.StatusConflict {
+		t.Errorf("rescan of a MAC-excluded device with a freed address → %d %s, want 409", code, out)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.rescans) != 0 {
+		t.Errorf("the prober was handed %v", h.rescans)
 	}
 }
 

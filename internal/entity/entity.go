@@ -68,6 +68,9 @@ type Host struct {
 	// stored with the entity layer: it is attached when hosts are read, so a
 	// new or deleted exclusion shows at once, without a reconcile.
 	Exclusion *ExclusionMark `json:"exclusion,omitempty"`
+	// Exclusions lists every exclusion in effect for this host, widest reach
+	// first; Exclusion is its head.
+	Exclusions []ExclusionMark `json:"exclusions,omitempty"`
 }
 
 // Interface is one MAC owned by a host (§3.2). A host can own several. Randomized

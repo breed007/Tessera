@@ -149,11 +149,7 @@ func (r *Registry) rebuild(ctx context.Context, resolve bool, arp map[string]str
 			}
 		case entity.TargetMAC:
 			ru.mac = e.Target
-			if macIPs != nil {
-				ru.addrs = toSet(macIPs[e.Target])
-			} else if p := prevByID[e.ID]; p != nil {
-				ru.addrs = p.addrs
-			}
+			ru.addrs = r.macAddrs(ctx, e, prevByID[e.ID], macIPs)
 		case entity.TargetFQDN:
 			ru.addrs = r.fqdnAddrs(ctx, e, prevByID[e.ID], resolve && e.InEffect(now))
 		}
@@ -217,10 +213,64 @@ func (e resolveErr) Error() string { return string(e) }
 
 const errNoAddresses = resolveErr("no addresses returned")
 
-// addressesByMAC maps each MAC to the addresses Tessera currently binds to
-// it: the entity layer's address bindings, the addresses of the host that owns
-// the interface, and the kernel ARP table. Freed addresses are left out; they
-// may belong to someone else now.
+// macAddrs decides a MAC rule's addresses: every address Tessera binds to the
+// MAC now, plus the last-known set. Over-excluding is the safe direction, so
+// last-known addresses stay excluded until the device is seen elsewhere: a
+// device returning to an address that aged out, or whose record was
+// forgotten, is not probed in the meantime. The set is persisted like an
+// FQDN's last resolution, so a restart keeps it.
+//
+// macIPs is nil when the entity layer could not be read; the previous
+// addresses then apply unchanged.
+func (r *Registry) macAddrs(ctx context.Context, e entity.Exclusion, prev *rule, macIPs map[string][]netip.Addr) map[netip.Addr]bool {
+	set := map[netip.Addr]bool{}
+	for _, s := range e.Resolved {
+		if a, err := netip.ParseAddr(s); err == nil {
+			set[a.Unmap()] = true
+		}
+	}
+	if prev != nil {
+		for a := range prev.addrs {
+			set[a] = true
+		}
+	}
+	current := macIPs[e.Target]
+	if macIPs == nil || len(current) == 0 {
+		return set
+	}
+	// Seen now: the current bindings replace the last-known set, so an
+	// address the device has left (and someone else may hold) is released
+	// once the device turns up somewhere.
+	next := toSet(current)
+	if !sameSet(next, set) {
+		strs := make([]string, 0, len(next))
+		for a := range next {
+			strs = append(strs, a.String())
+		}
+		slices.Sort(strs)
+		if err := r.st.SetExclusionResolved(ctx, e.ID, strs, r.now()); err != nil {
+			r.log.Warn("exclusions: could not save a MAC target's addresses", "id", e.ID, "err", err)
+		}
+	}
+	return next
+}
+
+func sameSet(a, b map[netip.Addr]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// addressesByMAC maps each MAC to every address Tessera binds to it: the
+// entity layer's address bindings in any state (a freed address is the one a
+// returning device is most likely to take back), the addresses of the host
+// that owns the interface, and the kernel ARP table.
 func addressesByMAC(snap entity.Snapshot, arp map[string]string) map[string][]netip.Addr {
 	out := map[string][]netip.Addr{}
 	add := func(mac, ip string) {
@@ -238,9 +288,6 @@ func addressesByMAC(snap entity.Snapshot, arp map[string]string) map[string][]ne
 	}
 	hostAddrs := map[int64][]string{}
 	for _, a := range snap.Addresses {
-		if a.State == entity.StateFree {
-			continue
-		}
 		add(a.MAC, a.IP)
 		if a.HostID != nil {
 			hostAddrs[*a.HostID] = append(hostAddrs[*a.HostID], a.IP)

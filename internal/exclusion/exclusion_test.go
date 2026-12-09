@@ -28,7 +28,9 @@ func TestParseTarget(t *testing.T) {
 		{"00-00-5e-00-53-02", entity.TargetMAC, "00:00:5e:00:53:02"},
 		{"0000.5e00.5303", entity.TargetMAC, "00:00:5e:00:53:03"},
 		{"Decoy.Example.", entity.TargetFQDN, "decoy.example"},
-		{"printer", entity.TargetFQDN, "printer"},
+		{"00005E005304", entity.TargetMAC, "00:00:5e:00:53:04"},
+		{"0:0:5e:0:53:5", entity.TargetMAC, "00:00:5e:00:53:05"},
+		{"2001:db8::5e:53", entity.TargetIP, "2001:db8::5e:53"},
 		{"host-1.lab.example", entity.TargetFQDN, "host-1.lab.example"},
 	}
 	for _, c := range good {
@@ -38,19 +40,32 @@ func TestParseTarget(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"":                       "required",
-		"   ":                    "required",
-		"192.0.2.5/24":           "host bits",
-		"192.0.2.0/33":           "CIDR",
-		"300.1.2.3":              "letter", // all-numeric is not a host name
-		"00:00:5e:00:53":         "",
-		"00:00:5e:00:53:01:02":   "MAC",
-		"zz:00:5e:00:53:01":      "",
-		"bad_host!":              "not allowed",
-		"-lead.example":          "hyphen",
-		"a..example":             "label",
-		"'; drop table x; --":    "",
-		strings.Repeat("a", 254): "253",
+		"":                        "required",
+		"   ":                     "required",
+		"192.0.2.5/24":            "host bits",
+		"192.0.2.0/33":            "CIDR",
+		"300.1.2.3":               "letter", // all-numeric is not a host name
+		"00:00:5e:00:53":          "",
+		"00:00:5e:00:53:01:02":    "MAC",
+		"zz:00:5e:00:53:01":       "",
+		"bad_host!.example":       "not allowed",
+		"printer":                 "fully qualified", // single label: depends on the search list
+		"00:00:5e:00:53:01:00:11": "48-bit",          // EUI-64 shape, not an IPv6 address
+		"00-00-5e-00-53-0g":       "MAC",
+		"0000.5e00.53zz":          "MAC",
+		"00:00:00:00:00:00":       "broadcast",
+		"ff:ff:ff:ff:ff:ff":       "broadcast",
+		"0.0.0.0":                 "device address",
+		"255.255.255.255":         "device address",
+		"127.0.0.1":               "device address",
+		"::1":                     "device address",
+		"localhost.":              "fully qualified",
+		"host.localhost":          "localhost",
+		"192.0.2":                 "letter",
+		"-lead.example":           "hyphen",
+		"a..example":              "label",
+		"'; drop table x; --":     "",
+		strings.Repeat("a", 254):  "253",
 	}
 	for in, want := range bad {
 		if _, _, err := ParseTarget(in); err == nil || !strings.Contains(err.Error(), want) {
@@ -71,8 +86,14 @@ func TestNewOperatorValidates(t *testing.T) {
 	if _, err := NewOperator("192.0.2.1", entity.ReachNoProbe, strings.Repeat("x", MaxReasonLen+1), nil, false, "op", now); err == nil {
 		t.Error("an over-long reason was accepted")
 	}
-	if _, err := NewOperator("192.0.2.1", entity.ReachNoProbe, "line\nbreak", nil, false, "op", now); err == nil {
-		t.Error("a multi-line reason was accepted")
+	for _, bad := range []string{"line\nbreak", "tab\there", "bidi \u202e override", "zero\u200bwidth"} {
+		if _, err := NewOperator("192.0.2.1", entity.ReachNoProbe, bad, nil, false, "op", now); err == nil {
+			t.Errorf("reason %q was accepted", bad)
+		}
+	}
+	tooFar := now.AddDate(0, 0, MaxExpiryDays+1)
+	if _, err := NewOperator("192.0.2.1", entity.ReachNoProbe, "", &tooFar, false, "op", now); err == nil {
+		t.Error("an expiry beyond the cap was accepted")
 	}
 	for _, wide := range []string{"0.0.0.0/0", "10.0.0.0/8", "2001:db8::/32"} {
 		if _, err := NewOperator(wide, entity.ReachNoProbe, "", nil, false, "op", now); !errors.Is(err, ErrBroad) {
@@ -291,7 +312,7 @@ func TestMACTargetFollowsTheDevice(t *testing.T) {
 			Addresses: []entity.Address{
 				{IP: "192.0.2.9", HostID: &hostID, State: entity.StateActive},
 				{IP: "192.0.2.10", MAC: "00:00:5e:00:53:01", State: entity.StateStale},
-				{IP: "192.0.2.11", HostID: &hostID, State: entity.StateFree}, // given up; may be someone else's now
+				{IP: "192.0.2.11", MAC: "00:00:5e:00:53:01", State: entity.StateFree}, // aged out: the address a returning device takes back
 			},
 		},
 	}
@@ -300,13 +321,35 @@ func TestMACTargetFollowsTheDevice(t *testing.T) {
 	if err := r.Refresh(context.Background(), map[string]string{"192.0.2.12": "00:00:5e:00:53:01", "192.0.2.13": "00:00:5e:00:53:99"}); err != nil {
 		t.Fatal(err)
 	}
-	for addr, want := range map[string]bool{"192.0.2.9": true, "192.0.2.10": true, "192.0.2.12": true, "192.0.2.11": false, "192.0.2.13": false} {
+	for addr, want := range map[string]bool{"192.0.2.9": true, "192.0.2.10": true, "192.0.2.12": true, "192.0.2.11": true, "192.0.2.13": false} {
 		if got := r.Blocked(ip(addr)); got != want {
 			t.Errorf("Blocked(%s) = %v, want %v", addr, got, want)
 		}
 	}
-	if got := r.Addresses(1); len(got) != 3 {
-		t.Errorf("Addresses = %v, want the three current bindings", got)
+	if got := r.Addresses(1); len(got) != 4 {
+		t.Errorf("Addresses = %v, want the four bindings", got)
+	}
+
+	// The device's record goes (forgotten, or pruned): its last-known
+	// addresses stay excluded, in this process and after a restart.
+	st.snap = entity.Snapshot{}
+	if err := r.Refresh(context.Background(), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Blocked(ip("192.0.2.9")) || !r.Blocked(ip("192.0.2.11")) {
+		t.Error("a MAC target lost its last-known addresses when the binding disappeared")
+	}
+	restarted := New(st, nil)
+	_ = restarted.Load(context.Background())
+	if !restarted.Blocked(ip("192.0.2.9")) || !restarted.Blocked(ip("192.0.2.12")) {
+		t.Error("after a restart, a MAC target's last-known addresses were not excluded")
+	}
+
+	// Seen at a new address: that address replaces the old set.
+	st.snap = entity.Snapshot{Addresses: []entity.Address{{IP: "192.0.2.40", MAC: "00:00:5e:00:53:01", State: entity.StateActive}}}
+	_ = r.Refresh(context.Background(), map[string]string{})
+	if !r.Blocked(ip("192.0.2.40")) || r.Blocked(ip("192.0.2.9")) {
+		t.Error("a MAC target seen at a new address did not move with it")
 	}
 }
 
@@ -352,6 +395,11 @@ func TestApplyAndHide(t *testing.T) {
 	// The widest reach wins: no-alert over the /24's no-probe, hidden over both.
 	if m := got["mac:00:00:5e:00:53:01"]; m == nil || m.Reach != entity.ReachNoAlert || m.Reason != "guest phone" || !ignored["mac:00:00:5e:00:53:01"] {
 		t.Errorf("MAC host: %+v ignored=%v", m, ignored["mac:00:00:5e:00:53:01"])
+	}
+	for _, h := range snap.Hosts {
+		if h.StableID == "mac:00:00:5e:00:53:01" && (len(h.Exclusions) != 2 || h.Exclusions[0].Reach != entity.ReachNoAlert || h.Exclusions[1].Reach != entity.ReachNoProbe) {
+			t.Errorf("all applicable exclusions, widest first: %+v", h.Exclusions)
+		}
 	}
 	if m := got["mac:00:00:5e:00:53:02"]; m == nil || m.Reach != entity.ReachHidden || !ignored["mac:00:00:5e:00:53:02"] {
 		t.Errorf("hidden host: %+v", m)

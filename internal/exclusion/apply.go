@@ -2,6 +2,7 @@ package exclusion
 
 import (
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/breed007/Tessera/internal/entity"
@@ -54,7 +55,7 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 	}
 	for i := range snap.Hosts {
 		h := &snap.Hosts[i]
-		h.Exclusion, h.Ignored = nil, false
+		h.Exclusion, h.Exclusions, h.Ignored = nil, nil, false
 		if len(rules) == 0 {
 			continue
 		}
@@ -68,21 +69,21 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 				hostIPs = append(hostIPs, ip.Unmap())
 			}
 		}
-		var best *rule
+		var marks []entity.ExclusionMark
 		for _, ru := range rules {
-			if !ru.coversHost(hostMACs, hostIPs) {
-				continue
-			}
-			if best == nil || rank(ru.ex.Reach) > rank(best.ex.Reach) {
-				best = ru
+			if ru.coversHost(hostMACs, hostIPs) {
+				marks = append(marks, entity.ExclusionMark{
+					ID: ru.ex.ID, Target: ru.ex.Target, Reach: ru.ex.Reach,
+					Reason: ru.ex.Reason, Origin: ru.ex.Origin,
+				})
 			}
 		}
-		if best != nil {
-			h.Exclusion = &entity.ExclusionMark{
-				ID: best.ex.ID, Target: best.ex.Target, Reach: best.ex.Reach,
-				Reason: best.ex.Reason, Origin: best.ex.Origin,
-			}
-			h.Ignored = best.ex.Reach.NoAlert()
+		if len(marks) > 0 {
+			// Widest reach first; the oldest exclusion breaks a tie.
+			slices.SortStableFunc(marks, func(a, b entity.ExclusionMark) int { return rank(b.Reach) - rank(a.Reach) })
+			h.Exclusions = marks
+			h.Exclusion = &marks[0]
+			h.Ignored = marks[0].Reach.NoAlert()
 		}
 	}
 }

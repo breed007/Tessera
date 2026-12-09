@@ -5,8 +5,12 @@ import (
 	"net/netip"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
 )
@@ -60,22 +64,26 @@ type Redactor struct {
 	v4nets, v4next map[string]int
 	v6nets, v6next map[string]int
 
+	// domainLabels is every label after the first in a registered hostname,
+	// rebuilt with the scrub list.
+	domainLabels map[string]bool
+
+	// issuedIPs is every address handed out as a replacement. Text that
+	// quotes one is ambiguous, so it never gets the version-word exemption.
+	issuedIPs map[string]bool
+
 	placeholders int // for identifiers no parser recognized
 
-	// issued is every replacement this redactor has handed out. The free-text
-	// sweep consults it so a value it already rewrote to 10.10.0.1 is not
-	// mistaken for a fresh address and rewritten again.
-	issued map[string]bool
-
-	// scrub is the compiled free-text rewriter, rebuilt lazily after any new
-	// identifier is registered rather than re-sorted on every call.
+	// scrub is the known-hostname list for the free-text pass, rebuilt lazily
+	// after any new hostname is registered rather than re-sorted on every call.
 	scrub      []scrubRule
 	scrubStale bool
 }
 
 type scrubRule struct {
-	re   *regexp.Regexp
-	repl string
+	orig  string // lower-cased
+	repl  string
+	vocab bool // a device-class word: matched only with a domain after it
 }
 
 func NewRedactor() *Redactor {
@@ -83,7 +91,7 @@ func NewRedactor() *Redactor {
 		macs: map[string]string{}, ips: map[string]string{}, hosts: map[string]string{},
 		v4nets: map[string]int{}, v4next: map[string]int{},
 		v6nets: map[string]int{}, v6next: map[string]int{},
-		issued: map[string]bool{},
+		issuedIPs: map[string]bool{},
 	}
 }
 
@@ -120,6 +128,27 @@ func (r *Redactor) Redact(f *Fixture) {
 		}
 	}
 
+	// Pass 1b — register every address that free text quotes anywhere in the
+	// fixture, before anything is rewritten. The version-word exemption in
+	// matchAddress applies only to quads the redactor has never seen, so
+	// "version 198.51.100.5" in one banner must not survive because the same
+	// address appears as a gateway in a LATER banner. The output is discarded;
+	// the side effect is the registration.
+	for _, o := range f.Observations {
+		switch observation.Attribute(o.Attribute) {
+		case observation.AttrIPBinding, observation.AttrHostname:
+		default:
+			r.scrubText(o.Value)
+		}
+	}
+	r.scrubText(f.Description)
+	r.scrubText(f.Note)
+	for _, h := range f.Expect.Hosts {
+		for _, v := range h {
+			r.scrubText(v)
+		}
+	}
+
 	// Pass 2 — rewrite.
 	out := make([]Observation, 0, len(f.Observations))
 	for _, o := range f.Observations {
@@ -131,6 +160,12 @@ func (r *Redactor) Redact(f *Fixture) {
 		out = append(out, o)
 	}
 	f.Observations = out
+
+	// The capture command writes a summary of the live entity into Description
+	// (its model string can quote a hostname), and Note is whatever the
+	// contributor typed. Both are free text.
+	f.Description = r.scrubText(f.Description)
+	f.Note = r.scrubText(f.Note)
 
 	// Expectations name the same subjects and values, so they move with them.
 	for i, h := range f.Expect.Hosts {
@@ -201,7 +236,6 @@ func (r *Redactor) mac(m string) string {
 	n := len(r.macs) + 1
 	repl := fmt.Sprintf("%s:00:%02x:%02x", netid.OUI(norm), n/256, n%256)
 	r.macs[norm] = repl
-	r.issued[repl] = true
 	r.scrubStale = true
 	return repl
 }
@@ -251,7 +285,7 @@ func (r *Redactor) ip(s string) string {
 		repl = fmt.Sprintf("2001:db8:%x::%x", netIdx, host)
 	}
 	r.ips[key] = repl
-	r.issued[repl] = true
+	r.issuedIPs[repl] = true
 	r.scrubStale = true
 	return repl
 }
@@ -270,9 +304,27 @@ func (r *Redactor) host(h string) string {
 	}
 	repl := fmt.Sprintf("host-%d", len(r.hosts)+1)
 	r.hosts[key] = repl
-	r.issued[repl] = true
+	// The same machine is often named by its short name elsewhere ("nas" in
+	// a NetBIOS reply, "nas.example.net" from DHCP). Register the first label
+	// too, so free text quoting only the short name is still scrubbed. A
+	// numeric label is skipped: aliasing "198" would rewrite every 198 in
+	// every banner.
+	if short, _, ok := strings.Cut(key, "."); ok && short != "" && !isNumeric(short) {
+		if _, taken := r.hosts[short]; !taken {
+			r.hosts[short] = repl
+		}
+	}
 	r.scrubStale = true
 	return repl
+}
+
+func isNumeric(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // placeholder replaces an identifier no parser recognized. Consistent within
@@ -285,7 +337,6 @@ func (r *Redactor) placeholder(orig string) string {
 	r.placeholders++
 	repl := fmt.Sprintf("redacted-%d", r.placeholders)
 	r.hosts[key] = repl
-	r.issued[repl] = true
 	r.scrubStale = true
 	return repl
 }
@@ -301,81 +352,348 @@ func (r *Redactor) stableID(id string) string {
 	return r.placeholder(id)
 }
 
-// Tokens that look like identifiers but were never registered as a subject —
-// an address quoted only inside a banner. Rewritten via the same maps so the
-// result stays consistent with everything else in the fixture.
-var (
-	ipv4Token = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	macToken  = regexp.MustCompile(`\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b`)
-)
-
-// scrubText removes every known identifier from free text, then sweeps for
-// address-shaped tokens that were never registered as subjects.
+// scrubText removes every identifier from free text in ONE left-to-right pass
+// over the original string.
 //
-// Known identifiers are matched longest-first so "nas" cannot corrupt
-// "nas-backup" before the longer name has had its turn, case-insensitively so
-// "NAS" in a NetBIOS banner is caught, and on word boundaries so "nas" does
-// not fire inside "dynasty" and 10.0.0.1 does not fire inside 10.0.0.10.
+// At each word start it tries, in order: a known hostname (longest first), then
+// an address-shaped token (IPv6, IPv4, MAC). A match is replaced and the scan
+// continues AFTER it, so a replacement is never re-read. Earlier versions ran
+// one rewrite per identifier in sequence, and a later rule could rewrite an
+// earlier rule's output: with hosts "nas" → host-1 and a real host literally
+// named "host-1" → host-2, "nas" ended up as host-2.
+//
+// Word boundaries are Unicode-aware (letters and digits of any script, plus
+// '_'). Go's regexp \b is ASCII-only, so "küche-pc" never matched and passed
+// through intact.
 func (r *Redactor) scrubText(v string) string {
 	if v == "" {
 		return v
 	}
-	r.rebuildScrub()
-	for _, rule := range r.scrub {
-		v = rule.re.ReplaceAllString(v, rule.repl)
-	}
-	// Anything still address-shaped was never a subject; register and replace
-	// it now so the same token elsewhere maps identically.
-	v = ipv4Token.ReplaceAllStringFunc(v, func(tok string) string {
-		if r.issued[tok] {
-			return tok // already a replacement; leave it
-		}
-		if _, err := netip.ParseAddr(tok); err != nil {
-			return tok
-		}
-		return r.ip(tok)
-	})
-	v = macToken.ReplaceAllStringFunc(v, func(tok string) string {
-		if norm, err := netid.NormalizeMAC(tok); err == nil && r.issued[norm] {
-			return tok
-		}
-		return r.mac(tok)
-	})
-	return v
+	// Twice: the first pass registers every address in v, so a quad after a
+	// version word is judged against the whole string, not just what came
+	// before it. Only the second pass's output is kept.
+	r.scan(v)
+	return r.scan(v)
 }
 
-// rebuildScrub compiles the known-identifier rewrite rules, longest original
-// first. Done once per batch of registrations, not once per value.
+func (r *Redactor) scan(v string) string {
+	r.rebuildScrub()
+	var b strings.Builder
+	for i := 0; i < len(v); {
+		if !atWordStart(v, i) {
+			// A registered IPv4 address glued to a word ("v198.51.100.5")
+			// is still that address. Unregistered glued quads are left:
+			// "v1.2.3.4" is far more often a version than an address.
+			if repl, n, ok := r.matchGluedKnownIPv4(v, i); ok {
+				b.WriteString(repl)
+				i += n
+				continue
+			}
+		} else {
+			if repl, n, ok := r.matchKnownHost(v, i); ok {
+				b.WriteString(repl)
+				i += n
+				continue
+			}
+			if repl, n, ok := r.matchAddress(v, i); ok {
+				b.WriteString(repl)
+				i += n
+				continue
+			}
+		}
+		_, size := utf8.DecodeRuneInString(v[i:])
+		b.WriteString(v[i : i+size])
+		i += size
+	}
+	return b.String()
+}
+
+func isWordRune(c rune) bool { return c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c) }
+
+func atWordStart(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	c, _ := utf8.DecodeLastRuneInString(s[:i])
+	return !isWordRune(c)
+}
+
+func atWordEnd(s string, j int) bool {
+	if j >= len(s) {
+		return true
+	}
+	c, _ := utf8.DecodeRuneInString(s[j:])
+	return !isWordRune(c)
+}
+
+// matchKnownHost matches a registered hostname at s[i:], case-insensitively.
+//
+// A match swallows any DNS labels that follow it: when only the short name
+// "nas" is known, "nas.smith.example" in a banner must not come out as
+// "host-1.smith.example", because the domain is often the family name.
+func (r *Redactor) matchKnownHost(s string, i int) (string, int, bool) {
+	for _, h := range r.scrub {
+		j, ok := foldedPrefix(s, i, h.orig)
+		if !ok || !atWordEnd(s, j) {
+			continue
+		}
+		labels := 0
+		var lastLabel string
+		for j < len(s) && s[j] == '.' {
+			k := j + 1
+			for k < len(s) {
+				c, size := utf8.DecodeRuneInString(s[k:])
+				if !isWordRune(c) && c != '-' {
+					break
+				}
+				k += size
+			}
+			if k == j+1 {
+				break // a trailing full stop, not a label
+			}
+			labels++
+			lastLabel = strings.ToLower(s[j+1 : k])
+			j = k
+		}
+		if h.vocab {
+			// The bare word is evidence; only its FQDN is an identifier. One
+			// label after it is a domain only if it is one this fixture
+			// uses or a common local suffix: "server.conf" is a file name.
+			// Two or more labels are always treated as a domain.
+			if labels == 0 || (labels == 1 && !r.domainLabels[lastLabel] && !localSuffixes[lastLabel]) {
+				continue
+			}
+		}
+		return h.repl, j - i, true
+	}
+	return "", 0, false
+}
+
+// foldedPrefix reports whether s, from byte i, starts with key (a lower-cased
+// hostname), comparing rune by rune after lower-casing each rune of s. It
+// returns where the match ends in s.
+//
+// Byte offsets cannot be compared directly: a rune and its lower-case form
+// can differ in length. "İ" (U+0130) is two bytes and lowers to the one-byte
+// "i", so "İSTANBUL-TV" was one byte longer than its key and never matched.
+func foldedPrefix(s string, i int, key string) (int, bool) {
+	j, k := i, 0
+	for k < len(key) {
+		if j >= len(s) {
+			return 0, false
+		}
+		c, size := utf8.DecodeRuneInString(s[j:])
+		low := strings.ToLower(string(c))
+		if !strings.HasPrefix(key[k:], low) {
+			return 0, false
+		}
+		j += size
+		k += len(low)
+	}
+	return j, true
+}
+
+var (
+	// The longest textual IPv6 address (eight groups with an embedded IPv4)
+	// is 45 characters. Bounding the run keeps a long colon-separated blob
+	// from costing quadratic time across its word starts.
+	ipv6Run     = regexp.MustCompile(`^[0-9A-Fa-f:.]{1,64}`)
+	zoneSuffix  = regexp.MustCompile(`^%[\pL\pN_.-]+`)
+	ipv4Token   = regexp.MustCompile(`^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})`)
+	macColon    = regexp.MustCompile(`^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}`)
+	macDotted   = regexp.MustCompile(`^[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}`)
+	macBareHex  = regexp.MustCompile(`^[0-9A-Fa-f]{12}`)
+	digitBefore = regexp.MustCompile(`\d\.$`)
+	// versionBefore is a version word ending right before the quad, with only
+	// spaces or tabs and at most one ':' or '=' between, never a line break.
+	// "v" and "fw" are not on the list: "fw" in a log usually means firewall,
+	// and a bare "v" is too short to mean anything. Anchored at the end; the
+	// leading class stands in for a word boundary.
+	versionBefore = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_])(?:version|firmware|ver|build|release)[ \t]*[:=]?[ \t]*$`)
+)
+
+// matchAddress matches an address-shaped token at s[i:] that was never
+// registered as a subject, registers it, and returns its replacement. Every
+// branch routes through r.ip or r.mac, so the same address quoted twice, or in
+// two spellings, gets one replacement.
+func (r *Redactor) matchAddress(s string, i int) (string, int, bool) {
+	rest := s[i:]
+
+	// IPv6 first: an IPv4-mapped address ends in a dotted quad that the IPv4
+	// branch would otherwise take on its own.
+	//
+	// The run of address characters can overshoot the address: "fe80::1: down"
+	// ends in a colon, and a sentence can end in a full stop. So the longest
+	// prefix that parses wins, trying the whole run first and then cutting
+	// back at each ':' or '.'. Through the first F2 build a trailing colon
+	// failed the parse and passed the address through whole, and a link-local
+	// address often embeds the interface's MAC.
+	if m := ipv6Run.FindString(rest); strings.Count(m, ":") >= 2 {
+		for end := len(m); end > 0; end-- {
+			// Candidates end just before a separator (or at the end of the
+			// run): a cut inside a group would leave a hex digit after it,
+			// which atWordEnd rejects anyway.
+			if end < len(m) && m[end] != ':' && m[end] != '.' {
+				continue
+			}
+			cand := m[:end]
+			if strings.Count(cand, ":") < 2 {
+				break
+			}
+			if last := cand[len(cand)-1]; last == ':' || last == '.' {
+				continue
+			}
+			addr, err := netip.ParseAddr(cand)
+			if err != nil || !addr.Is6() || !atWordEnd(s, i+len(cand)) {
+				continue
+			}
+			n := len(cand)
+			// A zone ("%eth0") names an interface, which can be named after
+			// a person as easily as a host can. It goes with the address.
+			if z := zoneSuffix.FindString(rest[n:]); z != "" {
+				n += len(z)
+			}
+			return r.ip(cand), n, true
+		}
+	}
+
+	// IPv4, including leading-zero octets (192.0.002.010), which
+	// netip.ParseAddr rejects and the old sweep therefore passed through.
+	//
+	// One narrow exception: a quad directly after a version word ("firmware
+	// 1.2.3.4", "version: 2.0.0.1") is a version, and rewriting it destroyed
+	// evidence. The exemption never applies to an address the redactor knows
+	// (a subject, an ip_binding, anything quoted elsewhere in the fixture, or
+	// a replacement it issued): a known address is redacted everywhere.
+	if canon, n, ok := ipv4At(s, i); ok {
+		if !versionBefore.MatchString(s[:i]) || r.knownIPv4(canon) {
+			return r.ip(canon), n, true
+		}
+	}
+
+	// MACs: colon or dash separated, Cisco-dotted (aaaa.bbbb.cccc), and bare
+	// 12-hex.
+	//
+	// A bare run of 12 DECIMAL digits is ambiguous: a serial number, a
+	// timestamp, or a MAC whose nibbles happen to be decimal (about one in
+	// 280, and several real OUIs are). Treating it as a MAC kept its first six
+	// digits as the "OUI", leaking half a serial. Requiring a hex letter would
+	// leak the decimal MACs instead. So it is redacted, but to a placeholder
+	// that keeps nothing.
+	for _, re := range []*regexp.Regexp{macColon, macDotted, macBareHex} {
+		m := re.FindString(rest)
+		if m == "" || !atWordEnd(s, i+len(m)) {
+			continue
+		}
+		in := m
+		if re == macBareHex {
+			if isNumeric(m) {
+				return r.placeholder(m), len(m), true
+			}
+			in = m[0:2] + ":" + m[2:4] + ":" + m[4:6] + ":" + m[6:8] + ":" + m[8:10] + ":" + m[10:12]
+		}
+		return r.mac(in), len(m), true
+	}
+	return "", 0, false
+}
+
+// ipv4At parses a dotted quad at s[i:], allowing leading zeros, and returns
+// its canonical form and length. A quad that is part of a longer dotted run
+// (an SNMP OID, a four-part version inside a longer one) is not an address.
+func ipv4At(s string, i int) (string, int, bool) {
+	m := ipv4Token.FindStringSubmatch(s[i:])
+	if m == nil || digitBefore.MatchString(s[:i]) {
+		return "", 0, false
+	}
+	end := i + len(m[0])
+	if !atWordEnd(s, end) || (end+1 < len(s) && s[end] == '.' && s[end+1] >= '0' && s[end+1] <= '9') {
+		return "", 0, false
+	}
+	var oct [4]int
+	for k := 0; k < 4; k++ {
+		n, _ := strconv.Atoi(m[k+1])
+		if n > 255 {
+			return "", 0, false
+		}
+		oct[k] = n
+	}
+	return fmt.Sprintf("%d.%d.%d.%d", oct[0], oct[1], oct[2], oct[3]), len(m[0]), true
+}
+
+func (r *Redactor) knownIPv4(canon string) bool {
+	_, registered := r.ips[canon]
+	return registered || r.issuedIPs[canon]
+}
+
+// matchGluedKnownIPv4 matches a registered IPv4 address that starts right
+// after a letter, where no word boundary exists.
+func (r *Redactor) matchGluedKnownIPv4(s string, i int) (string, int, bool) {
+	if s[i] < '0' || s[i] > '9' {
+		return "", 0, false
+	}
+	prev, _ := utf8.DecodeLastRuneInString(s[:i])
+	if !unicode.IsLetter(prev) {
+		return "", 0, false
+	}
+	canon, n, ok := ipv4At(s, i)
+	if !ok || !r.knownIPv4(canon) {
+		return "", 0, false
+	}
+	return r.ip(canon), n, true
+}
+
+// rebuildScrub refreshes the known-hostname list, longest original first so
+// "nas-backup" is tried before "nas". Addresses are not listed: matchAddress
+// recognizes every address by shape and maps it through the same tables.
+//
+// A hostname that is also a device-class vocabulary word ("printer",
+// "router") is replaced where it is a hostname, but in free text only as the
+// first label of a dotted name: "NAS.smithfamily.example" is an identifier,
+// while the bare word is evidence. Rewriting the bare word corrupted text
+// ("router / gateway" became "host-3 / gateway") and identified nobody.
 func (r *Redactor) rebuildScrub() {
 	if !r.scrubStale && r.scrub != nil {
 		return
 	}
-	type pair struct{ orig, repl string }
-	var pairs []pair
+	r.scrub = r.scrub[:0]
+	r.domainLabels = map[string]bool{}
+	for orig := range r.hosts {
+		if _, domain, ok := strings.Cut(strings.TrimPrefix(orig, "?"), "."); ok {
+			for _, l := range strings.Split(domain, ".") {
+				r.domainLabels[l] = true
+			}
+		}
+	}
 	for orig, repl := range r.hosts {
 		if strings.HasPrefix(orig, "?") {
 			continue // placeholder keys are not real tokens to search for
 		}
-		pairs = append(pairs, pair{orig, repl})
+		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocabulary[orig]})
 	}
-	for orig, repl := range r.ips {
-		pairs = append(pairs, pair{orig, repl})
-	}
-	for orig, repl := range r.macs {
-		pairs = append(pairs, pair{orig, repl})
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if len(pairs[i].orig) != len(pairs[j].orig) {
-			return len(pairs[i].orig) > len(pairs[j].orig)
+	sort.Slice(r.scrub, func(i, j int) bool {
+		if len(r.scrub[i].orig) != len(r.scrub[j].orig) {
+			return len(r.scrub[i].orig) > len(r.scrub[j].orig)
 		}
-		return pairs[i].orig < pairs[j].orig
+		return r.scrub[i].orig < r.scrub[j].orig
 	})
-	r.scrub = r.scrub[:0]
-	for _, p := range pairs {
-		r.scrub = append(r.scrub, scrubRule{
-			re:   regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(p.orig) + `\b`),
-			repl: p.repl,
-		})
-	}
 	r.scrubStale = false
 }
+
+// localSuffixes are the one-label domains home networks commonly use.
+var localSuffixes = map[string]bool{
+	"local": true, "lan": true, "home": true, "internal": true, "localdomain": true,
+	"intranet": true, "corp": true, "arpa": true,
+}
+
+// vocabulary is every device-class value and every word in one, lower-cased.
+var vocabulary = func() map[string]bool {
+	out := map[string]bool{}
+	for _, c := range deviceclass.All() {
+		lc := strings.ToLower(c)
+		out[lc] = true
+		for _, w := range strings.FieldsFunc(lc, func(c rune) bool { return !isWordRune(c) }) {
+			out[w] = true
+		}
+	}
+	return out
+}()

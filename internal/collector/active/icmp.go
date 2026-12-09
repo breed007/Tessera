@@ -2,8 +2,10 @@ package active
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 
@@ -11,22 +13,33 @@ import (
 	"golang.org/x/net/ipv4"
 )
 
-// icmpPinger sends ICMP echo requests to confirm liveness (§4.2). It uses an
-// UNPRIVILEGED datagram-ICMP socket ("udp4"), which works without root on macOS
-// and on Linux where net.ipv4.ping_group_range permits it. If the socket can't
-// open (locked-down container, missing capability), newICMPPinger returns an
-// error and the prober simply runs without ICMP — TCP-connect still provides
-// liveness, so the prober degrades gracefully rather than failing.
+// icmpPinger sends ICMP echo requests to confirm liveness (§4.2). If no socket
+// can be opened, newICMPPinger returns an error and the prober runs without
+// ICMP: TCP-connect still provides liveness, so it degrades rather than fails.
 //
-// Replies are matched on (peer address, sequence), never on the echo ID: on
-// Linux the kernel rewrites the ID of a datagram-ICMP socket to the socket's own
-// local port, so an ID chosen here never comes back. The kernel already delivers
-// only this socket's replies, which is the demultiplexing the ID was for.
+// Two socket kinds, tried in order:
+//
+//   - Datagram ICMP ("udp4"). Needs no privilege on macOS. On Linux it needs
+//     the process's group inside net.ipv4.ping_group_range, which many
+//     distributions ship disabled ("1 0") and some containers set to nobody
+//     only. There it fails with "permission denied".
+//   - Raw ICMP ("ip4:icmp"). Needs CAP_NET_RAW, which the systemd unit grants
+//     for exactly this purpose. Through 1.1.2 the code never tried it, so a
+//     packaged install with the capability still ran without ICMP.
+//
+// Matching replies differs by kind. On a datagram socket the kernel rewrites
+// the echo ID to the socket's local port, so an ID chosen here never comes
+// back; the kernel delivers only this socket's replies, so (peer, sequence) is
+// enough. A raw socket receives EVERY echo reply on the host, including those
+// for another process's ping, so there the ID is ours to set and is checked
+// as well as (peer, sequence).
 //
 // One goroutine owns every read. Callers share the socket, so a reader per
 // caller would steal each other's replies and reset each other's deadlines.
 type icmpPinger struct {
-	conn *icmp.PacketConn
+	conn icmpConn
+	mode icmpMode
+	id   int // echo ID; checked only on a raw socket
 
 	mu      sync.Mutex
 	seq     int
@@ -35,25 +48,60 @@ type icmpPinger struct {
 	done chan struct{}
 }
 
+// icmpConn is the part of *icmp.PacketConn the pinger uses, so tests can stand
+// in for a socket they could not open.
+type icmpConn interface {
+	ReadFrom(b []byte) (int, net.Addr, error)
+	WriteTo(b []byte, dst net.Addr) (int, error)
+	Close() error
+}
+
+type icmpMode int
+
+const (
+	icmpDatagram icmpMode = iota
+	icmpRaw
+)
+
+func (m icmpMode) String() string {
+	if m == icmpRaw {
+		return "raw socket (CAP_NET_RAW)"
+	}
+	return "datagram socket"
+}
+
 // echoKey identifies one outstanding echo request.
 type echoKey struct {
 	ip  netip.Addr
 	seq int
 }
 
-// newICMPPinger opens the echo socket. sourceIP, when valid, binds it to the
-// management interface so echo requests never originate from a capture NIC.
+// listenICMP opens an ICMP socket. A variable so tests can refuse one kind.
+var listenICMP = func(network, address string) (icmpConn, error) {
+	return icmp.ListenPacket(network, address)
+}
+
+// newICMPPinger opens the echo socket, datagram first and raw second. sourceIP,
+// when valid, binds it to the management interface so echo requests never
+// originate from a capture NIC.
 func newICMPPinger(sourceIP netip.Addr) (*icmpPinger, error) {
 	listenAddr := "0.0.0.0"
 	if sourceIP.IsValid() {
 		listenAddr = sourceIP.String()
 	}
-	conn, err := icmp.ListenPacket("udp4", listenAddr)
-	if err != nil {
-		return nil, err
+	mode := icmpDatagram
+	conn, dgErr := listenICMP("udp4", listenAddr)
+	if dgErr != nil {
+		var rawErr error
+		if conn, rawErr = listenICMP("ip4:icmp", listenAddr); rawErr != nil {
+			return nil, fmt.Errorf("datagram ICMP: %v; raw ICMP: %w", dgErr, rawErr)
+		}
+		mode = icmpRaw
 	}
 	p := &icmpPinger{
 		conn:    conn,
+		mode:    mode,
+		id:      os.Getpid() & 0xffff,
 		waiters: make(map[echoKey]chan struct{}),
 		done:    make(chan struct{}),
 	}
@@ -71,7 +119,7 @@ func (p *icmpPinger) readLoop() {
 		if err != nil {
 			return // socket closed
 		}
-		ip, seq, ok := parseEchoReply(rb[:n], peer)
+		ip, seq, ok := p.parseEchoReply(rb[:n], peer)
 		if !ok {
 			continue
 		}
@@ -88,14 +136,19 @@ func (p *icmpPinger) readLoop() {
 }
 
 // parseEchoReply extracts the replying address and sequence from an ICMPv4 echo
-// reply. The echo ID is deliberately ignored (see icmpPinger).
-func parseEchoReply(b []byte, peer net.Addr) (netip.Addr, int, bool) {
+// reply. On a raw socket a reply carrying another ID belongs to some other
+// process and is dropped; on a datagram socket the ID is ignored (see
+// icmpPinger).
+func (p *icmpPinger) parseEchoReply(b []byte, peer net.Addr) (netip.Addr, int, bool) {
 	rm, err := icmp.ParseMessage(1, b) // 1 = IPv4 ICMP protocol number
 	if err != nil || rm.Type != ipv4.ICMPTypeEchoReply {
 		return netip.Addr{}, 0, false
 	}
 	echo, ok := rm.Body.(*icmp.Echo)
 	if !ok {
+		return netip.Addr{}, 0, false
+	}
+	if p.mode == icmpRaw && echo.ID != p.id {
 		return netip.Addr{}, 0, false
 	}
 	ip, ok := peerAddr(peer)
@@ -124,13 +177,16 @@ func (p *icmpPinger) ping(ctx context.Context, ip netip.Addr, timeout time.Durat
 
 	msg := icmp.Message{
 		Type: ipv4.ICMPTypeEcho,
-		Body: &icmp.Echo{Seq: seq, Data: []byte("tessera")},
+		Body: &icmp.Echo{ID: p.id, Seq: seq, Data: []byte("tessera")},
 	}
 	wb, err := msg.Marshal(nil)
 	if err != nil {
 		return false, err
 	}
-	dst := &net.UDPAddr{IP: net.IP(ip.AsSlice())}
+	var dst net.Addr = &net.UDPAddr{IP: net.IP(ip.AsSlice())}
+	if p.mode == icmpRaw {
+		dst = &net.IPAddr{IP: net.IP(ip.AsSlice())}
+	}
 	if _, err := p.conn.WriteTo(wb, dst); err != nil {
 		return false, err
 	}

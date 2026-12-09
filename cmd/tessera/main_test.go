@@ -1,0 +1,75 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// captureStderr runs fn with os.Stderr redirected, and returns what it wrote.
+// The CLI's logger and the flag package both write to os.Stderr at call time.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	defer func() { os.Stderr = orig }()
+	fn()
+	w.Close()
+	return <-done
+}
+
+// -h prints usage and succeeds, for every subcommand. Through 1.1.2 each one
+// returned flag.ErrHelp and the process exited 1.
+func TestHelpExitsZero(t *testing.T) {
+	for _, cmd := range []string{"run", "migrate", "demo", "fixture", "export", "setup"} {
+		var err error
+		out := captureStderr(t, func() { err = run([]string{cmd, "-h"}) })
+		if err != nil {
+			t.Errorf("tessera %s -h returned %v, want nil", cmd, err)
+		}
+		if !strings.Contains(out, "Usage") {
+			t.Errorf("tessera %s -h printed no usage: %q", cmd, out)
+		}
+	}
+}
+
+// migrate applies the schema and nothing else. It used to build the whole
+// daemon, so on an install with no accounts it announced FIRST-RUN SETUP (and,
+// with a setup token required, minted one) for a UI that was not running.
+func TestMigratePrintsNoFirstRunBanner(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "tessera.db")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := "storage:\n  driver: sqlite\n  dsn: " + db + "\napi:\n  require_setup_token: true\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	out := captureStderr(t, func() { err = run([]string{"migrate", "-config", cfgPath}) })
+	if err != nil {
+		t.Fatalf("migrate: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "FIRST-RUN") {
+		t.Errorf("migrate printed the first-run banner:\n%s", out)
+	}
+	if !strings.Contains(out, "migrations applied") {
+		t.Errorf("migrate did not report success:\n%s", out)
+	}
+	if _, err := os.Stat(db); err != nil {
+		t.Errorf("database not created: %v", err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "setup") || e.Name() == "secret.key" {
+			t.Errorf("migrate wrote %s; it should touch only the database", e.Name())
+		}
+	}
+}

@@ -490,6 +490,26 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 	}
 }
 
+// Migrate opens the configured store, applies schema migrations, and closes it.
+//
+// It deliberately does none of what New does after that: no secret key, no
+// account bootstrap, no first-run banner or setup token, no collectors. A
+// schema upgrade run by hand or from a package script is not a daemon start,
+// and announcing FIRST-RUN SETUP from it told the operator to browse to a UI
+// that was not running.
+func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		return fmt.Errorf("app: migrate: %w", err)
+	}
+	log.Info("migrations applied", "driver", cfg.Storage.Driver, "dsn", cfg.Storage.DSN)
+	return nil
+}
+
 // Store exposes the underlying store (used by the demo/CLI subcommands).
 func (a *App) Store() store.Store { return a.store }
 

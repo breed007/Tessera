@@ -1,9 +1,14 @@
 package deviceclass
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -97,37 +102,7 @@ func TestNormalizeIsIdempotent(t *testing.T) {
 // 1.0.1 by following the example of the code around them; this makes that a
 // build failure rather than a habit.
 func TestEmittedClassesAreInTheVocabulary(t *testing.T) {
-	root := "../.."
-	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`AttrDeviceClass,\s*"([^"]+)"`),
-		regexp.MustCompile(`dev\.add\("([^"]+)"`),
-		regexp.MustCompile(`deviceClass\s*[:=]\s*"([^"]+)"`),
-		regexp.MustCompile(`return\s+"([^"]+)",\s*pick\(os`),
-		// The (class, os[, precise]) tuple shape the passive mDNS classifiers
-		// return. This was the blind spot: parse.go kept emitting a retired
-		// class for a full release because none of the patterns above matched.
-		regexp.MustCompile(`(?m)return\s+"([^"]+)",\s*"[^"]*"(?:,\s*(?:true|false))?\s*$`),
-	}
-
-	seen := map[string][]string{}
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		if strings.Contains(path, "/deviceclass/") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		for _, re := range patterns {
-			for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-				seen[m[1]] = append(seen[m[1]], path)
-			}
-		}
-		return nil
-	})
+	seen, err := emittedClassLiterals("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +149,121 @@ func TestNormalizeThirdPartyPhrasings(t *testing.T) {
 	for in, want := range cases {
 		if got := Normalize(in); got != want {
 			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// emittedClassLiterals scans Go source under root (skipping tests and this
+// package) for the device-class literals Tessera emits.
+//
+// Two methods, because neither alone sees everything. The regexes catch class
+// literals at call sites (dev.add, AttrDeviceClass, struct fields). The syntax
+// walk catches what the regexes cannot: any string literal returned as the
+// first result of a function whose name contains "class" (classifyCastModel,
+// deviceClass, classifyAppleModel). Those returned "camera" or "UniFi Switch"
+// as a bare `return "…"`, which no regex here matched, so a retired class
+// could ship from one of them unnoticed.
+func emittedClassLiterals(root string) (map[string][]string, error) {
+	patterns := []*regexp.Regexp{
+		regexp.MustCompile(`AttrDeviceClass,\s*"([^"]+)"`),
+		regexp.MustCompile(`dev\.add\("([^"]+)"`),
+		regexp.MustCompile(`deviceClass\s*[:=]\s*"([^"]+)"`),
+		regexp.MustCompile(`return\s+"([^"]+)",\s*pick\(os`),
+		// The (class, os[, precise]) tuple shape the passive mDNS classifiers
+		// return. parse.go kept emitting a retired class for a full release
+		// because none of the patterns above matched it.
+		regexp.MustCompile(`(?m)return\s+"([^"]+)",\s*"[^"]*"(?:,\s*(?:true|false))?\s*$`),
+	}
+	seen := map[string][]string{}
+	fset := token.NewFileSet()
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		if strings.Contains(path, "/deviceclass/") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		for _, re := range patterns {
+			for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+				seen[m[1]] = append(seen[m[1]], path)
+			}
+		}
+		file, err := parser.ParseFile(fset, path, b, 0)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || !strings.Contains(strings.ToLower(fn.Name.Name), "class") {
+				continue
+			}
+			if !firstResultIsString(fn.Type) {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if _, nested := n.(*ast.FuncLit); nested {
+					return false // a closure's returns are not this function's
+				}
+				ret, ok := n.(*ast.ReturnStmt)
+				if !ok || len(ret.Results) == 0 {
+					return true
+				}
+				if lit, ok := ret.Results[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if v, err := strconv.Unquote(lit.Value); err == nil {
+						seen[v] = append(seen[v], path)
+					}
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	return seen, err
+}
+
+func firstResultIsString(ft *ast.FuncType) bool {
+	if ft.Results == nil || len(ft.Results.List) == 0 {
+		return false
+	}
+	id, ok := ft.Results.List[0].Type.(*ast.Ident)
+	return ok && id.Name == "string"
+}
+
+// The guard has to see a planted class function, or it is not guarding.
+func TestVocabularyGuardSeesClassFunctionReturns(t *testing.T) {
+	dir := t.TempDir()
+	src := `package planted
+
+func classifyWidget(model string) string {
+	if model == "" {
+		return ""
+	}
+	return "flux capacitor"
+}
+
+func classifyPair(model string) (dev, os string) {
+	return "quantum toaster", os
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "planted.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := emittedClassLiterals(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"flux capacitor", "quantum toaster"} {
+		if _, ok := seen[want]; !ok {
+			t.Errorf("planted class %q was not found; saw %v", want, seen)
+		}
+	}
+	for lit := range seen {
+		if IsCanonical(Normalize(lit)) && lit != "" {
+			t.Errorf("planted literal %q unexpectedly normalizes into the vocabulary", lit)
 		}
 	}
 }

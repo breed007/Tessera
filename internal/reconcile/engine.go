@@ -486,7 +486,12 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 	// Per-host open ports & banners (inputs for the generic-inference layer).
 	portsByHost := map[string][]int{}
 	bannersByHost := map[string][]string{}
-	for key, sv := range e.svcs {
+	// Walked in key order, not map order: banner order decides the order of the
+	// rule names an inferred class records, and a replay that lists the same
+	// rules in a different order each run would show up in `tessera diff` as a
+	// change that is not one.
+	for _, key := range sortedKeys(e.svcs) {
+		sv := e.svcs[key]
 		hk := strings.SplitN(key, "|", 2)[0]
 		if sv.Proto == "tcp" {
 			portsByHost[hk] = append(portsByHost[hk], sv.Port)
@@ -566,7 +571,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		// unclassified, derive a Hardware/Device and OS from the weak signals and
 		// fill only the gaps. Capped low, so a real signal is never overridden.
 		if host.DeviceClass == "" || host.OSGuess == "" {
-			res := inferIdentity(inferInput{
+			res := infer(inferInput{
 				openPorts:   portsByHost[k],
 				banners:     bannersByHost[k],
 				vendor:      e.hostVendor(h),

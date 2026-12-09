@@ -84,50 +84,15 @@ type Stats struct {
 }
 
 // Rebuild replays the entire log from empty and atomically replaces the entity
-// layer. Two passes: pass 1 resolves current IP→MAC ownership; pass 2 folds
-// every observation onto its canonical host. now is captured once so the
-// reconciliation is internally consistent.
+// layer with the result.
 func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	eng := newEngine(r.params.Now().UTC(), r.params)
-
-	// Operator merge links fold one host identity into another (§ host merge).
-	if merges, err := r.store.ListMerges(ctx); err != nil {
-		return Stats{}, err
-	} else {
-		for _, m := range merges {
-			eng.merges[m.Secondary] = m.Primary
-		}
-	}
-	// Source-precedence policy (attribute → preferred source).
-	if prec, err := r.store.ListPrecedence(ctx); err != nil {
-		return Stats{}, err
-	} else {
-		for _, p := range prec {
-			eng.precedence[p.Attribute] = p.Source
-		}
-	}
-
-	// Pass 1: ip_binding ownership.
-	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
-		eng.observeBinding(obs)
-		return nil
-	}); err != nil {
+	snap, err := r.replay(ctx)
+	if err != nil {
 		return Stats{}, err
 	}
-	// Pass 2: fold all observations.
-	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
-		eng.apply(obs)
-		return nil
-	}); err != nil {
-		return Stats{}, err
-	}
-
-	snap, conflicts := eng.snapshot()
-	snap.Conflicts = toConflicts(conflicts)
-
 	if err := r.store.ReplaceEntities(ctx, snap); err != nil {
 		return Stats{}, err
 	}
@@ -150,6 +115,60 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 		"addresses", stats.Addresses,
 		"conflicts", stats.Conflicts)
 	return stats, nil
+}
+
+// Replay folds the log into a snapshot exactly as Rebuild does, and returns it
+// without writing anything. It is what `tessera diff` compares: the entities
+// this build would derive from a log, next to the ones stored beside it. Given
+// the same log, merges, precedence and clock it returns the same snapshot every
+// time.
+func (r *Reconciler) Replay(ctx context.Context) (entity.Snapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.replay(ctx)
+}
+
+// replay runs one reconciliation in two passes: pass 1 resolves current IP→MAC
+// ownership; pass 2 folds every observation onto its canonical host. now is
+// captured once so the reconciliation is internally consistent.
+func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
+	eng := newEngine(r.params.Now().UTC(), r.params)
+
+	// Operator merge links fold one host identity into another (§ host merge).
+	merges, err := r.store.ListMerges(ctx)
+	if err != nil {
+		return entity.Snapshot{}, err
+	}
+	for _, m := range merges {
+		eng.merges[m.Secondary] = m.Primary
+	}
+	// Source-precedence policy (attribute → preferred source).
+	prec, err := r.store.ListPrecedence(ctx)
+	if err != nil {
+		return entity.Snapshot{}, err
+	}
+	for _, p := range prec {
+		eng.precedence[p.Attribute] = p.Source
+	}
+
+	// Pass 1: ip_binding ownership.
+	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
+		eng.observeBinding(obs)
+		return nil
+	}); err != nil {
+		return entity.Snapshot{}, err
+	}
+	// Pass 2: fold all observations.
+	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
+		eng.apply(obs)
+		return nil
+	}); err != nil {
+		return entity.Snapshot{}, err
+	}
+
+	snap, conflicts := eng.snapshot()
+	snap.Conflicts = toConflicts(conflicts)
+	return snap, nil
 }
 
 // toConflicts converts the engine's internal conflict records into entity rows

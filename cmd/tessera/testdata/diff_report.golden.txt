@@ -1,4 +1,5 @@
 tessera diff: stored entities vs this build's replay of 10 observations (clock pinned to 2026-03-01T12:00:12Z)
+thresholds: confidence half-life 72h0m0s, stale after 24h0m0s, free after 168h0m0s (from built-in defaults)
 hosts: 4 before, 4 after
 1 changed, 1 re-keyed, 1 appeared, 1 disappeared
 
@@ -12,7 +13,7 @@ mac:00:00:5e:00:53:11
 == re-keyed (1) ==
 
 ip:192.0.2.14 -> mac:00:00:5e:00:53:14  (same address 192.0.2.14)
-  no field changes
+  macs:         "" -> "00:00:5e:00:53:14"
 
 == appeared (1) ==
 

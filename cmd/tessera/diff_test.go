@@ -29,6 +29,8 @@ var update = flag.Bool("update", false, "rewrite golden files")
 // TestMain lets the test binary stand in for a tessera binary, so -against can
 // be exercised end to end without building one.
 func TestMain(m *testing.M) {
+	// Never pick up a config installed on the machine running the tests.
+	standardConfigPath = filepath.Join(os.TempDir(), "tessera-diff-test-no-such-config.yaml")
 	if os.Getenv("TESSERA_TEST_AS_CLI") == "1" {
 		main()
 		os.Exit(0)
@@ -166,7 +168,7 @@ func assertUntouched(t *testing.T, path string, before fileState) {
 func runDiff(t *testing.T, args ...string) (int, string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	code, err := diffMain(args, &out)
+	code, err := diffMain(context.Background(), args, &out)
 	return code, out.String(), err
 }
 
@@ -330,6 +332,9 @@ func TestDiffOlderSchemaMigratesACopy(t *testing.T) {
 	}
 	if _, err := db.Exec(`INSERT INTO hosts (id, stable_id, display_name, device_class, os_guess, model, firmware, confidence, first_seen, last_seen)
 		VALUES (1, ?, '', '', '', '', '', 0, ?, ?)`, "mac:"+macPrinter, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO interfaces (host_id, mac) VALUES (1, ?)`, macPrinter); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

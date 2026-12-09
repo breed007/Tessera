@@ -57,3 +57,35 @@ func TestRulesComparedAsSet(t *testing.T) {
 		t.Errorf("provenance compared with SkipProvenance: %+v", r)
 	}
 }
+
+// Two devices that held the same DHCP address at different times are not one
+// device re-keyed: each has its own MAC, and the MACs say they differ.
+func TestRekeyAddressIgnoredBetweenMACHosts(t *testing.T) {
+	before := []Host{h("mac:00:00:5e:00:53:44", []string{"00:00:5e:00:53:44"}, []string{"192.0.2.44"})}
+	after := []Host{h("mac:00:00:5e:00:53:45", []string{"00:00:5e:00:53:45"}, []string{"192.0.2.44"})}
+	r := Compare(before, after, Options{})
+	if len(r.Rekeyed) != 0 || len(r.Appeared) != 1 || len(r.Disappeared) != 1 {
+		t.Fatalf("report %+v", r)
+	}
+}
+
+// Two hosts that trade MACs under unchanged keys have both changed.
+func TestMACSwapReported(t *testing.T) {
+	before := []Host{
+		h("host:one", []string{"00:00:5e:00:53:46"}, nil),
+		h("host:two", []string{"00:00:5e:00:53:47"}, nil),
+	}
+	after := []Host{
+		h("host:one", []string{"00:00:5e:00:53:47"}, nil),
+		h("host:two", []string{"00:00:5e:00:53:46"}, nil),
+	}
+	r := Compare(before, after, Options{})
+	if len(r.Changed) != 2 {
+		t.Fatalf("report %+v", r)
+	}
+	for _, c := range r.Changed {
+		if len(c.Changes) != 1 || c.Changes[0].Field != "macs" {
+			t.Errorf("%s: %+v, want one macs change", c.Key, c.Changes)
+		}
+	}
+}

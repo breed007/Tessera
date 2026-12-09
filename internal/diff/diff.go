@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
@@ -42,15 +43,25 @@ type Host struct {
 	Addresses        []string `json:"addresses"`
 }
 
+// Thresholds are the reconcile settings a replay ran with. The half-life
+// decides which value wins a contest (confidence decays with it), so two
+// replays are comparable only when they used the same thresholds.
+type Thresholds struct {
+	StaleAfterSeconds         int64 `json:"stale_after_seconds"`
+	FreeAfterSeconds          int64 `json:"free_after_seconds"`
+	ConfidenceHalfLifeSeconds int64 `json:"confidence_half_life_seconds"`
+}
+
 // Replay is the machine-readable result of one build's replay of a log. It is
 // what `tessera diff -replay` prints and what `-against` reads from the other
 // binary, so its shape is a contract between builds.
 type Replay struct {
-	Schema       int       `json:"schema"`
-	Build        string    `json:"build"`
-	Now          time.Time `json:"now"`
-	Observations int64     `json:"observations"`
-	Hosts        []Host    `json:"hosts"`
+	Schema       int        `json:"schema"`
+	Build        string     `json:"build"`
+	Now          time.Time  `json:"now"`
+	Observations int64      `json:"observations"`
+	Thresholds   Thresholds `json:"thresholds"`
+	Hosts        []Host     `json:"hosts"`
 }
 
 // FromSnapshot reduces an entity snapshot to the compared view, sorted by key.
@@ -118,6 +129,7 @@ const (
 	FieldModel       = "model"
 	FieldDisplayName = "display_name"
 	FieldConfidence  = "confidence"
+	FieldMACs        = "macs"
 )
 
 // Change is one field that differs on one host. Old is the baseline (the
@@ -170,13 +182,17 @@ type Report struct {
 	NotCompared  []string  `json:"not_compared"`
 	Now          time.Time `json:"now"`
 	Observations int64     `json:"observations"`
-	HostsBefore  int       `json:"hosts_before"`
-	HostsAfter   int       `json:"hosts_after"`
-	Summary      Summary   `json:"summary"`
-	Changed      []Changed `json:"changed"`
-	Rekeyed      []Rekeyed `json:"rekeyed"`
-	Appeared     []Host    `json:"appeared"`
-	Disappeared  []Host    `json:"disappeared"`
+	// Thresholds and ThresholdsFrom say which reconcile settings the replay
+	// used and where they came from (a config file path, or "built-in defaults").
+	Thresholds     Thresholds `json:"thresholds"`
+	ThresholdsFrom string     `json:"thresholds_from"`
+	HostsBefore    int        `json:"hosts_before"`
+	HostsAfter     int        `json:"hosts_after"`
+	Summary        Summary    `json:"summary"`
+	Changed        []Changed  `json:"changed"`
+	Rekeyed        []Rekeyed  `json:"rekeyed"`
+	Appeared       []Host     `json:"appeared"`
+	Disappeared    []Host     `json:"disappeared"`
 }
 
 // Empty reports whether the two sides agree on every compared field.
@@ -317,6 +333,12 @@ func fieldChanges(old, cur Host, opt Options) []Change {
 	if old.Confidence != cur.Confidence {
 		out = append(out, Change{Field: FieldConfidence, Old: strconv.Itoa(old.Confidence), New: strconv.Itoa(cur.Confidence)})
 	}
+	// The MACs a key owns are identity, not decoration: two hosts that trade
+	// interfaces under the same keys have changed even if nothing else did.
+	// Both lists are sorted by normalize; the values are comma-joined.
+	if !slices.Equal(old.MACs, cur.MACs) {
+		out = append(out, Change{Field: FieldMACs, Old: strings.Join(old.MACs, ","), New: strings.Join(cur.MACs, ",")})
+	}
 	return out
 }
 
@@ -340,6 +362,7 @@ type rekeyPair struct {
 func pairRekeys(gone, fresh []Host) []rekeyPair {
 	var out []rekeyPair
 	usedOld, usedNew := map[string]bool{}, map[string]bool{}
+	goneByKey, freshByKey := indexByKey(gone), indexByKey(fresh)
 	for _, by := range []string{"mac", "address"} {
 		ids := func(h Host) []string {
 			if by == "mac" {
@@ -369,6 +392,12 @@ func pairRekeys(gone, fresh []Host) []rekeyPair {
 			news := newBy[id]
 			for _, o := range olds {
 				for _, n := range news {
+					// An address is evidence only where a MAC cannot speak. Two
+					// hosts that both have MACs, none shared, are two devices
+					// that held the same DHCP lease at different times.
+					if by == "address" && len(goneByKey[o].MACs) > 0 && len(freshByKey[n].MACs) > 0 {
+						continue
+					}
 					if cands[o] == nil {
 						cands[o] = map[string]string{}
 					}
@@ -385,14 +414,6 @@ func pairRekeys(gone, fresh []Host) []rekeyPair {
 				back[n]++
 			}
 		}
-		byKey := func(hs []Host, k string) Host {
-			for _, h := range hs {
-				if h.Key == k {
-					return h
-				}
-			}
-			return Host{}
-		}
 		olds := make([]string, 0, len(cands))
 		for o := range cands {
 			olds = append(olds, o)
@@ -408,9 +429,17 @@ func pairRekeys(gone, fresh []Host) []rekeyPair {
 					continue
 				}
 				usedOld[o], usedNew[n] = true, true
-				out = append(out, rekeyPair{old: byKey(gone, o), new: byKey(fresh, n), by: by, match: id})
+				out = append(out, rekeyPair{old: goneByKey[o], new: freshByKey[n], by: by, match: id})
 			}
 		}
 	}
 	return out
+}
+
+func indexByKey(hs []Host) map[string]Host {
+	m := make(map[string]Host, len(hs))
+	for _, h := range hs {
+		m[h.Key] = h
+	}
+	return m
 }

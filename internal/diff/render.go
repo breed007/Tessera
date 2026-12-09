@@ -27,6 +27,9 @@ func WriteText(w io.Writer, r Report) error {
 	}
 	fmt.Fprintf(&b, "tessera diff: %s vs this build's replay of %d observations (clock pinned to %s)\n",
 		baseline, r.Observations, r.Now.UTC().Format(time.RFC3339))
+	th := r.Thresholds
+	fmt.Fprintf(&b, "thresholds: confidence half-life %s, stale after %s, free after %s (from %s)\n",
+		seconds(th.ConfidenceHalfLifeSeconds), seconds(th.StaleAfterSeconds), seconds(th.FreeAfterSeconds), r.ThresholdsFrom)
 	fmt.Fprintf(&b, "hosts: %d before, %d after\n", r.HostsBefore, r.HostsAfter)
 	if len(r.NotCompared) > 0 {
 		fmt.Fprintf(&b, "not compared (the baseline has no record of them): %s\n", strings.Join(r.NotCompared, ", "))
@@ -111,3 +114,5 @@ func side(v, by string, rules []string) string {
 	}
 	return s
 }
+
+func seconds(n int64) string { return (time.Duration(n) * time.Second).String() }

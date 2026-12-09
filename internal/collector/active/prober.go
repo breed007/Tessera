@@ -87,7 +87,31 @@ type Prober struct {
 
 	connectTimeout, bannerTimeout, icmpTimeout, snmpTimeout, udpTimeout, mdnsTimeout time.Duration
 
-	pinger *icmpPinger
+	pinger      *icmpPinger
+	icmpLogOnce sync.Once // which ICMP mode is in use is logged once per prober
+}
+
+// openPinger opens the ICMP socket and logs, once, which kind is in use or that
+// none is. Later failures go to debug so a long-running daemon does not repeat
+// itself on every rescan.
+func (p *Prober) openPinger(where string) *icmpPinger {
+	pinger, err := newICMPPinger(p.sourceIP)
+	logged := false
+	p.icmpLogOnce.Do(func() {
+		logged = true
+		if err != nil {
+			p.log.Warn("ICMP: unavailable, relying on TCP-connect liveness", "err", err)
+		} else {
+			p.log.Info("ICMP: " + pinger.mode.String())
+		}
+	})
+	if err != nil {
+		if !logged {
+			p.log.Debug(where+": ICMP unavailable", "err", err)
+		}
+		return nil
+	}
+	return pinger
 }
 
 // NewProber builds a prober from config with gentle defaults.
@@ -158,9 +182,7 @@ func (p *Prober) Run(ctx context.Context, sink *observation.Sink) error {
 	}
 
 	if p.icmpEnabled {
-		if pinger, err := newICMPPinger(p.sourceIP); err != nil {
-			p.log.Warn("active prober: ICMP unavailable, relying on TCP-connect liveness", "err", err)
-		} else {
+		if pinger := p.openPinger("active prober"); pinger != nil {
 			p.pinger = pinger
 			defer pinger.Close()
 		}
@@ -270,9 +292,7 @@ func (p *Prober) ProbeOnce(ctx context.Context, targets []netip.Addr, sink *obse
 		p.log.Info("rescan: egress bound", "interface", desc, "source_ip", src.String())
 	}
 	if p.icmpEnabled {
-		if pinger, err := newICMPPinger(p.sourceIP); err != nil {
-			p.log.Warn("rescan: ICMP unavailable, relying on TCP-connect liveness", "err", err)
-		} else {
+		if pinger := p.openPinger("rescan"); pinger != nil {
 			p.pinger = pinger
 			defer pinger.Close()
 		}

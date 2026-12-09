@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera 2.0 mosaic</title>
+<!-- Design mockup only. The shipped UI bundles its fonts (the CSP allows no
+     third-party origins); this file loads them from Google Fonts for review. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Ground and ink */
+  --mortar: #d5d9d3;       /* the setting bed the tiles sit in */
+  --bed: #eef0ec;          /* panels: freshly floated mortar */
+  --ink: #1d2a31;          /* slate ink */
+  --ink-2: #53636b;
+  --ink-3: #7f8c91;
+  --rule: #bfc5bf;
+
+  /* Tile glazes, one per family */
+  --t-infra: #2c4a86;      /* lapis */
+  --t-compute: #2b7a6f;    /* verdigris */
+  --t-periph: #6b5440;     /* umber */
+  --t-media: #7a3a5a;      /* porphyry */
+  --t-personal: #c08a26;   /* ochre */
+  --t-things: #77863a;     /* olive */
+  --t-unknown: #a3a8a4;    /* unglazed stone */
+
+  /* Signals, used sparingly */
+  --risk: #b4302a;         /* cinnabar: conflicts and findings only */
+  --fresh: #ffffff;
+
+  --tile: 30px;
+  --gap: 3px;
+  --font: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mortar: #1b2125; --bed: #252c31; --ink: #e3e7e2; --ink-2: #a7b2b4; --ink-3: #78858a; --rule: #38424a;
+    --t-infra: #4f72bd; --t-compute: #3aa392; --t-periph: #9a7a5c; --t-media: #a9557f;
+    --t-personal: #d9a540; --t-things: #9aad50; --t-unknown: #5f686c; --risk: #e0574e; --fresh: #e3e7e2;
+  }
+}
+:root[data-theme="dark"] {
+  --mortar: #1b2125; --bed: #252c31; --ink: #e3e7e2; --ink-2: #a7b2b4; --ink-3: #78858a; --rule: #38424a;
+  --t-infra: #4f72bd; --t-compute: #3aa392; --t-periph: #9a7a5c; --t-media: #a9557f;
+  --t-personal: #d9a540; --t-things: #9aad50; --t-unknown: #5f686c; --risk: #e0574e; --fresh: #e3e7e2;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--mortar);
+  color: var(--ink);
+  font: 15px/1.5 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ── frame ─────────────────────────────────────────────────────────── */
+.app {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr) 380px;
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+}
+.top {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: 20px;
+  padding: 12px 20px;
+  background: var(--bed);
+  border-bottom: 1px solid var(--rule);
+}
+.mark { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: -0.01em; }
+.mark svg { display: block; }
+.search {
+  flex: 1; max-width: 460px;
+  border: 1px solid var(--rule); background: var(--mortar); color: var(--ink);
+  border-radius: 6px; padding: 7px 12px; font: inherit;
+}
+.search::placeholder { color: var(--ink-3); }
+.changes { margin-left: auto; color: var(--ink-2); font-size: 14px; }
+.changes button {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+}
+
+/* ── network rail ──────────────────────────────────────────────────── */
+.rail { padding: 18px 14px; display: flex; flex-direction: column; gap: 22px; }
+.rail h2 { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0 0 8px 6px; }
+.net {
+  display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: center;
+  width: 100%; text-align: left; cursor: pointer;
+  background: none; border: 1px solid transparent; border-radius: 8px; padding: 6px;
+}
+.net:hover { border-color: var(--rule); }
+.net[aria-current="true"] { background: var(--bed); border-color: var(--rule); }
+.thumb {
+  width: 44px; height: 44px; display: grid; grid-template-columns: repeat(16, 1fr); grid-template-rows: repeat(16, 1fr); gap: 1px;
+  padding: 2px; background: var(--mortar); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--rule);
+}
+.thumb i { border-radius: 1px; }
+.net div b { display: block; font-weight: 600; }
+.net div span { display: block; font-size: 13px; color: var(--ink-2); }
+.rail .plain {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: none; border: 0; padding: 6px; border-radius: 6px; color: var(--ink);
+}
+.rail .plain:hover { background: var(--bed); }
+.rail .plain small { color: var(--ink-2); font-size: 13px; margin-left: 4px; }
+
+/* ── the mosaic ────────────────────────────────────────────────────── */
+.floor { padding: 22px 28px 40px; min-width: 0; }
+.floor-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.floor-head h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+.floor-head p { margin: 0; color: var(--ink-2); }
+.views { margin-left: auto; display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.views button { background: none; border: 0; padding: 5px 12px; cursor: pointer; color: var(--ink-2); }
+.views button[aria-pressed="true"] { background: var(--bed); color: var(--ink); font-weight: 600; }
+
+.board { display: grid; grid-template-columns: 34px auto; gap: 0 10px; width: max-content; max-width: 100%; overflow-x: auto; }
+.rows { display: grid; grid-auto-rows: var(--tile); row-gap: var(--gap); padding-top: 0; }
+.rows span { font-size: 12px; color: var(--ink-3); text-align: right; line-height: var(--tile); }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(16, var(--tile));
+  grid-auto-rows: var(--tile);
+  gap: var(--gap);
+  padding: var(--gap);
+  background: var(--mortar);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.tile {
+  position: relative; border: 0; padding: 0; cursor: pointer;
+  border-radius: 3px;
+  background: var(--glaze, transparent);
+  /* a glazed tile catches light on its upper edge */
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 -1px 0 rgb(0 0 0 / .18);
+}
+.tile.free {
+  background: none; box-shadow: none; cursor: default;
+}
+.tile.free::after {           /* bare bed: a pin-prick where a tile could go */
+  content: ""; position: absolute; inset: 50% auto auto 50%;
+  width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: var(--rule);
+}
+.tile.reserved { background: none; box-shadow: inset 0 0 0 2px var(--glaze, var(--ink-3)); }
+.tile.stale { opacity: .42; }
+.tile.conflict::before {      /* chipped corner: two sources disagree */
+  content: ""; position: absolute; top: 0; right: 0;
+  border-style: solid; border-width: 0 10px 10px 0;
+  border-color: transparent var(--risk) transparent transparent;
+  border-top-right-radius: 3px;
+}
+.tile.excluded {               /* a cut tessera: set, but never touched by the prober */
+  background-image: linear-gradient(135deg, transparent 46%, var(--mortar) 46%, var(--mortar) 54%, transparent 54%);
+}
+.tile.new { box-shadow: inset 0 0 0 2px var(--fresh), inset 0 1px 0 rgb(255 255 255 / .22); }
+.tile[aria-pressed="true"] { outline: 3px solid var(--ink); outline-offset: 1px; z-index: 1; }
+.tile:hover:not(.free) { transform: translateY(-1px); }
+@media (prefers-reduced-motion: reduce) { .tile:hover:not(.free) { transform: none; } }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 18px; color: var(--ink-2); font-size: 14px; max-width: 640px; }
+.legend i { display: inline-block; width: 13px; height: 13px; border-radius: 2px; vertical-align: -2px; margin-right: 6px; background: var(--glaze); }
+.legend .state i { background: none; box-shadow: inset 0 0 0 2px var(--ink-3); }
+.legend .key-stale i { background: var(--t-compute); opacity: .42; box-shadow: none; }
+.legend .key-cut i { background: var(--t-things) linear-gradient(135deg, transparent 42%, var(--mortar) 42%, var(--mortar) 58%, transparent 58%); box-shadow: none; }
+.legend .key-chip i { background: var(--t-infra); box-shadow: none; position: relative; overflow: hidden; }
+.legend .key-chip i::after { content: ""; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 6px 6px 0; border-color: transparent var(--risk) transparent transparent; }
+
+.tip {
+  position: fixed; pointer-events: none; z-index: 5;
+  background: var(--ink); color: var(--bed); font-size: 13px; line-height: 1.35;
+  padding: 6px 9px; border-radius: 5px; max-width: 260px; display: none;
+}
+
+/* ── device ledger ─────────────────────────────────────────────────── */
+.ledger {
+  background: var(--bed); border-left: 1px solid var(--rule);
+  padding: 22px 22px 40px; overflow-y: auto; max-height: calc(100vh - 57px); position: sticky; top: 0;
+}
+.ledger .addr { color: var(--ink-2); margin: 0; }
+.ledger h2 { font-size: 24px; line-height: 1.2; font-weight: 800; letter-spacing: -0.015em; margin: 2px 0 4px; }
+.ledger .what { margin: 0 0 16px; color: var(--ink); }
+.swatch { display: inline-block; width: 11px; height: 11px; border-radius: 2px; background: var(--glaze); margin-right: 6px; vertical-align: -1px; }
+.ledger h3 { font-size: 15px; font-weight: 600; margin: 22px 0 8px; }
+.ledger p.note { color: var(--ink-2); font-size: 14px; margin: 0 0 10px; }
+.claims { width: 100%; border-collapse: collapse; font-size: 14px; }
+.claims th { text-align: left; font-weight: 400; color: var(--ink-2); width: 30%; vertical-align: top; padding: 7px 8px 7px 0; }
+.claims td { padding: 7px 0; vertical-align: top; border-top: 1px solid var(--rule); }
+.claims tr:first-child td, .claims tr:first-child th { border-top: 0; }
+.claims th { border-top: 1px solid var(--rule); }
+.claims .val { font-weight: 600; display: block; }
+.claims .why { color: var(--ink-2); display: block; }
+.meter { display: inline-block; width: 46px; height: 5px; border-radius: 3px; background: var(--rule); vertical-align: 2px; margin-left: 6px; overflow: hidden; }
+.meter b { display: block; height: 100%; background: var(--ink); }
+.timeline { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.timeline li { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 5px 0; border-top: 1px solid var(--rule); }
+.timeline li:first-child { border-top: 0; }
+.timeline time { color: var(--ink-2); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.actions button { border: 1px solid var(--rule); background: var(--mortar); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.actions button.primary { background: var(--ink); color: var(--bed); border-color: var(--ink); }
+.finding { border-left: 3px solid var(--risk); padding: 2px 0 2px 10px; margin: 0 0 8px; font-size: 14px; }
+.finding b { display: block; }
+
+@media (max-width: 1100px) {
+  .app { grid-template-columns: 200px minmax(0, 1fr); }
+  .ledger { grid-column: 1 / -1; position: static; max-height: none; border-left: 0; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 720px) {
+  :root { --tile: 17px; --gap: 2px; }
+  .app { grid-template-columns: 1fr; }
+  .top { flex-wrap: wrap; padding: 12px 16px; }
+  .changes { margin-left: 0; width: 100%; }
+  .rail { flex-direction: row; overflow-x: auto; padding: 12px 16px; gap: 12px; }
+  .rail section:not(:first-child) { display: none; }
+  .rail section:first-child { display: flex; gap: 8px; }
+  .rail h2 { display: none; }
+  .net { width: auto; grid-template-columns: 32px auto; }
+  .thumb { width: 32px; height: 32px; gap: 0; }
+  .floor { padding: 16px; }
+  .floor-head h1 { font-size: 24px; }
+  .ledger { padding: 18px 16px 32px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="mark" aria-label="Tessera">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+        <rect x="1" y="1" width="11" height="11" rx="2" fill="var(--t-infra)"/>
+        <rect x="14" y="1" width="11" height="11" rx="2" fill="var(--t-compute)"/>
+        <rect x="1" y="14" width="11" height="11" rx="2" fill="var(--t-personal)"/>
+        <rect x="14" y="14" width="11" height="11" rx="2" fill="none" stroke="var(--ink-3)" stroke-width="2"/>
+      </svg>
+      Tessera
+    </div>
+    <input class="search" type="search" placeholder="Find a device, address, MAC or vendor" aria-label="Search">
+    <p class="changes">Since you last looked: <button>3 devices appeared</button>, <button>1 left</button>, <button>2 were reclassified</button></p>
+  </header>
+
+  <nav class="rail" aria-label="Networks">
+    <section>
+      <h2>Networks</h2>
+      <div id="nets"></div>
+    </section>
+    <section>
+      <h2>Keeping out</h2>
+      <button class="plain">Exclusions <small>4</small></button>
+      <button class="plain">Accepted findings <small>2</small></button>
+    </section>
+    <section>
+      <h2>How Tessera sees</h2>
+      <button class="plain">Sources and coverage</button>
+      <button class="plain">Corrections <small>5</small></button>
+    </section>
+  </nav>
+
+  <main class="floor">
+    <div class="floor-head">
+      <h1 id="net-title"></h1>
+      <p id="net-meta"></p>
+      <div class="views" role="group" aria-label="View">
+        <button aria-pressed="true">Mosaic</button>
+        <button aria-pressed="false">List</button>
+        <button aria-pressed="false">Changes</button>
+      </div>
+    </div>
+    <div class="board">
+      <div class="rows" id="rows" aria-hidden="true"></div>
+      <div class="grid" id="grid" role="grid" aria-label="Address map"></div>
+    </div>
+    <div class="legend" id="legend"></div>
+  </main>
+
+  <aside class="ledger" id="ledger" aria-live="polite"></aside>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+// Synthetic data: RFC 5737 documentation ranges, RFC 7042 documentation MACs.
+const FAMILIES = {
+  infra:    { label: "Network infrastructure", v: "--t-infra" },
+  compute:  { label: "Servers, VMs and storage", v: "--t-compute" },
+  personal: { label: "Computers and phones", v: "--t-personal" },
+  media:    { label: "Media and speakers", v: "--t-media" },
+  things:   { label: "IoT and VoIP", v: "--t-things" },
+  periph:   { label: "Printers and cameras", v: "--t-periph" },
+  unknown:  { label: "Not yet identified", v: "--t-unknown" },
+};
+
+// Hand-placed devices; anything not listed is free.
+const NETS = [
+  { id: "home", cidr: "192.0.2.0/24", name: "Home", vlan: 1, devices: {
+    1: ["infra", "Gateway", "router / gateway", "Ubiquiti UDM Pro"],
+    2: ["infra", "Core switch", "switch", "Ubiquiti USW Pro 24 PoE"],
+    3: ["infra", "Upstairs AP", "access point", "Ubiquiti U7 Pro"],
+    4: ["infra", "Garage AP", "access point", "Ubiquiti U6 Lite", { stale: 1 }],
+    10: ["compute", "pve-01", "server", "Proxmox VE 9.1"],
+    11: ["compute", "pve-02", "server", "Proxmox VE 9.1"],
+    12: ["compute", "Basement NAS", "NAS", "Synology DS920+", { focus: 1 }],
+    20: ["compute", "tessera", "container", "Debian 13 (LXC)"],
+    21: ["compute", "home-assistant", "virtual machine", "Home Assistant OS 16.3"],
+    22: ["compute", "netbox", "virtual machine", "Ubuntu 24.04"],
+    23: ["compute", "plex", "container", "Debian 13 (LXC)"],
+    24: ["unknown", "—", "", "Port 8080 open, no banner", { new: 1 }],
+    40: ["personal", "Studio Mac", "computer", "Mac mini (M4), macOS 26.2"],
+    41: ["personal", "Work laptop", "computer", "ThinkPad X1 Carbon, Windows 11"],
+    42: ["personal", "Phone", "mobile device", "iPhone 17 Pro, iOS 26.2"],
+    43: ["personal", "Tablet", "mobile device", "iPad Air (M3)"],
+    44: ["personal", "Phone", "mobile device", "Pixel 10", { conflict: 1 }],
+    60: ["media", "Living room TV", "media / TV device", "LG OLED C4"],
+    61: ["media", "Living room", "media / TV device", "Apple TV 4K"],
+    62: ["media", "Kitchen", "speaker", "Sonos Era 100"],
+    63: ["media", "Office", "speaker", "Sonos One SL", { stale: 1 }],
+    80: ["periph", "Laser printer", "printer", "Brother HL-L3280CDW"],
+    100: ["personal", "Guest laptop", "computer", "Not yet named", { new: 1 }],
+    150: ["infra", "Spare switch", "switch", "", { reserved: 1 }],
+    151: ["compute", "pve-03", "server", "", { reserved: 1 }],
+  }},
+  { id: "iot", cidr: "198.51.100.0/24", name: "IoT", vlan: 50, devices: {
+    1: ["infra", "Gateway", "router / gateway", "Ubiquiti UDM Pro"],
+    20: ["things", "Thermostat", "IoT device", "ecobee Premium"],
+    21: ["things", "Doorbell", "camera", "Reolink Video Doorbell"],
+    22: ["periph", "Driveway", "camera", "Reolink RLC-811A"],
+    23: ["periph", "Back yard", "camera", "Reolink RLC-811A"],
+    30: ["things", "Garage door", "IoT device", "ratgdo 2.5"],
+    31: ["things", "Hallway lights", "IoT device", "ESPHome 2026.11"],
+    32: ["things", "Office plug", "IoT device", "ESPHome 2026.11"],
+    33: ["things", "Hub", "IoT device", "Philips Hue Bridge"],
+    34: ["things", "Robot vacuum", "IoT device", "Not yet named", { new: 1 }],
+    35: ["things", "Kitchen display", "smart display", "Google Nest Hub"],
+    50: ["unknown", "—", "", "Espressif radio, nothing open"],
+    51: ["unknown", "—", "", "Tuya radio, nothing open"],
+    52: ["things", "Sprinklers", "IoT device", "Rachio 3", { stale: 1 }],
+    200: ["things", "Gateway honeypot", "decoy", "Reported by the controller", { excluded: 1, honeypot: 1 }],
+  }},
+  { id: "lab", cidr: "203.0.113.0/24", name: "Lab", vlan: 30, devices: {
+    1: ["infra", "Gateway", "router / gateway", "Ubiquiti UDM Pro"],
+    5: ["infra", "Lab switch", "switch", "MikroTik CRS326", { conflict: 1 }],
+    10: ["compute", "k3s-1", "virtual machine", "Ubuntu 24.04"],
+    11: ["compute", "k3s-2", "virtual machine", "Ubuntu 24.04"],
+    12: ["compute", "k3s-3", "virtual machine", "Ubuntu 24.04"],
+    20: ["compute", "win-srv", "virtual machine", "Windows Server 2025"],
+    66: ["unknown", "—", "", "Scanner range, excluded", { excluded: 1 }],
+    67: ["unknown", "—", "", "Scanner range, excluded", { excluded: 1 }],
+    68: ["unknown", "—", "", "Scanner range, excluded", { excluded: 1 }],
+  }},
+];
+
+let current = NETS[0];
+let selected = 12;
+
+const base = (n) => n.cidr.split("/")[0].split(".").slice(0, 3).join(".");
+
+function renderRail() {
+  const el = document.getElementById("nets");
+  el.innerHTML = "";
+  for (const n of NETS) {
+    const b = document.createElement("button");
+    b.className = "net";
+    b.setAttribute("aria-current", n === current ? "true" : "false");
+    const used = Object.keys(n.devices).length;
+    let cells = "";
+    for (let i = 0; i < 256; i++) {
+      const d = n.devices[i];
+      cells += d ? `<i style="background:var(${FAMILIES[d[0]].v});${d[4]?.stale ? "opacity:.42" : ""}"></i>` : "<i></i>";
+    }
+    b.innerHTML = `<span class="thumb" aria-hidden="true">${cells}</span><div><b>${n.name}</b><span>${n.cidr}, ${used} in use</span></div>`;
+    b.onclick = () => { current = n; selected = +Object.keys(n.devices).find(k => n.devices[k][4]?.focus || n.devices[k][4]?.honeypot) || +Object.keys(n.devices)[0]; render(); };
+    el.appendChild(b);
+  }
+}
+
+function render() {
+  renderRail();
+  const n = current;
+  const used = Object.keys(n.devices).length;
+  const excluded = Object.values(n.devices).filter(d => d[4]?.excluded).length;
+  document.getElementById("net-title").textContent = `${n.name}`;
+  document.getElementById("net-meta").textContent =
+    `${n.cidr} on VLAN ${n.vlan}. ${used} of 254 addresses in use` + (excluded ? `, ${excluded} kept out of probing.` : ".");
+
+  const rows = document.getElementById("rows");
+  rows.innerHTML = "";
+  for (let r = 0; r < 16; r++) rows.insertAdjacentHTML("beforeend", `<span>.${r * 16}</span>`);
+
+  const grid = document.getElementById("grid");
+  grid.innerHTML = "";
+  for (let i = 0; i < 256; i++) {
+    const d = n.devices[i];
+    const t = document.createElement("button");
+    t.className = "tile";
+    const ip = `${base(n)}.${i}`;
+    if (!d) {
+      t.classList.add("free");
+      t.tabIndex = -1;
+      t.setAttribute("aria-label", `${ip}, free`);
+      if (i === 0 || i === 255) t.style.visibility = "hidden";
+    } else {
+      const [fam, name, cls, model, f = {}] = d;
+      t.style.setProperty("--glaze", `var(${FAMILIES[fam].v})`);
+      for (const k of ["stale", "conflict", "excluded", "new", "reserved"]) if (f[k]) t.classList.add(k);
+      t.setAttribute("aria-pressed", i === selected ? "true" : "false");
+      t.setAttribute("aria-label", `${ip}, ${name === "—" ? "unidentified" : name}`);
+      t.onclick = () => { selected = i; render(); };
+      t.onmouseenter = (e) => showTip(e, `${ip}\n${name === "—" ? "Not yet identified" : name}\n${model || cls}`);
+      t.onmouseleave = hideTip;
+    }
+    grid.appendChild(t);
+  }
+  renderLegend();
+  renderLedger();
+}
+
+function renderLegend() {
+  const L = document.getElementById("legend");
+  L.innerHTML = Object.values(FAMILIES).map(f => `<span><i style="--glaze:var(${f.v})"></i>${f.label}</span>`).join("") +
+    `<span class="state"><i></i>Reserved, not seen</span>` +
+    `<span class="key-stale"><i></i>Not seen lately</span>` +
+    `<span class="key-chip"><i></i>Sources disagree</span>` +
+    `<span class="key-cut"><i></i>Kept out of probing</span>`;
+}
+
+const tip = document.getElementById("tip");
+function showTip(e, text) {
+  tip.textContent = text; tip.style.whiteSpace = "pre-line"; tip.style.display = "block";
+  const r = e.target.getBoundingClientRect();
+  tip.style.left = Math.min(r.right + 8, innerWidth - 270) + "px";
+  tip.style.top = r.top + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+function renderLedger() {
+  const n = current, i = selected, d = n.devices[i];
+  const el = document.getElementById("ledger");
+  if (!d) { el.innerHTML = ""; return; }
+  const [fam, name, cls, model, f = {}] = d;
+  const ip = `${base(n)}.${i}`;
+  const sw = `<span class="swatch" style="--glaze:var(${FAMILIES[fam].v})"></span>`;
+
+  if (f.honeypot) {
+    el.innerHTML = `
+      <p class="addr">${ip}</p>
+      <h2>Gateway honeypot</h2>
+      <p class="what">${sw}Decoy address, kept out of probing</p>
+      <p class="note">The controller reports a honeypot on this network at this address. Any connection to it is logged by the gateway as a security detection against the connecting device, so Tessera never probes it.</p>
+      <h3>Why Tessera knows</h3>
+      <table class="claims">
+        <tr><th>Decoy</th><td><span class="val">Yes</span><span class="why">The controller's honeypot setting names this address for the IoT network.</span></td></tr>
+        <tr><th>Probing</th><td><span class="val">Off</span><span class="why">Excluded automatically, before the first sweep. No packet has been sent to it.</span></td></tr>
+        <tr><th>Alerts</th><td><span class="val">On</span><span class="why">If another device starts talking to it, Tessera can tell you which one.</span></td></tr>
+      </table>
+      <div class="actions"><button>Change exclusion</button></div>`;
+    return;
+  }
+  if (fam === "unknown") {
+    el.innerHTML = `
+      <p class="addr">${ip}</p>
+      <h2>Not yet identified</h2>
+      <p class="what">${sw}${model}</p>
+      <p class="note">Tessera has seen this address but nothing it has heard so far is enough to name it. It will not guess.</p>
+      <h3>What Tessera has</h3>
+      <table class="claims">
+        <tr><th>Seen by</th><td><span class="val">ARP table, TCP probe</span><span class="why">First seen today at 08:14.</span></td></tr>
+        <tr><th>Vendor</th><td><span class="val">Unknown</span><span class="why">The hardware address is randomized, so its maker cannot be read from it.</span></td></tr>
+        <tr><th>Open ports</th><td><span class="val">8080</span><span class="why">Answered, sent no banner or title.</span></td></tr>
+      </table>
+      <div class="actions"><button class="primary">Name this device</button><button>Keep out</button></div>`;
+    return;
+  }
+  el.innerHTML = `
+    <p class="addr">${ip}${f.stale ? ", not seen for 3 days" : ""}</p>
+    <h2>${name}</h2>
+    <p class="what">${sw}${model}</p>
+    ${f.conflict ? `<p class="finding"><b>Two sources disagree</b>The controller says switch, the SNMP description says router. The controller's answer is shown.</p>` : ""}
+    <h3>Why Tessera thinks so</h3>
+    <table class="claims">
+      <tr><th>Kind</th><td><span class="val">${cls}</span><span class="why">The device announced its own model over mDNS<span class="meter" title="Confidence 90"><b style="width:90%"></b></span></span></td></tr>
+      <tr><th>Model</th><td><span class="val">${model.split(",")[0]}</span><span class="why">Self-reported, confirmed by the controller's fingerprint</span></td></tr>
+      <tr><th>Software</th><td><span class="val">${model.includes(",") ? model.split(", ")[1] : "DSM 7.2.2"}</span><span class="why">From the web server's own header</span></td></tr>
+      <tr><th>Identity</th><td><span class="val">00:00:5e:00:53:12</span><span class="why">Hardware address from the controller and the ARP table. Same device since August.</span></td></tr>
+      <tr><th>Location</th><td><span class="val">Core switch, port 14</span><span class="why">From the controller, 1 Gbps</span></td></tr>
+    </table>
+    <h3>Listening</h3>
+    <table class="claims">
+      <tr><th>443/tcp</th><td><span class="val">HTTPS</span><span class="why">Self-signed certificate, same since August</span></td></tr>
+      <tr><th>445/tcp</th><td><span class="val">SMB</span><span class="why">Signing required</span></td></tr>
+      <tr><th>22/tcp</th><td><span class="val">SSH</span><span class="why">OpenSSH 8.2, host key unchanged</span></td></tr>
+    </table>
+    <h3>History</h3>
+    <ol class="timeline">
+      <li><time>Today</time><span>Software changed from DSM 7.2.1 to 7.2.2</span></li>
+      <li><time>Nov 30</time><span>Address moved from ${base(n)}.38 to ${ip}</span></li>
+      <li><time>Aug 14</time><span>First seen</span></li>
+    </ol>
+    <div class="actions">
+      <button class="primary">Correct a claim</button>
+      <button>Rename</button>
+      <button>Keep out</button>
+    </div>`;
+}
+
+render();
+</script>
+</body>
+</html>

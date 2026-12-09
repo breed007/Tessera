@@ -1,0 +1,196 @@
+# Tessera 2.0 — Interface Design
+
+The direction for milestones U1–U8 of [`plan-2.0.md`](plan-2.0.md). A working
+mockup is in [`design/mosaic-mockup.html`](design/mosaic-mockup.html); open it in a
+browser. It uses synthetic data only.
+
+---
+
+## 1. What the interface is for
+
+Three questions, in the order an operator asks them:
+
+1. **What is on my network, and where?**
+2. **How sure is Tessera, and why?**
+3. **What changed?**
+
+1.x answers the first with a table, the second not at all on screen, and the third
+in an activity feed. 2.0 makes each the job of one view.
+
+---
+
+## 2. What the neighboring categories do, and what to take
+
+Tessera sits between four kinds of product. None of them is the model; each has
+one thing worth taking and one thing to avoid. (Summarized from the products'
+public documentation and general familiarity, not a structured survey.)
+
+| Category | Examples | Take | Leave |
+|---|---|---|---|
+| Unauthenticated asset discovery | runZero | Every attribute carries its source; outliers are first-class | A query language as the main way in |
+| IPAM / source of truth | NetBox, phpIPAM | Free address space is as visible as used space; prefixes are the spine | Forms-first data entry; empty until someone types |
+| IT asset inventory | Lansweeper, Device42, Snipe-IT | A device record that reads as a complete account of one thing | Tab sprawl; lifecycle and procurement fields a homelab never fills |
+| Vulnerability management | Tenable, Qualys, Rapid7 InsightVM | Scan exclusions and accepted risk with a reason and an expiry, shown where they take effect | Dashboards of donut charts; scores that look precise and are not |
+| Endpoint management inventory | Intune, Jamf, NinjaOne | Hardware and software listed per device, with when it was last reported | Compliance red and green, which implies an enforcement Tessera never does |
+
+**Where Tessera differs from all of them:** they inventory what an agent or a
+credential reports. Tessera has neither, by design. So its device record cannot
+say "last check-in"; it says **which source saw what, and when**. That difference
+is the interface's subject. Evidence is the content, not metadata in a footer.
+
+---
+
+## 3. The concept: the address space as a mosaic
+
+A tessera is a single tile in a mosaic. The main view of a network is its address
+space laid out as one: a /24 is a 16 × 16 bed of tiles, one per address, read
+left to right and top to bottom like the addresses themselves.
+
+- **Glaze is the device family.** Seven families, not nineteen classes — at tile
+  size the eye can hold about that many colors apart.
+- **The tile's condition is its state.** A set tile is active; a faded tile has
+  not been seen lately; an outlined tile is reserved but empty; bare mortar with a
+  pin-prick is free; a cut tile (a diagonal through it) is kept out of probing; a
+  chipped corner in cinnabar means sources disagree; a white rim means new.
+- **Free space is visible.** The empty bed is as legible as the full one, which is
+  what an IPAM is for.
+- **The network rail shows every subnet as a thumbnail mosaic**, so an operator
+  can see at a glance which network is full, which is sparse, and which has
+  something unfamiliar in it.
+
+Larger prefixes (/23, /22) show as stacked /24 beds. IPv6 does not fit a grid and
+is shown as a list per host (E8), not forced into the mosaic.
+
+---
+
+## 4. Tokens
+
+### Color
+
+Mineral glazes on a cool lime-mortar ground. Cinnabar is reserved for conflicts
+and findings and appears nowhere else.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| Mortar | `#d5d9d3` | `#1b2125` | Page ground; the bed between tiles |
+| Bed | `#eef0ec` | `#252c31` | Panels |
+| Ink | `#1d2a31` | `#e3e7e2` | Text |
+| Lapis | `#2c4a86` | `#4f72bd` | Network infrastructure |
+| Verdigris | `#2b7a6f` | `#3aa392` | Servers, VMs, containers, storage |
+| Ochre | `#c08a26` | `#d9a540` | Computers, phones, tablets |
+| Porphyry | `#7a3a5a` | `#a9557f` | Media, speakers, displays |
+| Olive | `#77863a` | `#9aad50` | IoT and VoIP |
+| Umber | `#6b5440` | `#9a7a5c` | Printers and cameras |
+| Stone | `#a3a8a4` | `#5f686c` | Not yet identified (unglazed) |
+| Cinnabar | `#b4302a` | `#e0574e` | Conflicts and findings only |
+
+Families are distinguished by state marks and labels as well as hue; color is
+never the only carrier (U8 checks this under color-vision simulation).
+
+### Type
+
+**Atkinson Hyperlegible Next** (SIL OFL, bundled), one family throughout,
+regular 400, semibold 600 and extra-bold 800. Chosen for legibility of the
+characters that matter in this product — `0/O`, `1/l/I`, `5/S`, `8/B` in
+addresses, MACs and model numbers — and set with tabular figures everywhere so
+columns of addresses align. No monospace for labels; code-like values (MACs,
+fingerprints) get tabular figures, not a second typeface.
+
+Scale: 30 / 24 / 19 / 15 / 13, at 1.5 line height for body text.
+
+### Shape
+
+Tiles 30 px with 3 px mortar joints, 3 px radius. Panels have no shadow; they sit
+on the mortar like a floated bed. Interactive elements use a 6 px radius. One
+radius per kind of thing, not one radius for everything.
+
+---
+
+## 5. Layout
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ▦ Tessera   [ Find a device, address, MAC or vendor ]   Since you last looked │
+│                                                        3 appeared, 1 left …   │
+├─────────────┬──────────────────────────────────────────┬─────────────────────┤
+│ Networks    │ IoT   198.51.100.0/24 on VLAN 50 …       │ 198.51.100.34       │
+│ ▦ Home      │       [Mosaic | List | Changes]          │ Robot vacuum        │
+│ ▦ IoT   ◀   │  .0   ■ · · · · · · · · · · · · · · ·    │ ■ IoT device        │
+│ ▦ Lab       │  .16  · · · · ■ ■ ■ ■ · · · · · · ■ ■    │                     │
+│             │  .32  ■ ■ ■ ■ · · · · · · · · · · · ·    │ Why Tessera thinks  │
+│ Keeping out │  …                                       │ so                  │
+│ Exclusions  │  .192 · · · · · · · ⧄ · · · · · · · ·    │ Kind   …   source   │
+│ Accepted    │                                          │ Model  …   source   │
+│             │  legend                                  │ History             │
+│ How Tessera │                                          │ [Correct a claim]   │
+│ sees        │                                          │                     │
+└─────────────┴──────────────────────────────────────────┴─────────────────────┘
+```
+
+- **Left: the network rail.** Subnets as thumbnail mosaics, then "Keeping out"
+  (exclusions, accepted findings) and "How Tessera sees" (sources, coverage,
+  corrections). Navigation names say what the operator does, not how the system
+  is built.
+- **Center: the floor.** The selected network as a mosaic, with list and changes
+  as alternate views of the same network. Left-aligned throughout.
+- **Right: the ledger.** The selected device. Under 1100 px it moves below the
+  floor; at phone width the rail becomes a row of thumbnails and tiles shrink to
+  17 px.
+- **The top bar carries one sentence of change**, not summary cards. "Since you
+  last looked: 3 devices appeared, 1 left, 2 were reclassified", each phrase a
+  link into the changes view.
+
+---
+
+## 6. The device ledger
+
+The ledger is the evidence-first device page. It opens with the operator's name
+for the device and its model, then a table of claims:
+
+| Claim | Value | Why |
+|---|---|---|
+| Kind | NAS | The device announced its own model over mDNS (confidence bar) |
+| Model | DS920+ | Self-reported, confirmed by the controller |
+| Identity | 00:00:5e:00:53:12 | Hardware address from the controller and ARP; same device since August |
+
+Every claim has a "why" line in plain language, generated from the provenance 1.1
+already records. Conflicts are stated as a sentence at the top ("Two sources
+disagree: …"), not as a badge. A device Tessera cannot identify says so and says
+what it has — it does not guess, and the empty state invites the operator to name
+it.
+
+Actions use verbs that match their results: **Correct a claim**, **Rename**,
+**Keep out**. "Keep out" opens the exclusion choices from E2 with the reach
+explained in one line each.
+
+---
+
+## 7. Screens per milestone
+
+| Milestone | Screens |
+|---|---|
+| U1 | Tokens, type, icons, the new mark; a component sheet (tile states, buttons, claim rows, timeline) |
+| U2 | Shell, network rail, mosaic floor, list view |
+| U3 | Device ledger |
+| U4 | Changes view and the top-bar sentence |
+| U5 | Exclusions and accepted findings: list, create, expire, and the "kept out" marks wherever an exclusion takes effect |
+| U6 | Sources and coverage (dead probes, what the install cannot see, collector health); corrections |
+| U7 | Settings, users, API tokens, backup and restore, first-run setup |
+| U8 | Keyboard paths through every screen, focus order, screen-reader names for tiles, phone width, both themes, color-vision check |
+
+---
+
+## 8. Rules for the interface
+
+- One bold thing per screen: the mosaic, or the device's name. Everything around
+  it is quiet.
+- No summary cards, donut charts or gauges. A number appears in a sentence or a
+  column, next to what it counts.
+- No all-caps labels, no labels above content that restate it, no `→` on links.
+- Sentence case everywhere. Buttons say what happens; the confirmation uses the
+  same verb.
+- Errors say what happened and what to do. Empty states invite the next action.
+- Motion only in answer to an action (a ledger opening, a tile being selected),
+  and none with reduced motion set.
+- The shipped UI loads nothing from other origins; fonts and icons are bundled
+  (the CSP forbids anything else).

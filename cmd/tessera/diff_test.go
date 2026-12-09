@@ -282,6 +282,22 @@ func TestDiffErrorsExitTwo(t *testing.T) {
 	}
 	assertUntouched(t, notTessera, before)
 
+	// -config problems are errors on a database that would otherwise diff
+	// cleanly: an empty value is not "none", and a typo in an explicit path is
+	// not a permissions problem.
+	good, gs := newDiffDB(t)
+	gs.closeDB()
+	if code, _, err := runDiff(t, "-db", good, "-config", ""); code != diffError || err == nil || !strings.Contains(err.Error(), "-config is empty") {
+		t.Errorf("empty -config: exit %d, err %v, want 2 and an empty-value error", code, err)
+	}
+	code, _, err := runDiff(t, "-db", good, "-config", filepath.Join(dir, "absent.yaml"))
+	if code != diffError {
+		t.Errorf("missing explicit -config: exit %d, want 2", code)
+	}
+	if err == nil || strings.Contains(err.Error(), "run as a user") || !strings.Contains(err.Error(), "check the path") {
+		t.Errorf("missing explicit -config: %v, want a check-the-path hint", err)
+	}
+
 	// Through the dispatcher, the status reaches the process.
 	var st exitStatus
 	err = run([]string{"diff", "-db", filepath.Join(dir, "absent.db")})

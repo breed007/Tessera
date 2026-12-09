@@ -103,6 +103,9 @@ func (r *Registry) Refresh(ctx context.Context, arp map[string]string) error {
 }
 
 func (r *Registry) rebuild(ctx context.Context, resolve bool, arp map[string]string) error {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if arp != nil {
@@ -287,6 +290,9 @@ func (r *Registry) ProbeExclusion(ip netip.Addr) (entity.Exclusion, bool) {
 // Addresses returns what a MAC or FQDN exclusion currently resolves to, for
 // display. Nil for IP and CIDR targets.
 func (r *Registry) Addresses(id int64) []string {
+	if r == nil {
+		return nil
+	}
 	for _, ru := range r.view.Load().rules {
 		if ru.ex.ID != id || ru.addrs == nil {
 			continue

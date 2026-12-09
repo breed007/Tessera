@@ -390,3 +390,16 @@ func TestApplyClearsStaleIgnored(t *testing.T) {
 		t.Error("a host with no exclusion stayed ignored")
 	}
 }
+
+// A nil registry (a server built without a store) excludes nothing and never
+// panics, whichever method is called.
+func TestNilRegistryIsInert(t *testing.T) {
+	var r *Registry
+	if r.Blocked(ip("192.0.2.1")) || r.Addresses(1) != nil || r.Load(context.Background()) != nil || r.Refresh(context.Background(), nil) != nil {
+		t.Error("a nil registry did something")
+	}
+	snap := snapshotForApply()
+	if v := r.View(snap, false); len(v.Hosts) != len(snap.Hosts) {
+		t.Error("a nil registry hid hosts")
+	}
+}

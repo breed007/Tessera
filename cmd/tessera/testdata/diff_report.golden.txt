@@ -1,0 +1,29 @@
+tessera diff: stored entities vs this build's replay of 10 observations (clock pinned to 2026-03-01T12:00:12Z)
+hosts: 4 before, 4 after
+1 changed, 1 re-keyed, 1 appeared, 1 disappeared
+
+== changed (1) ==
+
+mac:00:00:5e:00:53:11
+  device_class: "printer" (inferred: port:printing) -> "server" (manual)
+  display_name: "" -> "front-office-printer"
+  confidence:   45 -> 100
+
+== re-keyed (1) ==
+
+ip:192.0.2.14 -> mac:00:00:5e:00:53:14  (same address 192.0.2.14)
+  no field changes
+
+== appeared (1) ==
+
+mac:00:00:5e:00:53:15
+  device_class: "printer" (inferred: port:printing)
+  os:           ""
+  confidence:   45
+
+== disappeared (1) ==
+
+mac:00:00:5e:00:53:13
+  device_class: "computer" (inferred: port:ssh)
+  os:           "Linux / Unix" (inferred: port:ssh)
+  confidence:   30

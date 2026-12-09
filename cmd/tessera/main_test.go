@@ -29,7 +29,7 @@ func captureStderr(t *testing.T, fn func()) string {
 // -h prints usage and succeeds, for every subcommand. Through 1.1.2 each one
 // returned flag.ErrHelp and the process exited 1.
 func TestHelpExitsZero(t *testing.T) {
-	for _, cmd := range []string{"run", "migrate", "demo", "fixture", "export", "setup"} {
+	for _, cmd := range []string{"run", "migrate", "demo", "fixture", "export", "setup", "diff"} {
 		var err error
 		out := captureStderr(t, func() { err = run([]string{cmd, "-h"}) })
 		if err != nil {

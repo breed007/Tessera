@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "baseline": "stored",
+  "not_compared": [],
+  "now": "2026-03-01T12:00:12Z",
+  "observations": 10,
+  "hosts_before": 4,
+  "hosts_after": 4,
+  "summary": {
+    "changed": 1,
+    "rekeyed": 1,
+    "appeared": 1,
+    "disappeared": 1
+  },
+  "changed": [
+    {
+      "key": "mac:00:00:5e:00:53:11",
+      "changes": [
+        {
+          "field": "device_class",
+          "old": "printer",
+          "new": "server",
+          "old_by": "inferred",
+          "new_by": "manual",
+          "old_rules": [
+            "port:printing"
+          ]
+        },
+        {
+          "field": "display_name",
+          "old": "",
+          "new": "front-office-printer"
+        },
+        {
+          "field": "confidence",
+          "old": "45",
+          "new": "100"
+        }
+      ]
+    }
+  ],
+  "rekeyed": [
+    {
+      "old_key": "ip:192.0.2.14",
+      "new_key": "mac:00:00:5e:00:53:14",
+      "matched_by": "address",
+      "match": "192.0.2.14",
+      "changes": []
+    }
+  ],
+  "appeared": [
+    {
+      "key": "mac:00:00:5e:00:53:15",
+      "display_name": "",
+      "device_class": "printer",
+      "device_class_by": "inferred",
+      "device_class_rules": [
+        "port:printing"
+      ],
+      "os": "",
+      "os_by": "",
+      "os_rules": [],
+      "os_version": "",
+      "model": "",
+      "confidence": 45,
+      "macs": [
+        "00:00:5e:00:53:15"
+      ],
+      "addresses": [
+        "192.0.2.15"
+      ]
+    }
+  ],
+  "disappeared": [
+    {
+      "key": "mac:00:00:5e:00:53:13",
+      "display_name": "",
+      "device_class": "computer",
+      "device_class_by": "inferred",
+      "device_class_rules": [
+        "port:ssh"
+      ],
+      "os": "Linux / Unix",
+      "os_by": "inferred",
+      "os_rules": [
+        "port:ssh"
+      ],
+      "os_version": "",
+      "model": "",
+      "confidence": 30,
+      "macs": [
+        "00:00:5e:00:53:13"
+      ],
+      "addresses": [
+        "192.0.2.13"
+      ]
+    }
+  ]
+}

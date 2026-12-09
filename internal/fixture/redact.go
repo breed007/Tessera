@@ -73,8 +73,9 @@ type Redactor struct {
 }
 
 type scrubRule struct {
-	orig string // lower-cased
-	repl string
+	orig  string // lower-cased
+	repl  string
+	vocab bool // a device-class word: matched only with a domain after it
 }
 
 func NewRedactor() *Redactor {
@@ -384,10 +385,11 @@ func atWordEnd(s string, j int) bool {
 // "host-1.smith.example", because the domain is often the family name.
 func (r *Redactor) matchKnownHost(s string, i int) (string, int, bool) {
 	for _, h := range r.scrub {
-		j := i + len(h.orig)
-		if j > len(s) || !strings.EqualFold(s[i:j], h.orig) || !atWordEnd(s, j) {
+		j, ok := foldedPrefix(s, i, h.orig)
+		if !ok || !atWordEnd(s, j) {
 			continue
 		}
+		bare := j
 		for j < len(s) && s[j] == '.' {
 			k := j + 1
 			for k < len(s) {
@@ -402,18 +404,50 @@ func (r *Redactor) matchKnownHost(s string, i int) (string, int, bool) {
 			}
 			j = k
 		}
+		if h.vocab && j == bare {
+			continue // the bare word is evidence; only its FQDN is an identifier
+		}
 		return h.repl, j - i, true
 	}
 	return "", 0, false
 }
 
+// foldedPrefix reports whether s, from byte i, starts with key (a lower-cased
+// hostname), comparing rune by rune after lower-casing each rune of s. It
+// returns where the match ends in s.
+//
+// Byte offsets cannot be compared directly: a rune and its lower-case form
+// can differ in length. "İ" (U+0130) is two bytes and lowers to the one-byte
+// "i", so "İSTANBUL-TV" was one byte longer than its key and never matched.
+func foldedPrefix(s string, i int, key string) (int, bool) {
+	j, k := i, 0
+	for k < len(key) {
+		if j >= len(s) {
+			return 0, false
+		}
+		c, size := utf8.DecodeRuneInString(s[j:])
+		low := strings.ToLower(string(c))
+		if !strings.HasPrefix(key[k:], low) {
+			return 0, false
+		}
+		j += size
+		k += len(low)
+	}
+	return j, true
+}
+
 var (
 	ipv6Run     = regexp.MustCompile(`^[0-9A-Fa-f:.]+`)
+	zoneSuffix  = regexp.MustCompile(`^%[0-9A-Za-z_.-]+`)
 	ipv4Token   = regexp.MustCompile(`^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})`)
 	macColon    = regexp.MustCompile(`^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}`)
 	macDotted   = regexp.MustCompile(`^[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}`)
 	macBareHex  = regexp.MustCompile(`^[0-9A-Fa-f]{12}`)
 	digitBefore = regexp.MustCompile(`\d\.$`)
+	// versionBefore is a version word ending right before the quad, with at
+	// most a separator between. Anchored at the end, so it needs no boundary
+	// after the word; the leading class stands in for a word boundary.
+	versionBefore = regexp.MustCompile(`(?i)(?:^|[^\pL\pN_])(?:version|firmware|fw|ver|v|build|release)\s*[:=]?\s*$`)
 )
 
 // matchAddress matches an address-shaped token at s[i:] that was never
@@ -425,10 +459,29 @@ func (r *Redactor) matchAddress(s string, i int) (string, int, bool) {
 
 	// IPv6 first: an IPv4-mapped address ends in a dotted quad that the IPv4
 	// branch would otherwise take on its own.
+	//
+	// The run of address characters can overshoot the address: "fe80::1: down"
+	// ends in a colon, and a sentence can end in a full stop. So the longest
+	// prefix that parses wins, trying the whole run first and then cutting
+	// back at each ':' or '.'. Through the first F2 build a trailing colon
+	// failed the parse and passed the address through whole, and a link-local
+	// address often embeds the interface's MAC.
 	if m := ipv6Run.FindString(rest); strings.Count(m, ":") >= 2 {
-		cand := strings.TrimRight(m, ".")
-		if addr, err := netip.ParseAddr(cand); err == nil && addr.Is6() && atWordEnd(s, i+len(cand)) {
-			return r.ip(cand), len(cand), true
+		for cand := m; strings.Count(cand, ":") >= 2; cand = cand[:len(cand)-1] {
+			if last := cand[len(cand)-1]; last == ':' || last == '.' {
+				continue
+			}
+			addr, err := netip.ParseAddr(cand)
+			if err != nil || !addr.Is6() || !atWordEnd(s, i+len(cand)) {
+				continue
+			}
+			n := len(cand)
+			// A zone ("%eth0") names an interface, which can be named after
+			// a person as easily as a host can. It goes with the address.
+			if z := zoneSuffix.FindString(rest[n:]); z != "" {
+				n += len(z)
+			}
+			return r.ip(cand), n, true
 		}
 	}
 
@@ -436,7 +489,11 @@ func (r *Redactor) matchAddress(s string, i int) (string, int, bool) {
 	// netip.ParseAddr rejects and the old sweep therefore passed through. A
 	// quad that is part of a longer dotted run (an SNMP OID, a version string)
 	// is left alone.
-	if m := ipv4Token.FindStringSubmatch(rest); m != nil && !digitBefore.MatchString(s[:i]) {
+	//
+	// One narrow exception: a quad directly after a version word ("firmware
+	// 1.2.3.4", "version: 2.0.0.1") is a version, and rewriting it destroyed
+	// evidence. Anything less clear-cut is still redacted.
+	if m := ipv4Token.FindStringSubmatch(rest); m != nil && !digitBefore.MatchString(s[:i]) && !versionBefore.MatchString(s[:i]) {
 		end := i + len(m[0])
 		if atWordEnd(s, end) && !(end+1 < len(s) && s[end] == '.' && s[end+1] >= '0' && s[end+1] <= '9') {
 			var oct [4]int
@@ -453,8 +510,14 @@ func (r *Redactor) matchAddress(s string, i int) (string, int, bool) {
 	}
 
 	// MACs: colon or dash separated, Cisco-dotted (aaaa.bbbb.cccc), and bare
-	// 12-hex. A bare 12-digit number is treated as a MAC too; a serial number
-	// or a long counter in a banner is no less identifying.
+	// 12-hex.
+	//
+	// A bare run of 12 DECIMAL digits is ambiguous: a serial number, a
+	// timestamp, or a MAC whose nibbles happen to be decimal (about one in
+	// 280, and several real OUIs are). Treating it as a MAC kept its first six
+	// digits as the "OUI", leaking half a serial. Requiring a hex letter would
+	// leak the decimal MACs instead. So it is redacted, but to a placeholder
+	// that keeps nothing.
 	for _, re := range []*regexp.Regexp{macColon, macDotted, macBareHex} {
 		m := re.FindString(rest)
 		if m == "" || !atWordEnd(s, i+len(m)) {
@@ -462,6 +525,9 @@ func (r *Redactor) matchAddress(s string, i int) (string, int, bool) {
 		}
 		in := m
 		if re == macBareHex {
+			if isNumeric(m) {
+				return r.placeholder(m), len(m), true
+			}
 			in = m[0:2] + ":" + m[2:4] + ":" + m[4:6] + ":" + m[6:8] + ":" + m[8:10] + ":" + m[10:12]
 		}
 		return r.mac(in), len(m), true
@@ -474,19 +540,20 @@ func (r *Redactor) matchAddress(s string, i int) (string, int, bool) {
 // recognizes every address by shape and maps it through the same tables.
 //
 // A hostname that is also a device-class vocabulary word ("printer",
-// "router") is replaced where it is a hostname but not searched for in free
-// text. Rewriting it there corrupted evidence ("router / gateway" became
-// "host-3 / gateway"), and the word identifies nobody.
+// "router") is replaced where it is a hostname, but in free text only as the
+// first label of a dotted name: "NAS.smithfamily.example" is an identifier,
+// while the bare word is evidence. Rewriting the bare word corrupted text
+// ("router / gateway" became "host-3 / gateway") and identified nobody.
 func (r *Redactor) rebuildScrub() {
 	if !r.scrubStale && r.scrub != nil {
 		return
 	}
 	r.scrub = r.scrub[:0]
 	for orig, repl := range r.hosts {
-		if strings.HasPrefix(orig, "?") || vocabulary[orig] {
+		if strings.HasPrefix(orig, "?") {
 			continue // placeholder keys are not real tokens to search for
 		}
-		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl})
+		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocabulary[orig]})
 	}
 	sort.Slice(r.scrub, func(i, j int) bool {
 		if len(r.scrub[i].orig) != len(r.scrub[j].orig) {

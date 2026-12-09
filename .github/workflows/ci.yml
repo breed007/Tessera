@@ -55,10 +55,12 @@ jobs:
       # are not matched here.
       - name: No references to other codebases
         run: |
-          # The bracket in 4[0]4tools is deliberate: it matches the same text
+          # The bracket in 4[0]4 is deliberate: it matches the same text
           # while keeping this file from containing the literal token, so a
           # history scrub cannot rewrite the check that enforces the rule.
-          if git grep -nIiE 'ip.?recon|4[0]4tools|recon[ ]suite' -- . ':!.github/workflows/ci.yml'; then
+          # The optional separators (.?) also catch the spaced and hyphenated
+          # spellings of the same names, which the exact forms let through.
+          if git grep -nIiE 'ip.?recon|4[0]4.?tools|recon.?suite' -- . ':!.github/workflows/ci.yml'; then
             echo "::error::Tessera's source does not reference other projects. State the fact and the measurement instead — see CONTRIBUTING.md."
             exit 1
           fi

@@ -340,6 +340,12 @@ logs.
   the measurement is complete without it. Technical citations a reader *can*
   follow — RFCs, vendor specifications, upstream projects — are encouraged.
   Enforced by CI.
+  **Clean room:** detections, identifiers and naming rules are written from
+  public specifications and from Tessera's own measurements, and those
+  measurements are recorded as fixtures. Nothing is ported from, quoted from or
+  attributed to another product, including the maintainer's own. The fixture is
+  what makes a rule reviewable; a rule with no public source and no fixture
+  behind it has no evidence a reviewer can check.
 - **RBAC:** three roles — `admin` (everything, including settings and
   credentials), `operator` (curation only), `viewer` (read-only). Curation writes
   are audited.

@@ -1,0 +1,204 @@
+package exclusion
+
+import (
+	"net/netip"
+	"strings"
+
+	"github.com/breed007/Tessera/internal/entity"
+)
+
+// rank orders reaches so the widest one wins when several exclusions cover a
+// host.
+func rank(r entity.Reach) int {
+	switch r {
+	case entity.ReachHidden:
+		return 3
+	case entity.ReachNoAlert:
+		return 2
+	case entity.ReachNoProbe:
+		return 1
+	}
+	return 0
+}
+
+// Apply marks every host in snap that an exclusion in effect covers: it sets
+// Host.Exclusion, and Host.Ignored when the reach keeps the host out of alerts
+// and review. Ignored is computed here and nowhere else, so deleting the
+// exclusion is all it takes to bring a device back.
+//
+// A host is covered when any of its interfaces matches a MAC target, or any of
+// its current addresses falls under an IP, CIDR or FQDN target.
+func (r *Registry) Apply(snap *entity.Snapshot) {
+	if r == nil || snap == nil {
+		return
+	}
+	now := r.now()
+	var rules []*rule
+	for _, ru := range r.view.Load().rules {
+		if ru.ex.InEffect(now) {
+			rules = append(rules, ru)
+		}
+	}
+	macs := map[int64][]string{}
+	for _, i := range snap.Interfaces {
+		macs[i.HostID] = append(macs[i.HostID], i.MAC)
+	}
+	ips := map[int64][]netip.Addr{}
+	for _, a := range snap.Addresses {
+		if a.HostID == nil || a.State == entity.StateFree {
+			continue
+		}
+		if ip, err := netip.ParseAddr(a.IP); err == nil {
+			ips[*a.HostID] = append(ips[*a.HostID], ip.Unmap())
+		}
+	}
+	for i := range snap.Hosts {
+		h := &snap.Hosts[i]
+		h.Exclusion, h.Ignored = nil, false
+		if len(rules) == 0 {
+			continue
+		}
+		hostMACs, hostIPs := macs[h.ID], ips[h.ID]
+		// The stable id names the host's identity even when the entity layer
+		// has no interface or address row for it yet.
+		if v, ok := strings.CutPrefix(h.StableID, "mac:"); ok {
+			hostMACs = append(hostMACs, v)
+		} else if v, ok := strings.CutPrefix(h.StableID, "ip:"); ok {
+			if ip, err := netip.ParseAddr(v); err == nil {
+				hostIPs = append(hostIPs, ip.Unmap())
+			}
+		}
+		var best *rule
+		for _, ru := range rules {
+			if !ru.coversHost(hostMACs, hostIPs) {
+				continue
+			}
+			if best == nil || rank(ru.ex.Reach) > rank(best.ex.Reach) {
+				best = ru
+			}
+		}
+		if best != nil {
+			h.Exclusion = &entity.ExclusionMark{
+				ID: best.ex.ID, Target: best.ex.Target, Reach: best.ex.Reach,
+				Reason: best.ex.Reason, Origin: best.ex.Origin,
+			}
+			h.Ignored = best.ex.Reach.NoAlert()
+		}
+	}
+}
+
+func (ru *rule) coversHost(macs []string, ips []netip.Addr) bool {
+	if ru.ex.Kind == entity.TargetMAC {
+		for _, m := range macs {
+			if strings.EqualFold(m, ru.mac) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ip := range ips {
+		if ru.matchIP(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// Hide returns snap without the hosts a hidden exclusion covers, and without
+// everything attached to them: interfaces, addresses, services, topology and
+// the conflicts about their subjects. Addresses with no host that fall under a
+// hidden target go too. Call it after Apply.
+func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
+	if r == nil {
+		return snap
+	}
+	hidden := map[int64]bool{}
+	for _, h := range snap.Hosts {
+		if h.Exclusion != nil && h.Exclusion.Reach.Hidden() {
+			hidden[h.ID] = true
+		}
+	}
+	now := r.now()
+	var hiddenRules []*rule
+	for _, ru := range r.view.Load().rules {
+		if ru.ex.Reach.Hidden() && ru.ex.InEffect(now) {
+			hiddenRules = append(hiddenRules, ru)
+		}
+	}
+	if len(hidden) == 0 && len(hiddenRules) == 0 {
+		return snap
+	}
+	addrHidden := func(a entity.Address) bool {
+		if a.HostID != nil && hidden[*a.HostID] {
+			return true
+		}
+		ip, err := netip.ParseAddr(a.IP)
+		if err != nil {
+			return false
+		}
+		ip = ip.Unmap()
+		for _, ru := range hiddenRules {
+			if ru.matchIP(ip) || (ru.ex.Kind == entity.TargetMAC && strings.EqualFold(a.MAC, ru.mac)) {
+				return true
+			}
+		}
+		return false
+	}
+	subjects := map[string]bool{}
+	out := entity.Snapshot{Subnets: snap.Subnets}
+	for _, h := range snap.Hosts {
+		if hidden[h.ID] {
+			if v, ok := strings.CutPrefix(h.StableID, "mac:"); ok {
+				subjects[v] = true
+			} else if v, ok := strings.CutPrefix(h.StableID, "ip:"); ok {
+				subjects[v] = true
+			}
+			subjects[h.StableID] = true
+			continue
+		}
+		out.Hosts = append(out.Hosts, h)
+	}
+	for _, i := range snap.Interfaces {
+		if hidden[i.HostID] {
+			subjects[i.MAC] = true
+			continue
+		}
+		out.Interfaces = append(out.Interfaces, i)
+	}
+	for _, a := range snap.Addresses {
+		if addrHidden(a) {
+			subjects[a.IP] = true
+			continue
+		}
+		out.Addresses = append(out.Addresses, a)
+	}
+	for _, s := range snap.Services {
+		if s.HostID != nil && hidden[*s.HostID] {
+			continue
+		}
+		out.Services = append(out.Services, s)
+	}
+	for _, t := range snap.Topology {
+		if hidden[t.HostID] {
+			continue
+		}
+		out.Topology = append(out.Topology, t)
+	}
+	for _, c := range snap.Conflicts {
+		if subjects[c.Subject] {
+			continue
+		}
+		out.Conflicts = append(out.Conflicts, c)
+	}
+	return out
+}
+
+// View returns snap with exclusions applied, and with hidden devices removed
+// unless includeHidden is set.
+func (r *Registry) View(snap entity.Snapshot, includeHidden bool) entity.Snapshot {
+	r.Apply(&snap)
+	if includeHidden {
+		return snap
+	}
+	return r.Hide(snap)
+}

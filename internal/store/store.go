@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
@@ -158,6 +159,23 @@ type EventStore interface {
 	PruneEvents(ctx context.Context, keep int) (removed int64, err error)
 }
 
+// ErrNotFound is returned when a keyed row does not exist.
+var ErrNotFound = errors.New("store: not found")
+
+// ExclusionStore persists exclusions (2.0 E2): what the prober must not touch,
+// what must not alert, and what is hidden. Workflow state, kept outside the
+// log and applied at the time of use.
+type ExclusionStore interface {
+	ListExclusions(ctx context.Context) ([]entity.Exclusion, error)
+	GetExclusion(ctx context.Context, id int64) (entity.Exclusion, error)
+	AddExclusion(ctx context.Context, e entity.Exclusion) (int64, error)
+	DeleteExclusion(ctx context.Context, id int64) error
+	ApproveExclusion(ctx context.Context, id int64, by string, at time.Time) error
+	// SetExclusionResolved records the addresses an FQDN target resolved to,
+	// so a restart with DNS down still excludes them.
+	SetExclusionResolved(ctx context.Context, id int64, addrs []string, at time.Time) error
+}
+
 // Store is the full persistence surface handed to the app at startup.
 type Store interface {
 	ObservationLog
@@ -169,6 +187,7 @@ type Store interface {
 	MergeStore
 	PrecedenceStore
 	EventStore
+	ExclusionStore
 	// Backup writes a consistent snapshot of the database to destPath.
 	Backup(ctx context.Context, destPath string) error
 	Migrate(ctx context.Context) error

@@ -56,8 +56,9 @@ func probeTCP(ctx context.Context, ip string, port int, connectTimeout, bannerTi
 func grabBanner(conn net.Conn, port int, timeout time.Duration) string {
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if httpPorts[port] {
-		// A minimal HEAD request; we only want the response's first lines.
+		// A minimal HEAD request; only the response headers come back.
 		_, _ = conn.Write([]byte("HEAD / HTTP/1.0\r\nHost: tessera.local\r\n\r\n"))
+		return httpBanner(readHeaders(conn))
 	}
 	buf := make([]byte, 512)
 	n, _ := conn.Read(buf)
@@ -65,6 +66,64 @@ func grabBanner(conn net.Conn, port int, timeout time.Duration) string {
 		return ""
 	}
 	return sanitizeBanner(buf[:n])
+}
+
+// maxHTTPHeaderBytes caps how much of a HEAD response is read. The Server header
+// normally sits in the first few hundred bytes; a device that sends kilobytes of
+// cookies and policy headers first does not get to make the prober buffer them.
+const maxHTTPHeaderBytes = 4096
+
+// readHeaders reads until the blank line that ends an HTTP header block, the
+// cap, or the deadline, whichever comes first. One Read is not enough: a server
+// may write the status line and the headers in separate segments.
+func readHeaders(conn net.Conn) []byte {
+	var out []byte
+	buf := make([]byte, 1024)
+	for len(out) < maxHTTPHeaderBytes {
+		n, err := conn.Read(buf)
+		out = append(out, buf[:n]...)
+		if strings.Contains(string(out), "\r\n\r\n") || strings.Contains(string(out), "\n\n") || err != nil {
+			break
+		}
+	}
+	if len(out) > maxHTTPHeaderBytes {
+		out = out[:maxHTTPHeaderBytes]
+	}
+	return out
+}
+
+// httpBanner reduces an HTTP response to its Server header.
+//
+// The status line ("HTTP/1.1 200 OK") says nothing about what answered, so a
+// banner built from it could never satisfy a banner rule: through 1.1.2 the
+// IIS, OpenWrt, RouterOS and Darwin rules had no input they could match. The
+// Server header is where a web server names itself (RFC 9110 §10.2.4).
+//
+// A response with no Server header yields no banner. A response that is not
+// HTTP at all (something else listening on 8000) keeps the old behavior: its
+// first line, which is whatever that service volunteered.
+func httpBanner(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	if !strings.HasPrefix(string(raw), "HTTP/") {
+		return sanitizeBanner(raw)
+	}
+	head := string(raw)
+	if i := strings.Index(head, "\r\n\r\n"); i >= 0 {
+		head = head[:i]
+	} else if i := strings.Index(head, "\n\n"); i >= 0 {
+		head = head[:i]
+	}
+	lines := strings.Split(head, "\n")
+	for _, line := range lines[1:] { // lines[0] is the status line
+		name, value, ok := strings.Cut(line, ":")
+		if !ok || !strings.EqualFold(strings.TrimSpace(name), "server") {
+			continue
+		}
+		return sanitizeBanner([]byte(strings.TrimSpace(value)))
+	}
+	return ""
 }
 
 // sanitizeBanner extracts the first non-empty line, keeps only printable ASCII,

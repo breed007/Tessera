@@ -17,7 +17,7 @@
     { "name": "changes", "description": "Change history for incremental sync" },
     { "name": "metrics", "description": "Counts, trends, Prometheus, system health" },
     { "name": "account", "description": "The caller's identity and interface preferences" },
-    { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list" }
+    { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list. Exclusions govern discovery probes, not integrations: configured endpoints (UniFi controller, Proxmox hosts, DNS server, Fingerbank, webhooks) are contacted even if an exclusion covers their address." }
   ],
   "paths": {
     "/me": {
@@ -179,6 +179,10 @@
           "exclusion": {
             "type": "object", "description": "The exclusion in effect for this host (the widest reach when several apply). Absent when none does. `ignored` is true when its reach is no-alert or hidden.",
             "properties": { "id": { "type": "integer" }, "target": { "type": "string" }, "reach": { "$ref": "#/components/schemas/Reach" }, "reason": { "type": "string" }, "origin": { "$ref": "#/components/schemas/Origin" } }
+          },
+          "exclusions": {
+            "type": "array", "description": "Every exclusion in effect for this host, widest reach first; `exclusion` is the first. Absent when none applies.",
+            "items": { "type": "object", "properties": { "id": { "type": "integer" }, "target": { "type": "string" }, "reach": { "$ref": "#/components/schemas/Reach" }, "reason": { "type": "string" }, "origin": { "$ref": "#/components/schemas/Origin" } } }
           }
         }
       },

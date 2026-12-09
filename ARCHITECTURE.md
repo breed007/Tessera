@@ -240,17 +240,29 @@ reaches the network through one seam (`sender` in `collector/active`), which ask
 the exclusion registry before each dial, datagram, echo request and PTR lookup.
 An exclusion added mid-sweep therefore stops the next send, not the next sweep,
 and the on-demand rescan, which ignores scope, still honors it. A test parses
-the package and fails if anything outside the seam opens a socket, builds an HTTP
-client or resolves a name. Reverse DNS goes to the resolver rather than the
+the collector packages and fails if anything outside the seam opens a socket,
+writes to one, builds an HTTP client, resolves a name, runs a command or calls a
+raw socket package. Reverse DNS goes to the resolver rather than the
 host, but an excluded address gets no lookup either: "no active work on this
 address" is a rule an operator can check, and a list of which techniques count
 is not.
 
 **Targets that move are re-resolved.** A MAC target excludes every address the
-entity layer and the kernel ARP table currently bind to it. An FQDN is resolved
-at the start of each sweep; a failed or empty answer keeps the previous
-addresses and logs a warning, and the last good answer is stored so a restart
-with DNS down still excludes it. Neither ever falls back to excluding nothing.
+entity layer (in any state, freed included) and the kernel ARP table bind to
+it. When the device is seen nowhere, its last-known addresses stay excluded;
+they are stored, so a restart keeps them. An FQDN is resolved at the start of
+each sweep; a failed or empty answer keeps the previous addresses and logs a
+warning, and the last good answer is stored so a restart with DNS down still
+excludes it. Neither ever falls back to excluding nothing: over-excluding is the
+safe direction. The on-demand rescan also refuses any device an exclusion with
+`no-probe` covers, whatever its current addresses.
+
+**Exclusions govern discovery probes, not integrations.** Endpoints the
+operator configured by name (the UniFi controller, Proxmox hypervisors, the DNS
+server, Fingerbank, alert webhooks) are contacted even if an exclusion covers
+their address: configuring one is an explicit instruction to talk to it. The
+seam test scans every collector package and exempts only those clients, by
+package, with the reason written next to the list.
 
 **Origins.** `operator` exclusions come from the API and UI. `controller`
 exclusions (a declared honeypot, E3) cannot be deleted through the API, since

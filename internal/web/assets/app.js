@@ -720,11 +720,25 @@ const iconStyle = (url, fill) => `--i:url('${esc(url)}');background-color:${fill
 // exclMark shows that an exclusion applies to a device, and why. The reason is
 // the operator's own words, so it goes in the tooltip and the detail page.
 const REACH_LABEL = { "no-probe": "not probed", "no-alert": "no alerts", hidden: "hidden" };
+// Every exclusion that applies, widest first (falls back to the single mark
+// from an older server).
+function exclList(h) {
+  if (!h) return [];
+  if (h.exclusions && h.exclusions.length) return h.exclusions;
+  return h.exclusion ? [h.exclusion] : [];
+}
+// The reaches in effect: hidden implies the other two, which are independent.
+function exclReaches(list) {
+  const set = new Set(list.map(x => x.reach));
+  if (set.has("hidden")) return ["hidden"];
+  return ["no-probe", "no-alert"].filter(r => set.has(r));
+}
 function exclMark(h) {
-  const x = h && h.exclusion;
-  if (!x) return "";
-  const why = `Excluded (${x.reach}) by ${x.target}${x.reason ? ": " + x.reason : ""}`;
-  return ` <span class="pill excl" title="${esc(why)}">excluded · ${esc(REACH_LABEL[x.reach] || x.reach)}</span>`;
+  const list = exclList(h);
+  if (!list.length) return "";
+  const why = list.map(x => `Excluded (${x.reach}) by ${x.target}${x.reason ? ": " + x.reason : ""}`).join("\n");
+  const label = exclReaches(list).map(r => REACH_LABEL[r] || r).join(", ");
+  return ` <span class="pill excl" title="${esc(why)}">excluded · ${esc(label)}</span>`;
 }
 
 function confLevel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
@@ -1394,7 +1408,7 @@ async function openHost(id) {
       ${h.firmware ? `<dt>Firmware</dt><dd class="mono">${esc(h.firmware)}</dd>` : ""}
       ${(h.tags || []).length ? `<dt>Tags</dt><dd><div class="tags">${tagChips(h.tags, false)}</div></dd>` : ""}
       <dt>Expected</dt><dd>${expectedPill(h.is_expected)}</dd>
-      ${h.exclusion ? `<dt>Excluded</dt><dd><span class="mono">${esc(h.exclusion.reach)}</span> by <span class="mono">${esc(h.exclusion.target)}</span>${h.exclusion.reason ? " · " + esc(h.exclusion.reason) : ""} <span class="muted-note">(${esc(h.exclusion.origin)})</span></dd>` : ""}
+      ${exclList(h).map(x => `<dt>Excluded</dt><dd><span class="mono">${esc(x.reach)}</span> by <span class="mono">${esc(x.target)}</span>${x.reason ? " · " + esc(x.reason) : ""} <span class="muted-note">(${esc(x.origin)})</span></dd>`).join("")}
       <dt>First seen</dt><dd>${fmtTime(h.first_seen)}</dd>
       <dt>Last seen</dt><dd>${fmtTime(h.last_seen)}</dd>
       <dt>Notes</dt><dd>${esc(h.notes || "—")}</dd>

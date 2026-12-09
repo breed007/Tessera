@@ -235,6 +235,16 @@ excluding the addresses it last resolved to and logs a warning. A range wider
 than a /16 needs `confirm_broad: true`. Accepting a security finding is still
 done separately, on the Security page.
 
+Exclusions govern discovery probes, not integrations: the endpoints you
+configure (the UniFi controller, Proxmox hosts, the DNS server, Fingerbank,
+webhooks) are contacted even if an exclusion covers their address.
+
+**Downgrading.** Version 1.1.2 knows only the *Ignored* flag. Going back to it
+keeps the devices that were ignored before the upgrade, but every exclusion
+made since is lost: `no-probe` and `hidden` devices are probed and listed again,
+and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
+pointing 1.1.2 at a 2.0 database.
+
 ### Enabling the passive sensor
 
 The packaged binaries are pure-Go and have no capture support. To run the passive

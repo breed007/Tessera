@@ -39,7 +39,7 @@
     "/host": {
       "get": {
         "tags": ["inventory"], "summary": "One host with everything attached (interfaces, addresses, services, topology, provenance, availability, issue counts)",
-        "parameters": [{ "name": "id", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Stable id, e.g. mac:aa:bb:cc:00:00:01 or ip:10.0.0.5" }],
+        "parameters": [{ "name": "id", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Stable id: mac:00:00:5e:00:53:01 for a host with a MAC; for one without, an identifier it publishes (udn:…, hap:…, sshfp:SHA256:…, tlsfp:…) or, failing that, ip:192.0.2.5. URL-encode it: an sshfp: key can contain + and /." }],
         "responses": { "200": { "description": "Host detail", "content": { "application/json": { "schema": { "type": "object" } } } }, "404": { "description": "Unknown host" } }
       }
     },

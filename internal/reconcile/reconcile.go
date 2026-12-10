@@ -82,6 +82,7 @@ type Stats struct {
 	Interfaces   int
 	Addresses    int
 	Conflicts    int
+	SharedIDs    int // device identifiers seen on two devices, keying nothing (E4)
 }
 
 // Rebuild replays the entire log from empty and atomically replaces the entity
@@ -108,13 +109,15 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 		Interfaces:   len(snap.Interfaces),
 		Addresses:    len(snap.Addresses),
 		Conflicts:    len(snap.Conflicts),
+		SharedIDs:    len(snap.SharedDeviceIDs),
 	}
 	r.log.Info("reconcile rebuild complete",
 		"observations", stats.Observations,
 		"hosts", stats.Hosts,
 		"interfaces", stats.Interfaces,
 		"addresses", stats.Addresses,
-		"conflicts", stats.Conflicts)
+		"conflicts", stats.Conflicts,
+		"shared_device_ids", stats.SharedIDs)
 	return stats, nil
 }
 
@@ -140,8 +143,9 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
 	if err != nil {
 		return entity.Snapshot{}, err
 	}
+	rawMerges := make(map[string]string, len(merges))
 	for _, m := range merges {
-		eng.merges[m.Secondary] = m.Primary
+		rawMerges[m.Secondary] = m.Primary
 	}
 	// Source-precedence policy (attribute → preferred source).
 	prec, err := r.store.ListPrecedence(ctx)
@@ -167,13 +171,18 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
 		}
 	}
 
-	// Pass 1: ip_binding ownership.
+	// Pass 1: ip_binding ownership and device identifier sightings.
 	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
 		eng.observeBinding(obs)
+		eng.observeDeviceID(obs)
 		return nil
 	}); err != nil {
 		return entity.Snapshot{}, err
 	}
+	// Between the passes: which identifiers key which addresses (E4), then
+	// the operator's merge links expressed in the keys hosts will carry.
+	eng.resolveIdentities()
+	eng.translateMerges(rawMerges)
 	// Pass 2: fold all observations.
 	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
 		eng.apply(obs)
@@ -184,6 +193,7 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
 
 	snap, conflicts := eng.snapshot()
 	snap.Conflicts = toConflicts(conflicts)
+	snap.SharedDeviceIDs = eng.sharedIDs()
 	return snap, nil
 }
 

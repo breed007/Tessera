@@ -1,0 +1,498 @@
+package reconcile
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/breed007/Tessera/internal/netid"
+	"github.com/breed007/Tessera/internal/observation"
+)
+
+// Identity without a MAC (2.0 E4).
+//
+// A MAC is the primary identity and nothing here changes that: an address with
+// a current owner MAC folds into that MAC's host, exactly as before. What this
+// adds is an answer for the address that has no owner, which used to become a
+// provisional "ip:" host and a new device every time it moved. Such an address
+// is keyed on an identifier the device published itself (device_id
+// observations: a UPnP UDN, a HomeKit device id, an SSH host key or a
+// self-signed certificate fingerprint).
+//
+// The rules, all decided from the log alone so a replay is deterministic:
+//
+//  1. Sightings. Every device_id observation is a sighting of an identifier on
+//     an address at a time. Per (identifier, address) the sightings split into
+//     episodes wherever the identifier went unseen there for longer than
+//     StaleAfter, the same horizon at which an address goes stale.
+//
+//  2. Shared. An identifier seen on two addresses at once identifies nothing.
+//     "At once" means two episodes, on different addresses, that overlap once
+//     each is widened by coWindow. A device that moves is seen on the old
+//     address and then the new one, never both, so it keeps its identity; a
+//     cloned VM answers on both every sweep, so its copied host key is shared
+//     from the sweep that sees both. An identifier also identifies nothing when
+//     it was seen while two different MACs held its addresses. Shared is
+//     permanent: the log is append-only, and a value that has been on two
+//     devices can never again prove which one it means.
+//
+//  3. Same device. Two identifiers seen on one address at once belong to one
+//     device, and are joined, so a device that sometimes misses one probe keeps
+//     one key. A medium identifier (host key, certificate) never joins two
+//     groups that each already hold a different high one (UDN, HomeKit id):
+//     the weaker evidence does not overrule the stronger.
+//
+//  4. Anchor. A group whose identifier was seen on an address while a MAC held
+//     it is that MAC's device. Its addresses with no owner fold into the MAC
+//     host, which is how a host that later gains a MAC is re-keyed to it. A
+//     group anchored to two MACs is ambiguous and keys nothing.
+//
+//  5. Key. An address with no owner takes the key of the group of the
+//     strongest identifier seen in its most recent pass: the group's anchor
+//     MAC, or the group's strongest identifier (kind precedence, then lexical
+//     order). Failing that it stays "ip:".
+//
+// Annotations and merges follow the key. An annotation made on an identifier
+// key is recorded against that key (a "host" subject), and an operator merge
+// can name one; both are resolved through alias, so when the key changes (the
+// host gained a stronger identifier or a MAC) they land on the new key. An
+// "ip:" key named by an older merge follows its address's identity in the same
+// way.
+
+// coWindow is how close two sightings must be to count as "at once". One pass
+// over a host puts every probe within seconds of the next, and the shortest
+// sweep interval is minutes, so ten minutes separates "the same pass" from "the
+// next one" with room on both sides. An on-demand rescan inside the window of
+// a sweep, right after a device moved, is the one case it misreads, and it
+// misreads it safely (shared: no link, never a wrong one).
+const coWindow = 10 * time.Minute
+
+type episode struct{ first, last time.Time }
+
+func (a episode) overlaps(b episode, slack time.Duration) bool {
+	return !a.first.After(b.last.Add(slack)) && !b.first.After(a.last.Add(slack))
+}
+
+type idGroup struct {
+	key       string
+	anchor    string // owner MAC, if anchored
+	ambiguous bool
+}
+
+// identities is the engine's identifier state: sightings from pass 1, and the
+// resolution computed between the passes.
+type identities struct {
+	sightings map[string]map[string][]time.Time // id -> ip -> times
+	episodes  map[string]map[string][]episode   // id -> ip -> episodes, time-ordered
+	shared    map[string]bool
+	parent    map[string]string   // union-find over unshared ids
+	highs     map[string][]string // root -> distinct high-tier ids in the group
+	groups    map[string]*idGroup // root -> group
+	ipLatest  map[string][]string // ip -> ids seen in the address's most recent pass
+	ipGroup   map[string]*idGroup // ip -> group keying the address (no-owner or anchored)
+}
+
+func newIdentities() *identities {
+	return &identities{
+		sightings: map[string]map[string][]time.Time{},
+		episodes:  map[string]map[string][]episode{},
+		shared:    map[string]bool{},
+		parent:    map[string]string{},
+		highs:     map[string][]string{},
+		groups:    map[string]*idGroup{},
+		ipLatest:  map[string][]string{},
+		ipGroup:   map[string]*idGroup{},
+	}
+}
+
+// observeDeviceID records a sighting (pass 1).
+func (e *engine) observeDeviceID(obs observation.Observation) {
+	if obs.Attribute != observation.AttrDeviceID {
+		return
+	}
+	if obs.SubjectType != observation.SubjectIPv4 && obs.SubjectType != observation.SubjectIPv6 {
+		return
+	}
+	ip, _, err := netid.NormalizeIP(obs.Subject)
+	if err != nil {
+		return
+	}
+	id, err := observation.NormalizeDeviceID(obs.Value)
+	if err != nil {
+		return
+	}
+	byIP := e.ids.sightings[id]
+	if byIP == nil {
+		byIP = map[string][]time.Time{}
+		e.ids.sightings[id] = byIP
+	}
+	byIP[ip] = append(byIP[ip], obs.ObservedAt)
+}
+
+// resolveIdentities runs between the passes, once ownership is known.
+func (e *engine) resolveIdentities() {
+	ids := e.ids
+	gap := e.params.StaleAfter
+
+	// 1. Episodes.
+	for _, id := range sortedKeys(ids.sightings) {
+		byIP := ids.sightings[id]
+		eps := map[string][]episode{}
+		for ip, ts := range byIP {
+			sort.Slice(ts, func(i, j int) bool { return ts[i].Before(ts[j]) })
+			cur := episode{ts[0], ts[0]}
+			for _, t := range ts[1:] {
+				if t.Sub(cur.last) > gap {
+					eps[ip] = append(eps[ip], cur)
+					cur = episode{t, t}
+					continue
+				}
+				cur.last = t
+			}
+			eps[ip] = append(eps[ip], cur)
+		}
+		ids.episodes[id] = eps
+	}
+
+	// 2. Shared: on two addresses at once, or under two MACs.
+	for id, eps := range ids.episodes {
+		ips := sortedKeys(eps)
+		owners := map[string]bool{}
+		for i, a := range ips {
+			if owner, ok := e.anchorFor(a, eps[a]); ok {
+				owners[owner] = true
+			}
+			for _, b := range ips[i+1:] {
+				if anyOverlap(eps[a], eps[b], coWindow) {
+					ids.shared[id] = true
+				}
+			}
+		}
+		if len(owners) > 1 {
+			ids.shared[id] = true
+		}
+	}
+
+	// 3. Same device: unshared ids seen together on one address. Pairs of two
+	// high ids are joined first, so the guard against medium links sees every
+	// high-high join that the evidence supports, whatever the map order.
+	type pair struct{ a, b string }
+	var strong, weak []pair
+	byIP := map[string][]string{}
+	for id, eps := range ids.episodes {
+		if ids.shared[id] {
+			continue
+		}
+		ids.parent[id] = id
+		if observation.DeviceIDHigh(id) {
+			ids.highs[id] = []string{id}
+		}
+		for ip := range eps {
+			byIP[ip] = append(byIP[ip], id)
+		}
+	}
+	for _, ip := range sortedKeys(byIP) {
+		list := byIP[ip]
+		sort.Strings(list)
+		for i, a := range list {
+			for _, b := range list[i+1:] {
+				if !anyOverlap(ids.episodes[a][ip], ids.episodes[b][ip], coWindow) {
+					continue
+				}
+				if observation.DeviceIDHigh(a) && observation.DeviceIDHigh(b) {
+					strong = append(strong, pair{a, b})
+				} else {
+					weak = append(weak, pair{a, b})
+				}
+			}
+		}
+	}
+	for _, p := range strong {
+		ids.union(p.a, p.b, true)
+	}
+	for _, p := range weak {
+		ids.union(p.a, p.b, false)
+	}
+
+	// 4. Groups: key and anchor.
+	for _, id := range sortedKeys(ids.parent) {
+		root := ids.find(id)
+		g := ids.groups[root]
+		if g == nil {
+			g = &idGroup{}
+			ids.groups[root] = g
+		}
+		if g.key == "" || betterID(id, g.key) {
+			g.key = id
+		}
+		for ip, eps := range ids.episodes[id] {
+			owner, ok := e.anchorFor(ip, eps)
+			if !ok {
+				continue
+			}
+			if g.anchor != "" && g.anchor != owner {
+				g.ambiguous = true
+			}
+			if g.anchor == "" || owner < g.anchor {
+				g.anchor = owner
+			}
+		}
+	}
+
+	// 5. Each address's most recent pass, and the group that keys it.
+	newest := map[string]time.Time{}
+	for _, byIP := range ids.sightings {
+		for ip, ts := range byIP {
+			if last := ts[len(ts)-1]; last.After(newest[ip]) {
+				newest[ip] = last
+			}
+		}
+	}
+	for _, id := range sortedKeys(ids.sightings) {
+		for ip, ts := range ids.sightings[id] {
+			if !ts[len(ts)-1].Before(newest[ip].Add(-coWindow)) {
+				ids.ipLatest[ip] = append(ids.ipLatest[ip], id)
+			}
+		}
+	}
+	// The address takes the group of the strongest identifier it presented,
+	// not the group with the best key: when a medium link was refused, the
+	// address's own UDN must decide which device it is.
+	for ip, latest := range ids.ipLatest {
+		best := ""
+		for _, id := range latest {
+			if ids.groupOf(id) != nil && (best == "" || betterID(id, best)) {
+				best = id
+			}
+		}
+		if best != "" {
+			ids.ipGroup[ip] = ids.groupOf(best)
+		}
+	}
+}
+
+// anchorFor returns the MAC that held ip while the identifier was seen there:
+// the address's current owner, provided that owner's bindings for it overlap
+// one of the episodes. An owner that took the address only after the
+// identifier stopped answering on it is a different device.
+func (e *engine) anchorFor(ip string, eps []episode) (string, bool) {
+	owner, ok := e.currentOwner(ip)
+	if !ok {
+		return "", false
+	}
+	var span episode
+	have := false
+	for _, c := range e.ownerCand[ip].cands {
+		if c.obs.Subject != owner {
+			continue
+		}
+		t := c.obs.ObservedAt
+		if !have {
+			span, have = episode{t, t}, true
+			continue
+		}
+		if t.Before(span.first) {
+			span.first = t
+		}
+		if t.After(span.last) {
+			span.last = t
+		}
+	}
+	if !have {
+		return "", false
+	}
+	for _, ep := range eps {
+		if ep.overlaps(span, coWindow) {
+			return owner, true
+		}
+	}
+	return "", false
+}
+
+func anyOverlap(a, b []episode, slack time.Duration) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if x.overlaps(y, slack) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// betterID orders identifiers by kind precedence, then lexically, so a group's
+// key does not depend on map order. "mac:" (an anchor) outranks every kind.
+func betterID(a, b string) bool {
+	ra, rb := idRank(a), idRank(b)
+	if ra != rb {
+		return ra < rb
+	}
+	return a < b
+}
+
+func idRank(k string) int {
+	if strings.HasPrefix(k, "mac:") {
+		return -1
+	}
+	if r, ok := observation.DeviceIDRank(k); ok {
+		return r
+	}
+	return 1 << 10
+}
+
+func (ids *identities) find(id string) string {
+	for ids.parent[id] != id {
+		ids.parent[id] = ids.parent[ids.parent[id]]
+		id = ids.parent[id]
+	}
+	return id
+}
+
+// union joins the groups of a and b. A medium link is refused when both
+// groups already hold high ids and they differ.
+func (ids *identities) union(a, b string, strong bool) {
+	ra, rb := ids.find(a), ids.find(b)
+	if ra == rb {
+		return
+	}
+	ha, hb := ids.highs[ra], ids.highs[rb]
+	if !strong && len(ha) > 0 && len(hb) > 0 {
+		return
+	}
+	if rb < ra {
+		ra, rb = rb, ra
+		ha, hb = hb, ha
+	}
+	ids.parent[rb] = ra
+	if len(hb) > 0 {
+		ids.highs[ra] = append(ha, hb...)
+	}
+	delete(ids.highs, rb)
+}
+
+// groupOf returns the usable group an identifier belongs to, or nil when it is
+// shared, ambiguous or unknown.
+func (ids *identities) groupOf(id string) *idGroup {
+	if ids.shared[id] {
+		return nil
+	}
+	if _, ok := ids.parent[id]; !ok {
+		return nil
+	}
+	g := ids.groups[ids.find(id)]
+	if g == nil || g.ambiguous {
+		return nil
+	}
+	return g
+}
+
+// groupKey is the key a group gives its hosts: the anchor MAC when it has
+// one, otherwise its strongest identifier.
+func (g *idGroup) groupKey() string {
+	if g.anchor != "" {
+		return "mac:" + g.anchor
+	}
+	return g.key
+}
+
+// ipIdentityKey is the key of an address with no owner MAC, if its device
+// published a usable identifier.
+func (e *engine) ipIdentityKey(ip string) (string, bool) {
+	g := e.ids.ipGroup[ip]
+	if g == nil {
+		return "", false
+	}
+	return g.groupKey(), true
+}
+
+// alias resolves a key named by an annotation or a merge to the key the host
+// carries now. It returns several keys only for a shared identifier: the link
+// it made is undone, and an annotation made on the linked host is kept on
+// every host it was split into, where the operator can see and correct it,
+// rather than dropped.
+func (e *engine) alias(key string) []string {
+	if v, ok := strings.CutPrefix(key, "ip:"); ok {
+		ip, _, err := netid.NormalizeIP(v)
+		if err != nil {
+			return []string{key}
+		}
+		if owner, ok := e.currentOwner(ip); ok {
+			// The address belongs to a MAC now. An old "ip:" key follows it only
+			// when the device's own identifier proves it is the same device.
+			if g := e.ids.ipGroup[ip]; g != nil && g.anchor == owner {
+				return []string{"mac:" + owner}
+			}
+			return []string{key}
+		}
+		if k, ok := e.ipIdentityKey(ip); ok {
+			return []string{k}
+		}
+		return []string{"ip:" + ip}
+	}
+	if !observation.IsDeviceIDKey(key) {
+		return []string{key}
+	}
+	id, _ := observation.NormalizeDeviceID(key)
+	if g := e.ids.groupOf(id); g != nil {
+		return []string{g.groupKey()}
+	}
+	if _, seen := e.ids.sightings[id]; !seen {
+		return []string{id}
+	}
+	// Shared or ambiguous: the hosts its most recent sightings belong to.
+	var out []string
+	seen := map[string]bool{}
+	for _, ip := range sortedKeys(e.ids.sightings[id]) {
+		if !containsString(e.ids.ipLatest[ip], id) {
+			continue
+		}
+		k := e.ipKey(ip)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// translateMerges re-expresses the operator's merge links in current keys.
+// A link whose side no longer names one host (a shared identifier) has no
+// effect until the operator merges again; the stored link is not touched.
+func (e *engine) translateMerges(raw map[string]string) {
+	out := make(map[string]string, len(raw))
+	for _, sec := range sortedKeys(raw) {
+		s, p := e.alias(sec), e.alias(raw[sec])
+		if len(s) != 1 || len(p) != 1 || s[0] == p[0] {
+			continue
+		}
+		out[s[0]] = p[0]
+	}
+	e.merges = out
+}
+
+// ipKey is the uncanonicalized key of an address: its owner MAC, its device's
+// identity, or the provisional "ip:" key.
+func (e *engine) ipKey(ip string) string {
+	if mac, ok := e.currentOwner(ip); ok {
+		return "mac:" + mac
+	}
+	if k, ok := e.ipIdentityKey(ip); ok {
+		return k
+	}
+	return "ip:" + ip
+}
+
+// sharedIDs lists the identifiers marked shared, sorted.
+func (e *engine) sharedIDs() []string {
+	out := sortedKeys(e.ids.shared)
+	return out
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

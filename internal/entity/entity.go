@@ -4,7 +4,10 @@
 // one exception: they are authoritative and survive reconciliation (§3.2).
 package entity
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // AddressState is the lifecycle of an IP binding (§3.2), aged by the reconciler
 // (§3.3): active → stale → free as supporting observations age out; reserved is
@@ -241,6 +244,11 @@ type Snapshot struct {
 	Services   []Service   `json:"services"`
 	Topology   []Topology  `json:"topology"`
 	Conflicts  []Conflict  `json:"conflicts"`
+
+	// SharedDeviceIDs lists the device identifiers the reconciler found on two
+	// devices and so keyed nothing on (2.0 E4). It belongs to a replay and is
+	// not stored with the entity layer; `tessera diff` reports it.
+	SharedDeviceIDs []string `json:"-"`
 }
 
 // SubjectsForHost returns the observation-log subjects that make up a host — its
@@ -263,6 +271,13 @@ func (s Snapshot) SubjectsForHost(hostID int64) []string {
 	for _, a := range s.Addresses {
 		if a.HostID != nil && *a.HostID == hostID {
 			add(a.IP)
+		}
+	}
+	// A host keyed on its own identifier (2.0 E4) carries its annotations
+	// under that key.
+	for _, h := range s.Hosts {
+		if h.ID == hostID && !strings.HasPrefix(h.StableID, "mac:") && !strings.HasPrefix(h.StableID, "ip:") {
+			add(h.StableID)
 		}
 	}
 	return out

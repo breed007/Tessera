@@ -4,7 +4,46 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/breed007/Tessera/internal/observation"
 )
+
+// A device identifier names one device as surely as a MAC (2.0 E4). Redaction
+// replaces it with a valid identifier of the same kind, the same way every
+// time it appears, so the redacted fixture still keys hosts as the original
+// did.
+func TestRedactReplacesDeviceIdentifiers(t *testing.T) {
+	udn := "udn:00000000-0000-4000-8000-0000000000e4"
+	key := observation.SSHFingerprintID([]byte("redaction test key"))
+	f := &Fixture{
+		Name: "device-ids",
+		Observations: []Observation{
+			{Source: "active_ssdp", SubjectType: "ipv4", Subject: "192.0.2.5", Attribute: "device_id", Value: udn, Confidence: 90},
+			{Source: "active_ssh_hostkey", SubjectType: "ipv4", Subject: "192.0.2.5", Attribute: "device_id", Value: key, Confidence: 70},
+			{Source: "manual", SubjectType: "host", Subject: udn, Attribute: "model", Value: "x", Confidence: 100},
+		},
+		Expect: Expect{Hosts: []map[string]string{{"stable_id": udn}}},
+	}
+	NewRedactor().Redact(f)
+	blob, _ := json.Marshal(f)
+	for _, bad := range []string{udn, key} {
+		if strings.Contains(string(blob), bad) {
+			t.Errorf("redacted fixture still contains %q", bad)
+		}
+	}
+	got := []string{f.Observations[0].Value, f.Observations[1].Value, f.Observations[2].Subject, f.Expect.Hosts[0]["stable_id"]}
+	for _, v := range got {
+		if !observation.IsDeviceIDKey(v) {
+			t.Errorf("%q is not a valid device identifier", v)
+		}
+	}
+	if got[0] != got[2] || got[0] != got[3] {
+		t.Errorf("one UDN redacted three ways: %v", got)
+	}
+	if got[0] == got[1] {
+		t.Errorf("two identifiers redacted to one: %v", got)
+	}
+}
 
 // A fixture as it would arrive from a live capture, carrying everything a real
 // network leaks: a real MAC, real addresses across two subnets, a person's

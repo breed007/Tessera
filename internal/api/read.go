@@ -182,7 +182,15 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		detail.Availability = buildAvailability(evs, time.Now().UTC())
 	}
 	if ms, err := s.store.ListMerges(r.Context()); err == nil {
-		detail.MergedFrom = mergedInto(ms, host.StableID)
+		former := map[string]bool{}
+		for _, o := range obs {
+			if o.Attribute == observation.AttrDeviceID {
+				if id, err := observation.NormalizeDeviceID(o.Value); err == nil && id != host.StableID {
+					former[id] = true
+				}
+			}
+		}
+		detail.MergedFrom = mergedInto(ms, host.StableID, former)
 	}
 	detail.SecHigh, detail.SecFindings, detail.OpenConflicts = s.hostIssues(r.Context(), host, detail.Services, snap)
 	writeJSON(w, http.StatusOK, detail)

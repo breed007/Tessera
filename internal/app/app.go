@@ -381,6 +381,7 @@ func activeProbeConfig(cfg config.Config) active.Config {
 		NTLM:            disc.ActiveNTLM,
 		Proxmox:         disc.ActiveProxmox,
 		ESPHome:         disc.ActiveESPHome,
+		Identity:        disc.ActiveIdentity,
 		TCPBehavioral:   disc.TCPBehavioral,
 		ThoroughWake:    disc.ThoroughWake,
 		SNMPCommunities: communities,
@@ -693,6 +694,14 @@ func (a *App) compactLoop(ctx context.Context, interval time.Duration) {
 const compactStartupDelay = 2 * time.Minute
 
 func (a *App) compactOnce(ctx context.Context) {
+	// Compaction deletes repeated sightings, including the ones that prove an
+	// identifier is shared. A rebuild right before it records every shared
+	// identifier in the log first, so none is found between two rebuilds and
+	// lost (2.0 E4). If it fails, compaction waits for the next pass.
+	if _, err := a.recon.Rebuild(ctx); err != nil {
+		a.log.Error("rebuild before log compaction failed; compaction skipped", "err", err)
+		return
+	}
 	if n, err := a.store.CompactLog(ctx); err != nil {
 		a.log.Error("log compaction failed", "err", err)
 	} else if n > 0 {
@@ -794,7 +803,12 @@ func (a *App) pruneDormant(ctx context.Context, days int) {
 		if !seenOnNetwork || !newest.Before(cutoff) {
 			continue // never observed by a collector, or seen recently
 		}
-		if _, err := a.store.ForgetSubjects(ctx, h.StableID, subjects); err != nil {
+		all, err := store.ForgetSubjectsFor(ctx, a.store, snap, h.ID)
+		if err != nil {
+			a.log.Error("auto-prune: forget failed", "stable_id", h.StableID, "err", err)
+			continue
+		}
+		if _, err := a.store.ForgetSubjects(ctx, h.StableID, all); err != nil {
 			a.log.Error("auto-prune: forget failed", "stable_id", h.StableID, "err", err)
 			continue
 		}

@@ -1,20 +1,22 @@
 {
-  "schema": 1,
+  "schema": 2,
   "baseline": "stored",
   "not_compared": [],
-  "now": "2026-03-01T12:00:12Z",
-  "observations": 10,
+  "now": "2026-03-01T13:00:20Z",
+  "observations": 18,
   "thresholds": {
     "stale_after_seconds": 86400,
     "free_after_seconds": 604800,
     "confidence_half_life_seconds": 259200
   },
   "thresholds_from": "built-in defaults",
-  "hosts_before": 4,
-  "hosts_after": 4,
+  "hosts_before": 7,
+  "hosts_after": 7,
   "summary": {
     "changed": 1,
     "rekeyed": 1,
+    "joined": 1,
+    "split": 1,
     "appeared": 1,
     "disappeared": 1
   },
@@ -40,7 +42,7 @@
         {
           "field": "confidence",
           "old": "45",
-          "new": "100"
+          "new": "99"
         }
       ]
     }
@@ -58,6 +60,34 @@
           "new": "00:00:5e:00:53:14"
         }
       ]
+    }
+  ],
+  "joined": [
+    {
+      "new_key": "udn:00000000-0000-4000-8000-000000000021",
+      "old_keys": [
+        "ip:192.0.2.21",
+        "ip:192.0.2.22"
+      ],
+      "match": [
+        "192.0.2.21",
+        "192.0.2.22"
+      ],
+      "identity": "UPnP device UDN"
+    }
+  ],
+  "split": [
+    {
+      "old_key": "sshfp:SHA256:iYi+/FW+55oAaYI+WzFPWbSaKs2p52y9xldV9Oj5GZE",
+      "new_keys": [
+        "ip:192.0.2.23",
+        "ip:192.0.2.24"
+      ],
+      "match": [
+        "192.0.2.23",
+        "192.0.2.24"
+      ],
+      "identity": "SSH host key"
     }
   ],
   "appeared": [
@@ -107,5 +137,8 @@
         "192.0.2.13"
       ]
     }
+  ],
+  "shared_device_ids": [
+    "sshfp:SHA256:iYi+/FW+55oAaYI+WzFPWbSaKs2p52y9xldV9Oj5GZE"
   ]
 }

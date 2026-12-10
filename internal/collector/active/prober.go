@@ -37,6 +37,7 @@ type Config struct {
 	NTLM            bool     // NTLMSSP challenge on SMB/RDP → Windows build + names
 	Proxmox         bool     // unauthenticated Proxmox VE login page → identity + version
 	ESPHome         bool     // ESPHome /events → device title + entity set
+	Identity        bool     // SSH host key, self-signed TLS leaf, UPnP UDN → identity without a MAC (E4)
 	TCPBehavioral   bool     // closed-port timing fingerprint
 	ThoroughWake    bool     // extra wake pass for power-saving devices
 	MaxProbesPerSec int
@@ -85,6 +86,7 @@ type Prober struct {
 	ntlmOn          bool
 	proxmoxOn       bool
 	esphomeOn       bool
+	identityOn      bool
 	tcpBehavior     bool
 	thoroughWake    bool
 	snmpCommunities []string
@@ -106,6 +108,7 @@ type Prober struct {
 	startGateTimeout time.Duration
 
 	connectTimeout, bannerTimeout, icmpTimeout, snmpTimeout, udpTimeout, mdnsTimeout time.Duration
+	identityTimeout                                                                  time.Duration
 
 	pinger      *icmpPinger
 	icmpLogOnce sync.Once // which ICMP mode is in use is logged once per prober
@@ -169,6 +172,7 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 		ntlmOn:           cfg.NTLM,
 		proxmoxOn:        cfg.Proxmox,
 		esphomeOn:        cfg.ESPHome,
+		identityOn:       cfg.Identity,
 		tcpBehavior:      cfg.TCPBehavioral,
 		thoroughWake:     cfg.ThoroughWake,
 		snmpCommunities:  cfg.SNMPCommunities,
@@ -186,6 +190,7 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 		snmpTimeout:      1500 * time.Millisecond,
 		udpTimeout:       2 * time.Second,
 		mdnsTimeout:      1500 * time.Millisecond,
+		identityTimeout:  4 * time.Second,
 	}
 }
 
@@ -572,6 +577,13 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 	if p.esphomeOn && mf != nil && mf.hasService("_esphomelib") && p.limiter.wait(ctx) == nil {
 		p.recordESPHome(ctx, sink, ipStr)
 	}
+
+	// Identity without a MAC (E4): identifiers the device publishes itself.
+	// SSH and TLS are gated on the ports the scan found open; see deviceid.go
+	// for the budget.
+	if p.identityOn {
+		p.recordDeviceIDs(ctx, sink, ipStr, open)
+	}
 }
 
 // recordNTLM runs the Windows identity probe and emits what the CHALLENGE
@@ -680,6 +692,12 @@ func (p *Prober) recordMDNS(ctx context.Context, sink *observation.Sink, ipStr s
 	if f == nil {
 		return nil
 	}
+	p.recordMDNSFindings(ctx, sink, ipStr, f)
+	return f
+}
+
+// recordMDNSFindings records what one unicast mDNS answer showed.
+func (p *Prober) recordMDNSFindings(ctx context.Context, sink *observation.Sink, ipStr string, f *mdnsFindings) {
 	src := observation.SourceActiveMDNS
 	// Service types → device class / OS (e.g. _airplay → media / TV device).
 	for _, svc := range f.services {
@@ -710,7 +728,11 @@ func (p *Prober) recordMDNS(ctx context.Context, sink *observation.Sink, ipStr s
 	if f.name != "" {
 		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrHostname, f.name, confMDNSHost})
 	}
-	return f
+	// Read from the answer the query already drew, so it costs no packet, but
+	// it keys hosts like the identity probes do, so the same toggle turns it off.
+	if f.hapID != "" && p.identityOn {
+		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrDeviceID, f.hapID, observation.ConfDeviceIDHigh})
+	}
 }
 
 // recordMedia runs the media HTTP identity probes that the host's mDNS

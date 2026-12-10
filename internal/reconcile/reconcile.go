@@ -82,6 +82,7 @@ type Stats struct {
 	Interfaces   int
 	Addresses    int
 	Conflicts    int
+	SharedIDs    int // device identifiers seen on two devices, keying nothing (E4)
 }
 
 // Rebuild replays the entire log from empty and atomically replaces the entity
@@ -90,9 +91,22 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	snap, err := r.replay(ctx)
+	snap, unmarked, err := r.replay(ctx)
 	if err != nil {
 		return Stats{}, err
+	}
+	// Record each newly shared identifier in the log before compaction can
+	// remove the sightings that proved it (2.0 E4). The mark changes nothing
+	// in this snapshot: the identifier is shared already.
+	at := r.params.Now().UTC()
+	for _, id := range unmarked {
+		if _, err := r.store.Append(ctx, observation.Observation{
+			ObservedAt: at, Source: observation.SourceReconcile, CollectorID: "reconcile",
+			SubjectType: observation.SubjectHost, Subject: id,
+			Attribute: observation.AttrDeviceIDShared, Value: "true", Confidence: 100,
+		}); err != nil {
+			return Stats{}, err
+		}
 	}
 	if err := r.store.ReplaceEntities(ctx, snap); err != nil {
 		return Stats{}, err
@@ -108,13 +122,15 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 		Interfaces:   len(snap.Interfaces),
 		Addresses:    len(snap.Addresses),
 		Conflicts:    len(snap.Conflicts),
+		SharedIDs:    len(snap.SharedDeviceIDs),
 	}
 	r.log.Info("reconcile rebuild complete",
 		"observations", stats.Observations,
 		"hosts", stats.Hosts,
 		"interfaces", stats.Interfaces,
 		"addresses", stats.Addresses,
-		"conflicts", stats.Conflicts)
+		"conflicts", stats.Conflicts,
+		"shared_device_ids", stats.SharedIDs)
 	return stats, nil
 }
 
@@ -126,27 +142,30 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 func (r *Reconciler) Replay(ctx context.Context) (entity.Snapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.replay(ctx)
+	snap, _, err := r.replay(ctx)
+	return snap, err
 }
 
 // replay runs one reconciliation in two passes: pass 1 resolves current IP→MAC
 // ownership; pass 2 folds every observation onto its canonical host. now is
-// captured once so the reconciliation is internally consistent.
-func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
+// captured once so the reconciliation is internally consistent. It also
+// returns the shared identifiers the log carries no mark for yet.
+func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, error) {
 	eng := newEngine(r.params.Now().UTC(), r.params)
 
 	// Operator merge links fold one host identity into another (§ host merge).
 	merges, err := r.store.ListMerges(ctx)
 	if err != nil {
-		return entity.Snapshot{}, err
+		return entity.Snapshot{}, nil, err
 	}
+	rawMerges := make(map[string]string, len(merges))
 	for _, m := range merges {
-		eng.merges[m.Secondary] = m.Primary
+		rawMerges[m.Secondary] = m.Primary
 	}
 	// Source-precedence policy (attribute → preferred source).
 	prec, err := r.store.ListPrecedence(ctx)
 	if err != nil {
-		return entity.Snapshot{}, err
+		return entity.Snapshot{}, nil, err
 	}
 	for _, p := range prec {
 		eng.precedence[p.Attribute] = p.Source
@@ -156,7 +175,7 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
 	// the ownership guard follows, the same one the prober obeys.
 	excl, err := r.store.ListExclusions(ctx)
 	if err != nil {
-		return entity.Snapshot{}, err
+		return entity.Snapshot{}, nil, err
 	}
 	for _, x := range excl {
 		if x.Origin != entity.OriginController || x.Kind != entity.TargetIP || !x.InEffect(eng.now) {
@@ -167,24 +186,30 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
 		}
 	}
 
-	// Pass 1: ip_binding ownership.
+	// Pass 1: ip_binding ownership, identifier sightings and shared marks.
 	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
 		eng.observeBinding(obs)
+		eng.observeIdentity(obs)
 		return nil
 	}); err != nil {
-		return entity.Snapshot{}, err
+		return entity.Snapshot{}, nil, err
 	}
+	// Between the passes: which identifiers key which addresses (E4), then
+	// the operator's merge links expressed in the keys hosts will carry.
+	eng.resolveIdentities()
+	eng.translateMerges(rawMerges)
 	// Pass 2: fold all observations.
 	if err := r.store.Each(ctx, 0, func(obs observation.Observation) error {
 		eng.apply(obs)
 		return nil
 	}); err != nil {
-		return entity.Snapshot{}, err
+		return entity.Snapshot{}, nil, err
 	}
 
 	snap, conflicts := eng.snapshot()
 	snap.Conflicts = toConflicts(conflicts)
-	return snap, nil
+	snap.SharedDeviceIDs = eng.sharedIDs()
+	return snap, eng.unmarkedShared(), nil
 }
 
 // toConflicts converts the engine's internal conflict records into entity rows

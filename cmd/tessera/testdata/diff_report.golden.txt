@@ -1,19 +1,30 @@
-tessera diff: stored entities vs this build's replay of 10 observations (clock pinned to 2026-03-01T12:00:12Z)
+tessera diff: stored entities vs this build's replay of 18 observations (clock pinned to 2026-03-01T13:00:20Z)
 thresholds: confidence half-life 72h0m0s, stale after 24h0m0s, free after 168h0m0s (from built-in defaults)
-hosts: 4 before, 4 after
-1 changed, 1 re-keyed, 1 appeared, 1 disappeared
+hosts: 7 before, 7 after
+1 changed, 1 re-keyed, 1 joined, 1 split, 1 appeared, 1 disappeared
 
 == changed (1) ==
 
 mac:00:00:5e:00:53:11
   device_class: "printer" (inferred: port:printing) -> "server" (manual)
   display_name: "" -> "front-office-printer"
-  confidence:   45 -> 100
+  confidence:   45 -> 99
 
 == re-keyed (1) ==
 
 ip:192.0.2.14 -> mac:00:00:5e:00:53:14  (same address 192.0.2.14)
   macs:         "" -> "00:00:5e:00:53:14"
+
+== joined (1) ==
+
+ip:192.0.2.21, ip:192.0.2.22 -> udn:00000000-0000-4000-8000-000000000021  (same addresses 192.0.2.21, 192.0.2.22; now keyed by its UPnP device UDN)
+
+== split (1) ==
+
+sshfp:SHA256:iYi+/FW+55oAaYI+WzFPWbSaKs2p52y9xldV9Oj5GZE -> ip:192.0.2.23, ip:192.0.2.24  (same addresses 192.0.2.23, 192.0.2.24; its SSH host key no longer links them)
+
+== shared device identifiers in this build (1): seen on two devices, key nothing ==
+  sshfp:SHA256:iYi+/FW+55oAaYI+WzFPWbSaKs2p52y9xldV9Oj5GZE
 
 == appeared (1) ==
 

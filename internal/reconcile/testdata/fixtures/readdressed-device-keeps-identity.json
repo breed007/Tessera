@@ -1,0 +1,23 @@
+{
+  "name": "readdressed-device-keeps-identity",
+  "description": "A routed device with no MAC changes address and stays one host, keyed on its UPnP UDN.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "Off the local segment there is no MAC, and before 2.0 each address was its own provisional host. The UDN is the device's own and is seen on the old address and then the new one, never both at once, so it links them. The self-signed certificate seen with it joins the same device and does not change the key.",
+  "observations": [
+    {"offset_seconds": 0, "source": "active_icmp", "subject_type": "ipv4", "subject": "198.51.100.10", "attribute": "liveness", "value": "up", "confidence": 90},
+    {"offset_seconds": 1, "source": "active_ssdp", "subject_type": "ipv4", "subject": "198.51.100.10", "attribute": "device_id", "value": "udn:00000000-0000-4000-8000-0000000000d1", "confidence": 90},
+    {"offset_seconds": 2, "source": "active_tls_cert", "subject_type": "ipv4", "subject": "198.51.100.10", "attribute": "device_id", "value": "tlsfp:aba84a986ae416a15f8ba23c24112017ea884f1fce378c8efeb0f39823249a2d", "confidence": 70},
+    {"offset_seconds": 900, "source": "active_ssdp", "subject_type": "ipv4", "subject": "198.51.100.10", "attribute": "device_id", "value": "udn:00000000-0000-4000-8000-0000000000d1", "confidence": 90},
+    {"offset_seconds": 901, "source": "active_mdns", "subject_type": "ipv4", "subject": "198.51.100.10", "attribute": "hostname", "value": "media-room", "confidence": 74},
+    {"offset_seconds": 7200, "source": "active_icmp", "subject_type": "ipv4", "subject": "198.51.100.23", "attribute": "liveness", "value": "up", "confidence": 90},
+    {"offset_seconds": 7201, "source": "active_ssdp", "subject_type": "ipv4", "subject": "198.51.100.23", "attribute": "device_id", "value": "udn:00000000-0000-4000-8000-0000000000d1", "confidence": 90},
+    {"offset_seconds": 7202, "source": "active_tls_cert", "subject_type": "ipv4", "subject": "198.51.100.23", "attribute": "device_id", "value": "tlsfp:aba84a986ae416a15f8ba23c24112017ea884f1fce378c8efeb0f39823249a2d", "confidence": 70},
+    {"offset_seconds": 7203, "source": "active_mdns", "subject_type": "ipv4", "subject": "198.51.100.23", "attribute": "device_class", "value": "media / TV device", "confidence": 55}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "udn:00000000-0000-4000-8000-0000000000d1", "display_name": "media-room", "device_class": "media / TV device"}
+    ]
+  }
+}

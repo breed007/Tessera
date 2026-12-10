@@ -50,7 +50,25 @@ const (
 	ipGone     = "192.0.2.13"
 	ipLate     = "192.0.2.14"
 	ipNew      = "192.0.2.15"
+	// Routed, no MAC (2.0 E4): one device seen at two addresses, and a host
+	// key that turns out to be cloned.
+	ipMovedA = "192.0.2.21"
+	ipMovedB = "192.0.2.22"
+	ipCloneA = "192.0.2.23"
+	ipCloneB = "192.0.2.24"
+	udnMoved = "udn:00000000-0000-4000-8000-000000000021"
 )
+
+// keyClone is a fingerprint of no real key.
+var keyClone = observation.SSHFingerprintID([]byte("diff test cloned host key"))
+
+// wait moves the seeder's clock, so two sightings are a sweep apart rather
+// than a second.
+func (s *seeder) wait(d time.Duration) { s.at = s.at.Add(d) }
+
+func (s *seeder) deviceID(ip, id string) {
+	s.rec(observation.SourceActiveSSH, observation.SubjectIPv4, ip, observation.AttrDeviceID, id, observation.ConfDeviceIDMedium)
+}
 
 type seeder struct {
 	t    *testing.T
@@ -101,6 +119,14 @@ func newDiffDB(t *testing.T) (string, *seeder) {
 	s.host(macGone, ipGone, "tcp/22")
 	// A host seen only by address so far: keyed ip:… until its MAC arrives.
 	s.rec(observation.SourceActiveTCP, observation.SubjectIPv4, ipLate, observation.AttrOpenPort, "tcp/22", 90)
+	// Two routed addresses, each its own provisional host for now.
+	s.rec(observation.SourceActiveTCP, observation.SubjectIPv4, ipMovedA, observation.AttrOpenPort, "tcp/80", 90)
+	s.rec(observation.SourceActiveTCP, observation.SubjectIPv4, ipMovedB, observation.AttrOpenPort, "tcp/80", 90)
+	// A host key seen at one address and, a sweep later, at another: so far
+	// that reads as one device that moved, and keys one host.
+	s.deviceID(ipCloneA, keyClone)
+	s.wait(20 * time.Minute)
+	s.deviceID(ipCloneB, keyClone)
 	s.rebuild()
 	return path, s
 }
@@ -211,6 +237,15 @@ func mutate(t *testing.T, s *seeder) {
 	if _, err := s.st.ForgetSubjects(ctx, "", []string{macGone, ipGone}); err != nil {
 		t.Fatal(err)
 	}
+	// joined: the two routed addresses turn out to be one device that moved
+	s.wait(20 * time.Minute)
+	s.deviceID(ipMovedA, udnMoved)
+	s.wait(20 * time.Minute)
+	s.deviceID(ipMovedB, udnMoved)
+	// split: both addresses answer with the host key in the same sweep, so
+	// it is shared and the host it keyed comes apart
+	s.deviceID(ipCloneA, keyClone)
+	s.deviceID(ipCloneB, keyClone)
 }
 
 func TestDiffReportsEveryKindAndMatchesGolden(t *testing.T) {

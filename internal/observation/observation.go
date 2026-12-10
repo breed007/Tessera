@@ -27,12 +27,16 @@ const (
 	SourceActiveTCPBeh    Source = "active_tcp_behavior" // TCP behavioral fingerprint
 	SourceActiveRDNS      Source = "active_rdns"
 	SourceActiveSNMP      Source = "active_snmp"
-	SourceActiveMDNS      Source = "active_mdns"       // unicast mDNS query (service types, model=)
-	SourceActiveMedia     Source = "active_media"      // AirPlay/Cast HTTP identity probe
-	SourceActiveNTLM      Source = "active_ntlm"       // NTLMSSP challenge on SMB/RDP (Windows build + names)
-	SourceActiveProxmoxVE Source = "active_proxmox_ve" // unauthenticated Proxmox VE login page (identity + version)
-	SourceActiveESPHome   Source = "active_esphome"    // ESPHome /events stream (title + entity set)
-	SourceInferred        Source = "inferred"          // reconciler's generic-inference layer
+	SourceActiveMDNS      Source = "active_mdns"        // unicast mDNS query (service types, model=)
+	SourceActiveMedia     Source = "active_media"       // AirPlay/Cast HTTP identity probe
+	SourceActiveNTLM      Source = "active_ntlm"        // NTLMSSP challenge on SMB/RDP (Windows build + names)
+	SourceActiveProxmoxVE Source = "active_proxmox_ve"  // unauthenticated Proxmox VE login page (identity + version)
+	SourceActiveESPHome   Source = "active_esphome"     // ESPHome /events stream (title + entity set)
+	SourceActiveSSDP      Source = "active_ssdp"        // unicast SSDP M-SEARCH (UPnP device UDN)
+	SourceActiveSSH       Source = "active_ssh_hostkey" // SSH key exchange up to the server's host key
+	SourceActiveTLS       Source = "active_tls_cert"    // TLS handshake up to the server's leaf certificate
+	SourceInferred        Source = "inferred"           // reconciler's generic-inference layer
+	SourceReconcile       Source = "reconcile"          // a conclusion the reconciler keeps after compaction removes its evidence
 	SourceUniFi           Source = "unifi"
 	SourceProxmox         Source = "proxmox" // Proxmox VE VM/CT inventory
 	SourceFingerbank      Source = "fingerbank"
@@ -47,6 +51,7 @@ var validSources = map[Source]bool{
 	SourcePassiveTLS: true, SourceActiveICMP: true, SourceActiveARP: true,
 	SourceActiveTCP: true, SourceActiveUDP: true, SourceActiveTCPBeh: true, SourceActiveRDNS: true,
 	SourceActiveSNMP: true, SourceActiveMDNS: true, SourceActiveMedia: true, SourceActiveNTLM: true, SourceActiveProxmoxVE: true, SourceActiveESPHome: true, SourceInferred: true,
+	SourceActiveSSDP: true, SourceActiveSSH: true, SourceActiveTLS: true, SourceReconcile: true,
 	SourceUniFi: true, SourceProxmox: true, SourceFingerbank: true, SourceDHCPLeases: true, SourceDNS: true, SourceManual: true,
 }
 
@@ -111,6 +116,16 @@ const (
 	AttrDisplayName Attribute = "display_name" // operator-set host name
 	AttrIcon        Attribute = "icon"         // operator-set device icon id (§M12)
 	AttrDHCPLease   Attribute = "dhcp_lease"   // on an IP: "reserved" (static mapping) | "dynamic", from the DHCP server
+
+	// AttrDeviceID is an identifier the device published about itself (2.0
+	// E4), on an IP subject. The value is a full identity key ("udn:…",
+	// "sshfp:…"); see deviceid.go.
+	AttrDeviceID Attribute = "device_id"
+	// AttrDeviceIDShared marks an identifier the reconciler found on two
+	// devices, on a host subject naming it, with the value "true". The
+	// sightings that proved it do not survive log compaction; the mark does,
+	// so a shared identifier stays shared.
+	AttrDeviceIDShared Attribute = "device_id_shared"
 )
 
 var validAttributes = map[Attribute]bool{
@@ -121,7 +136,7 @@ var validAttributes = map[Attribute]bool{
 	AttrSwitchPort: true, AttrVLANMembership: true, AttrSubnetHint: true,
 	AttrFirstSeen: true, AttrLastSeen: true,
 	AttrIsExpected: true, AttrIgnored: true, AttrTags: true, AttrNotes: true, AttrReservation: true, AttrDisplayName: true, AttrIcon: true,
-	AttrDHCPLease: true,
+	AttrDHCPLease: true, AttrDeviceID: true, AttrDeviceIDShared: true,
 }
 
 // IsValidAttribute reports whether attr is a known observation attribute.
@@ -166,6 +181,25 @@ func (o Observation) Validate() error {
 	}
 	if o.Confidence < 0 || o.Confidence > 100 {
 		return fmt.Errorf("observation: confidence %d out of range 0-100", o.Confidence)
+	}
+	// A device identifier becomes an identity key, so a malformed one never
+	// enters the log; and a host subject must be an identity key the
+	// reconciler can resolve, or the observation would attach to nothing.
+	if o.Attribute == AttrDeviceID {
+		if o.SubjectType != SubjectIPv4 && o.SubjectType != SubjectIPv6 {
+			return fmt.Errorf("observation: device_id needs an IP subject")
+		}
+		if _, err := NormalizeDeviceID(o.Value); err != nil {
+			return fmt.Errorf("observation: %w", err)
+		}
+	}
+	if o.Attribute == AttrDeviceIDShared && (o.SubjectType != SubjectHost || o.Source != SourceReconcile || o.Value != "true") {
+		return fmt.Errorf("observation: device_id_shared is recorded only by the reconciler, on a host subject, as \"true\"")
+	}
+	if o.SubjectType == SubjectHost {
+		if _, err := NormalizeDeviceID(o.Subject); err != nil {
+			return fmt.Errorf("observation: host subject: %w", err)
+		}
 	}
 	return nil
 }

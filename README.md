@@ -257,9 +257,20 @@ own segment usually has a vendor MAC that already identifies it. Tessera
 suggests an exclusion and leaves it pending until you approve it in
 **Settings → Exclusions**, and withdraws the suggestion if the device later
 answers. Deleting a suggestion declines it, and Tessera won't suggest that
-address again. Set `active_probe.auto_exclude_suspected_decoys: true` to apply
-suggestions without waiting; each automatic exclusion lasts 14 days, then the
-device is checked again.
+address again.
+
+Set `active_probe.auto_exclude_suspected_decoys: true` to apply suggestions
+without waiting. An automatic exclusion lasts 14 days. Once it expires, Tessera
+probes the device again on the next sweep. If the device still never answers,
+it is excluded for another 14 days; if it answers, it is treated like any other
+device. Because an excluded device is never probed, this re-check is the only
+way Tessera can notice that a suspect was a real device after all. The cost is
+that a real decoy sees one sweep of probes every 14 days and may log it. To
+avoid that, approve the suggestion yourself: an exclusion you approve does not
+expire.
+
+When the controller stops declaring a honeypot, its exclusion is removed and a
+device that takes over the address is shown normally.
 
 Until the controller's honeypot list has been read after a start, the SNMP
 **Test** button in Settings refuses to send anything.

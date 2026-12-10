@@ -3,7 +3,7 @@
   "description": "Captured from a live install: decoy · Gateway honeypot",
   "redacted": true,
   "captured_at": "2026-12-10",
-  "note": "A gateway honeypot, captured once by the prober with the default port list. TCP 22, 80 and 445 accept and never answer; every other port is silently dropped. Earlier sweeps of the same address saw the same. No OS is expected: one inferred from bait ports would describe the bait. The two silent_service rows come from the same single capture: its trace recorded zero bytes read on 22 within the banner window and zero bytes after the HEAD on 80. The build that took the capture did not yet emit silent_service, so they were added from that trace rather than probed again.",
+  "note": "A gateway honeypot, captured once by the prober with the default port list. TCP 22, 80 and 445 accept and never answer; every other port is silently dropped. Earlier sweeps of the same address saw the same. No OS is expected: one inferred from bait ports would describe the bait. The two silent_service rows come from the same single capture: its trace recorded zero bytes read on 22 within the banner window and zero bytes after the HEAD on 80. The build that took the capture did not yet emit silent_service, so they were added from that trace rather than probed again. Their times are approximate: the trace gave no per-port timestamps, so both carry the time of the last open_port row of that run (tcp/445), seconds after the real reads.",
   "observations": [
     {
       "offset_seconds": 0,

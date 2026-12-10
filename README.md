@@ -313,6 +313,33 @@ sweep finds both. With a probe cycle of ten minutes or less, a device that
 moves also looks like two devices at once, so identifiers stop following
 moves; the default cycle is 15 minutes.
 
+### What Tessera can and cannot see
+
+`GET /api/v1/coverage` answers two questions about this install. The first is
+which identification rules and identity probes have fired on this network: for
+each one, how many hosts it matches now, how many it helped classify, and when
+it last fired. A rule or probe that has never fired is listed with
+`fired: false`, which usually means the network has no such device, and
+sometimes means the probe never ran.
+
+The second is what the install cannot see, each entry with a sentence the
+interface shows as written: an unprivileged container, packet capture off,
+ICMP off or unavailable (and whether ICMP uses a datagram socket or the raw
+socket fallback), configured scopes the sweep skips, a controller or source
+that could not be read, and ranges excluded from probing.
+
+It also reports each polling collector's health. A controller that suddenly
+reports 3 clients instead of its usual 50 is broken; the 47 devices have not
+left. When a collector's count falls below `health.collapse_fraction` (default
+0.5) of its median over `health.collapse_window` (default 48 hours), Tessera
+raises a collapse warning, and a device that only that collector had seen is
+not reported offline while the warning lasts: no event and no webhook. The
+warning arms after `health.collapse_min_cycles` (default 6) cycles, and only
+for a collector that usually reports at least four devices. If the network
+really did get smaller, the warning clears once the smaller count is the usual
+one, about half the window later, and any device still missing is then
+reported offline.
+
 ### Enabling the passive sensor
 
 The packaged binaries are pure-Go and have no capture support. To run the passive
@@ -348,6 +375,8 @@ internal/web/          embedded web UI (M6); 2.0 tokens, Atkinson Hyperlegible N
 internal/export/       JSON/CSV + NetBox/phpIPAM export generators (M7)
 internal/exclusion/    exclusions: target parsing, the prober's guard, applying reach to hosts (2.0 E2)
 internal/decoy/        the suspected-decoy heuristic and its suggestions (2.0 E3)
+internal/health/       collector collapse warning and the offline hold (2.0 E6)
+internal/coverage/     GET /api/v1/coverage: rule coverage and what the install cannot see (2.0 E6)
 deploy/                systemd unit + nfpm maintainer scripts (M8)
 .goreleaser.yaml       multi-arch release: binaries + .deb/.rpm/.apk (M8)
 Dockerfile, Makefile   container build + dev/release tasks (M8)

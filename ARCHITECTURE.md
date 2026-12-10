@@ -424,6 +424,58 @@ declaration's class and model are not folded into that device.
 Security-finding suppressions stay separate: accepting a risk on a device is a
 different decision from not looking at it.
 
+### 4.5 Coverage and collector health
+
+`GET /api/v1/coverage` (2.0 E6) says what Tessera has been able to see on this
+network and what it cannot see.
+
+**Rule coverage is derived, not counted.** Each rebuild runs inference on every
+host except a decoy, classified or not, and notes every rule that cast a vote
+(`internal/reconcile/rules.go`). The answer is still applied only where an
+authoritative source left a gap, so classifications do not change. The
+identity pass notes every device identifier it reads. Because a rebuild
+replays the whole log, the counts it produces are a property of the log: the
+same after a restart, after compaction (which keeps the first and latest row of
+every fact) and in a `tessera diff` replay. A live counter bumped per rebuild
+would grow every 30 seconds and mean nothing. What the log cannot keep is a
+rule that fired on a device since forgotten, so the time each rule last fired
+is stored (`rule_coverage`) and never moves backward; a rule's "last fired" is
+the latest sighting of a host it fired on, not the wall-clock time of a
+rebuild, so it does not tick forward on a stale host. Only `Rebuild` writes
+the table; `Replay` writes nothing. The catalog in `rules.go` lists every rule
+`inference.go` can vote with, checked by a test, so a rule that never fires is
+listed as such rather than missing.
+
+**What the install cannot see** is assembled when asked, from the running
+process: an unprivileged container (`/proc/self/uid_map` maps its root to a
+host user), a build with no packet capture or capture turned off, ICMP off or
+unavailable and which socket it uses, subnets the sweep skips, controllers and
+sources whose last cycle failed, collapsed collectors, and scopes excluded from
+probing. Each entry carries a sentence the interface shows as written.
+
+**The collapse warning** (`internal/health`). Each polling collector (UniFi,
+Proxmox, DHCP leases, DNS, the active sweep) reports how many devices each
+completed cycle returned; a cycle whose device reads failed reports nothing,
+because an unreachable collector is not a small one. The baseline is the
+median of the collector's earlier samples in `health.collapse_window` (48
+hours). The warning arms once `collapse_min_cycles` (6) samples exist and the
+baseline is at least four devices, and it holds while the newest sample is
+below `collapse_fraction` (0.5) of the baseline. Collapsed samples stay in the
+median, so a network that really shrank re-baselines after about half the
+window instead of warning forever. Samples are stored (`collector_samples`),
+so a collapse survives a restart.
+
+While a collector is collapsed, absence is not read as departure. When a host
+goes from online to offline, the collectors that wrote about its MACs,
+addresses or key in the window before it was last seen are looked up; if
+every one of them that reports presence is collapsed (operator edits, the
+reconciler's marks and Fingerbank enrichment are not presence), the change is
+held: no `device_offline` event, no webhook, no availability row, and the host
+keeps its online state in the alert state. If it comes back, nothing was
+reported; if it is still gone when the warning clears, it is reported offline
+then. The entity layer itself is unchanged: address aging stays a pure function
+of the log, so a replay never depends on collector health.
+
 ---
 
 ## 5. Configuration and defaults

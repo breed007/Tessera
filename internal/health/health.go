@@ -32,8 +32,24 @@
 // again before its absence is read. On acceptance the hold ends at once, and
 // the alert engine reports the devices still missing as one summary.
 //
+// No device is held for longer than Window from when it was last seen. A
+// device that went missing when the trouble began is held until the window
+// from the start of the trouble, and a collector that keeps failing and
+// recovering cannot stretch that: neither a recovery nor new trouble moves
+// the device's last sighting. At the bound the device is reported offline,
+// in one summary with the others released at the same time.
+//
+// A partial read (one hypervisor node down, one DNS source failing) is not an
+// outage. The collector names the devices the unread parts returned last time
+// (collector.Parts), and only those are held, under the same bound.
+//
+// The tracker's clock never runs backward: a clock set back is absorbed, so
+// it can extend neither a grace nor a hold.
+//
 // Samples, failed cycles included, are stored, so all of this survives a
-// restart: the state is replayed from them on Load.
+// restart: the state is replayed from them on Load. The unread parts of a
+// partial read are not stored; until a restarted collector has read every
+// part once, it reports a partial read as a failed cycle.
 package health
 
 import (
@@ -45,6 +61,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/entity"
 )
 
@@ -127,8 +144,11 @@ type Collector struct {
 	// recovery.
 	HoldingOffline bool       `json:"holding_offline"`
 	HoldUntil      *time.Time `json:"hold_until,omitempty"` // end of the grace after a recovery
-	Error          string     `json:"error,omitempty"`      // why the last cycle failed
-	Reason         string     `json:"reason"`               // plain sentence for the interface
+	// Unread is how many devices from parts of the last read that failed are
+	// held (a partial read).
+	Unread int    `json:"unread,omitempty"`
+	Error  string `json:"error,omitempty"` // why the last cycle failed
+	Reason string `json:"reason"`          // plain sentence for the interface
 }
 
 // series is one collector's history and the state it leads to.
@@ -148,6 +168,12 @@ type series struct {
 
 	released time.Time // last recovery from a collapse or an outage
 	accepted time.Time // last accepted collapse
+	// restore is the baseline before the last accepted collapse. If the
+	// count returns to it, the acceptance was wrong: the accepted samples are
+	// dropped and the baseline is learned again from the return.
+	restore float64
+	// partial maps each subject of an unread part to when it was first unread.
+	partial map[string]time.Time
 
 	// good holds the times of the last two full samples: healthy, and at or
 	// above the baseline. When trouble begins, boundary is set to the earlier
@@ -162,7 +188,50 @@ type series struct {
 // troubled reports whether the collector is holding at t: collapsed,
 // unreachable, or in the grace after a recovery.
 func (s *series) troubled(t time.Time, p Params) bool {
-	return s.failing || s.collapsed || (!s.released.IsZero() && t.Sub(s.released) < p.StaleAfter)
+	return s.failing || s.collapsed || (!s.released.IsZero() && elapsed(t, s.released) < p.StaleAfter)
+}
+
+// holding is troubled as seen at now: a collapse that has lasted the window
+// is accepted even if no sample has said so yet.
+func (s *series) holding(now time.Time, p Params) bool {
+	if s.collapsed && elapsed(now, s.since) >= p.Window {
+		return false
+	}
+	return s.troubled(now, p)
+}
+
+// holds reports whether the series holds the offline report of a device last
+// seen at lastSeen with the given subjects. Whatever the state, no device is
+// held past Window from its last sighting.
+func (s *series) holds(now, lastSeen time.Time, subjects []string, p Params) bool {
+	if elapsed(now, lastSeen) >= p.Window {
+		return false
+	}
+	if s.holding(now, p) && lastSeen.After(s.boundary) {
+		return true
+	}
+	for _, sub := range subjects {
+		if _, ok := s.partial[sub]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// unread counts the partial-read subjects still within the bound at now.
+func (s *series) unread(now time.Time, p Params) int {
+	n := 0
+	for _, since := range s.partial {
+		if elapsed(now, since) < p.Window {
+			n++
+		}
+	}
+	return n
+}
+
+// elapsed is t minus from, never negative.
+func elapsed(t, from time.Time) time.Duration {
+	return max(t.Sub(from), 0)
 }
 
 // healthy adds x to the baseline; full marks it as a complete cycle.
@@ -209,11 +278,23 @@ func (s *series) step(x entity.CollectorSample, p Params) string {
 			s.collapsed = false
 			s.accepted = x.At
 			s.released = time.Time{}
+			s.restore = s.frozen
 			s.base, s.during = s.during, nil
 			s.good = [2]time.Time{s.base[max(len(s.base)-2, 0)].At, x.At}
 			return "accepted"
 		}
 		return event
+	}
+	if s.restore > 0 {
+		switch {
+		case elapsed(x.At, s.accepted) >= p.Window:
+			s.restore = 0
+		case float64(x.Count) >= s.restore*p.Fraction:
+			// The network came back: the smaller size was not real after
+			// all. Learn the baseline again from here, so a second drop is
+			// a collapse like the first.
+			s.base, s.restore = nil, 0
+		}
 	}
 	prior := s.window(x.At, p)
 	full := true
@@ -251,9 +332,15 @@ func (s *series) window(at time.Time, p Params) []int {
 }
 
 // view judges the collector at now.
-func (s *series) view(name string, now time.Time, p Params) Collector {
-	c := Collector{Name: name, State: StateLearning, LastCount: s.last.Count, LastAt: s.last.At}
-	if s.collapsed && now.Sub(s.since) >= p.Window {
+func (s *series) view(name string, now time.Time, p Params) (c Collector) {
+	c = Collector{Name: name, State: StateLearning, LastCount: s.last.Count, LastAt: s.last.At}
+	if n := s.unread(now, p); n > 0 {
+		defer func() {
+			c.HoldingOffline, c.Unread = true, n
+			c.Reason += fmt.Sprintf(" Part of its last read failed; the %d devices that part reported before are not marked offline while it lasts.", n)
+		}()
+	}
+	if s.collapsed && elapsed(now, s.since) >= p.Window {
 		// A collapsed collector that has stopped reporting: the collapse is
 		// accepted at the end of the window like any other.
 		c.State = StateOK
@@ -295,7 +382,7 @@ func (s *series) view(name string, now time.Time, p Params) Collector {
 			c.Reason = fmt.Sprintf("Reported %d devices; usually %s.", c.LastCount, fmtCount(c.Baseline))
 		}
 	}
-	if !c.HoldingOffline && !s.released.IsZero() && now.Sub(s.released) < p.StaleAfter {
+	if !c.HoldingOffline && !s.released.IsZero() && elapsed(now, s.released) < p.StaleAfter {
 		until := s.released.Add(p.StaleAfter)
 		c.HoldingOffline, c.HoldUntil = true, &until
 		c.Reason += " It recovered recently: devices it has not reported again have until " +
@@ -313,6 +400,20 @@ type Tracker struct {
 	now     func() time.Time
 	series  map[string]*series
 	watched map[string]bool // configured collectors; empty means all
+	latest  time.Time       // newest reading of the clock, after skew
+	skew    time.Duration   // how far the clock has been set back, absorbed
+}
+
+// clock reads the time, never earlier than the last reading: a clock set back
+// is absorbed into skew. Call with t.mu held.
+func (t *Tracker) clock() time.Time {
+	now := t.now().UTC().Add(t.skew)
+	if now.Before(t.latest) {
+		t.skew += t.latest.Sub(now)
+		now = t.latest
+	}
+	t.latest = now
+	return now
 }
 
 // New returns a tracker. Call Load before the collectors start.
@@ -322,6 +423,13 @@ func New(st Store, p Params, log *slog.Logger) *Tracker {
 	}
 	return &Tracker{st: st, p: p.normalized(), log: log, now: time.Now,
 		series: map[string]*series{}, watched: map[string]bool{}}
+}
+
+// SetClock replaces the time source. Tests use it; call before Load.
+func (t *Tracker) SetClock(now func() time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.now = now
 }
 
 // Params returns the effective parameters.
@@ -359,32 +467,47 @@ func (t *Tracker) Load(ctx context.Context) error {
 		}
 		s.samples = append(s.samples, x)
 		s.step(x, t.p)
+		if x.At.After(t.latest) {
+			t.latest = x.At
+		}
 	}
 	return nil
 }
 
-// Observe is a collector.CycleObserver: a nil err records a completed cycle
-// of devices devices, a non-nil one a cycle that could not read them.
-func (t *Tracker) Observe(name string, devices int, err error) {
-	if err != nil {
-		t.record(context.Background(), name, failedCount, err)
-		return
+// Observe is a collector.CycleObserver. A completed cycle records its device
+// count; a failed one records a cycle that could not read them. A partial
+// read records its count, the unread parts included at their last size, and
+// holds the devices of the unread parts.
+func (t *Tracker) Observe(name string, c collector.Cycle) {
+	switch {
+	case c.Err == nil:
+		t.record(context.Background(), name, c.Devices, nil, nil)
+	case c.Partial:
+		unread := c.Unread
+		if unread == nil {
+			unread = []string{}
+		}
+		t.record(context.Background(), name, c.Devices, c.Err, unread)
+	default:
+		t.record(context.Background(), name, failedCount, c.Err, nil)
 	}
-	t.record(context.Background(), name, devices, nil)
 }
 
 // Record adds one completed cycle.
 func (t *Tracker) Record(ctx context.Context, name string, count int) {
-	t.record(ctx, name, count, nil)
+	t.record(ctx, name, count, nil, nil)
 }
 
 // Fail records a cycle that could not read its devices.
 func (t *Tracker) Fail(ctx context.Context, name string, err error) {
-	t.record(ctx, name, failedCount, err)
+	t.record(ctx, name, failedCount, err, nil)
 }
 
-func (t *Tracker) record(ctx context.Context, name string, count int, cause error) {
-	now := t.now().UTC()
+// record adds one sample. unread is non-nil for a partial read.
+func (t *Tracker) record(ctx context.Context, name string, count int, cause error, unread []string) {
+	t.mu.Lock()
+	now := t.clock()
+	t.mu.Unlock()
 	x := entity.CollectorSample{Collector: name, At: now, Count: count}
 	if err := t.st.AppendCollectorSample(ctx, x); err != nil {
 		t.log.Warn("collector health: sample not stored", "collector", name, "err", err)
@@ -407,6 +530,23 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 	if cause != nil {
 		s.failErr = cause.Error()
 	}
+	switch {
+	case unread != nil:
+		next := make(map[string]time.Time, len(unread))
+		for _, sub := range unread {
+			since, ok := s.partial[sub]
+			if !ok {
+				since = now
+			}
+			next[sub] = since
+		}
+		s.partial = next
+		if len(unread) > 0 {
+			event = "partial"
+		}
+	case count >= 0:
+		s.partial = nil // a full read vouches for every part again
+	}
 	frozen := s.frozen
 	t.mu.Unlock()
 
@@ -416,6 +556,9 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 			"collector", name, "count", count, "baseline", frozen)
 	case StateUnreachable:
 		t.log.Warn("collector unreachable; devices only it reports are not marked offline", "collector", name, "err", cause)
+	case "partial":
+		t.log.Warn("collector read only in part; devices the unread part reported are not marked offline",
+			"collector", name, "unread", len(unread), "err", cause)
 	case "recovered", "reachable":
 		t.log.Info("collector recovered; devices it has not reported again get a full stale window",
 			"collector", name, "count", count, "grace", t.p.StaleAfter)
@@ -442,20 +585,23 @@ func (t *Tracker) State(name string) Collector {
 	if s == nil || !t.counts(name) {
 		return Collector{Name: name, State: StateLearning}
 	}
-	return s.view(name, t.now(), t.p)
+	return s.view(name, t.clock(), t.p)
 }
 
 // holdsFor reports whether a collector is holding the offline report of a
-// device last seen at lastSeen: it is holding, and the device was seen after
-// the collector's last healthy cycle before the trouble began.
-func (t *Tracker) holdsFor(name string, lastSeen time.Time) bool {
+// device last seen at lastSeen with the given subjects: either the collector
+// is holding and the device was seen after its last full cycle before the
+// trouble began, or one of the subjects came from a part it could not read.
+// Either way the hold ends Window after the trouble began or the device was
+// last seen, whichever is later.
+func (t *Tracker) holdsFor(name string, lastSeen time.Time, subjects []string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.series[name]
 	if s == nil || !t.counts(name) {
 		return false
 	}
-	return s.view(name, t.now(), t.p).HoldingOffline && lastSeen.After(s.boundary)
+	return s.holds(t.clock(), lastSeen, subjects, t.p)
 }
 
 // AnyHolding reports whether any collector is holding offline reports now.
@@ -479,7 +625,7 @@ func (t *Tracker) States() []Collector {
 		}
 	}
 	sort.Strings(names)
-	now := t.now()
+	now := t.clock()
 	out := make([]Collector, 0, len(names))
 	for _, name := range names {
 		out = append(out, t.series[name].view(name, now, t.p))
@@ -543,7 +689,7 @@ func (t *Tracker) Holds(ctx context.Context, lookup SubjectLookup, snap entity.S
 			continue
 		}
 		presence++
-		if !t.holdsFor(id, h.LastSeen) {
+		if !t.holdsFor(id, h.LastSeen, subjects) {
 			return false
 		}
 	}

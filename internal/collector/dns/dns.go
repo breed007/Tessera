@@ -61,8 +61,9 @@ type record struct {
 // Collector polls the configured DNS sources.
 type Collector struct {
 	*collector.Health
-	cfg  Config
-	http *http.Client
+	cfg   Config
+	http  *http.Client
+	parts collector.Parts // what each source last returned, for partial reads (2.0 E6)
 }
 
 // New builds the DNS collector.
@@ -91,57 +92,70 @@ func (c *Collector) Run(ctx context.Context, sink *observation.Sink) error {
 }
 
 func (c *Collector) runOnce(ctx context.Context, sink *observation.Sink) {
-	var recs []record
+	// Each source is a part of the read: when one fails, only the devices it
+	// returned last time are held.
+	type source struct {
+		key  string
+		recs []record
+	}
+	var sources []source
+	var failed []string
 	var firstErr error
 	for _, path := range c.cfg.HostsFiles {
 		rs, err := readRecordsFile(path)
 		if err != nil {
 			firstErr = errOnce(firstErr, fmt.Errorf("%s: %w", path, err))
+			failed = append(failed, "file:"+path)
 			continue
 		}
-		recs = append(recs, rs...)
+		sources = append(sources, source{"file:" + path, rs})
 	}
 	// Surface a half-configured server (URL without a type, or vice versa) rather
 	// than silently ingesting nothing from it.
 	switch {
 	case c.cfg.ServerURL != "" && c.cfg.ServerType == "":
 		firstErr = errOnce(firstErr, fmt.Errorf("server URL set but no server type selected (adguard/pihole/technitium)"))
+		failed = append(failed, "server")
 	case c.cfg.ServerType != "" && c.cfg.ServerURL == "":
 		firstErr = errOnce(firstErr, fmt.Errorf("server type %q set but no server URL", c.cfg.ServerType))
+		failed = append(failed, "server")
 	case c.cfg.ServerType != "" && c.cfg.ServerURL != "":
 		rs, err := c.serverRecords(ctx)
 		if err != nil {
 			firstErr = errOnce(firstErr, fmt.Errorf("%s: %w", c.cfg.ServerType, err))
+			failed = append(failed, "server")
 		} else {
-			recs = append(recs, rs...)
+			sources = append(sources, source{"server", rs})
 		}
 	}
 
 	written := 0
-	for _, r := range recs {
-		if ctx.Err() != nil {
-			return
+	read := map[string]collector.Part{}
+	for _, src := range sources {
+		part := collector.Part{}
+		for _, r := range src.recs {
+			if ctx.Err() != nil {
+				return
+			}
+			styp := observation.SubjectIPv4
+			if strings.Contains(r.IP, ":") {
+				styp = observation.SubjectIPv6
+			}
+			if _, err := sink.Record(ctx, observation.SourceDNS, styp, r.IP, observation.AttrHostname, r.Name, confDNSName); err != nil {
+				continue
+			}
+			written++
+			part.Devices++
+			part.Subjects = append(part.Subjects, r.IP)
 		}
-		styp := observation.SubjectIPv4
-		if strings.Contains(r.IP, ":") {
-			styp = observation.SubjectIPv6
-		}
-		if _, err := sink.Record(ctx, observation.SourceDNS, styp, r.IP, observation.AttrHostname, r.Name, confDNSName); err != nil {
-			continue
-		}
-		written++
+		read[src.key] = part
 	}
 	if firstErr != nil && written == 0 {
 		c.Failure(firstErr)
-		c.CycleFailed(firstErr)
-		return
-	}
-	c.Success(fmt.Sprintf("%d DNS record(s)", written))
-	if firstErr == nil {
-		c.Cycle(written)
 	} else {
-		c.CycleFailed(firstErr) // a source failed, so the count is partial
+		c.Success(fmt.Sprintf("%d DNS record(s)", written))
 	}
+	c.parts.Report(c.Health, read, failed, firstErr)
 }
 
 // ── local files ──────────────────────────────────────────────────────────────

@@ -189,6 +189,19 @@ func (s *stub) cycle(t *testing.T, at time.Time, hosts []int) {
 	s.Cycle(len(hosts))
 }
 
+// partial reports a cycle that read hosts and could not read the parts
+// holding unread.
+func (s *stub) partial(t *testing.T, at time.Time, hosts []int, unread []string) {
+	t.Helper()
+	for _, i := range hosts {
+		if _, err := s.sink.Record(context.Background(), observation.SourceUniFi, observation.SubjectMAC, mac(i),
+			observation.AttrIPBinding, ip(i), 90, observation.At(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.CyclePartial(len(hosts)+len(unread), unread, errors.New("node offline"))
+}
+
 func mac(i int) string { return fmt.Sprintf("02:00:00:00:e6:%02x", i) }
 func ip(i int) string  { return fmt.Sprintf("198.51.100.%d", i) }
 
@@ -227,7 +240,7 @@ func newRig(t *testing.T) *rig {
 	}))
 	t.Cleanup(srv.Close)
 	r.ctl = &stub{Health: collector.NewHealth("stubctl", ""), sink: observation.NewSink("stubctl", r.st)}
-	r.ctl.SetCycleObserver(func(name string, n int, err error) { r.tr.Observe(name, n, err) })
+	r.ctl.SetCycleObserver(func(name string, c collector.Cycle) { r.tr.Observe(name, c) })
 	r.rc = reconcile.New(r.st, nil, reconcile.Params{Now: r.c.now})
 	r.al = alert.New(r.st, alert.Config{Enabled: true, Kind: "webhook", URL: srv.URL, Offline: true, Online: true}, nil)
 	r.al.SetAbsenceHold(func(ctx context.Context, snap entity.Snapshot, h entity.Host) bool {
@@ -378,7 +391,7 @@ func TestRestartMidCollapseKeepsTheHold(t *testing.T) {
 func TestRecoveryGivesAStaleWindowThenOneSummary(t *testing.T) {
 	r := newRig(t)
 	r.history(12)
-	r.run(30*time.Hour, always(span(1, 2)), 0)
+	r.run(3*time.Hour, always(span(1, 2)), 0)
 	recovered := r.c.t
 	r.run(DefaultStaleAfter-time.Hour, always(span(1, 15)), 0)
 	if n := r.events(alert.TypeOnline); n != 0 {
@@ -409,6 +422,242 @@ func TestRealShrinkIsAcceptedAfterTheWindow(t *testing.T) {
 	}
 	if hooks := r.webhooks(); len(hooks) != 1 {
 		t.Fatalf("%d webhooks after the shrink was accepted, want one summary", len(hooks))
+	}
+}
+
+// The grace after a recovery never takes a hold past its bound: a collapse
+// that recovers late leaves its missing devices held only until the window
+// from the start of the trouble, then they go offline in one summary.
+func TestHoldEndsAtTheWindowEvenInTheGrace(t *testing.T) {
+	r := newRig(t)
+	r.history(12)
+	start := r.c.t
+	r.run(30*time.Hour, always(span(1, 2)), 0)
+	r.run(start.Add(DefaultWindow-time.Hour).Sub(r.c.t), always(span(1, 15)), 0)
+	r.run(2*time.Hour, always(span(1, 15)), 5)
+	if n := r.events(alert.TypeOffline); n != 5 {
+		t.Fatalf("%d device_offline events at the bound, want 5", n)
+	}
+	if hooks := r.webhooks(); len(hooks) != 1 || hooks[0].Subject != "" {
+		t.Fatalf("webhooks = %+v, want one summary", hooks)
+	}
+}
+
+// released checks that device 20, gone since left, was reported offline once,
+// in a summary, within the window of its departure (plus one alert step).
+func (r *rig) released(left time.Time) {
+	r.t.Helper()
+	evs, err := r.st.ListEvents(r.ctx, entity.EventFilter{Kinds: []string{alert.TypeOffline}, Limit: 10})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if len(evs) != 1 || evs[0].StableID == "" {
+		r.t.Fatalf("offline events = %+v, want device 20 once", evs)
+	}
+	if d := evs[0].At.Sub(left); d < -time.Second || d > time.Second {
+		r.t.Fatalf("offline stamped %v, want its departure at %v", evs[0].At, left)
+	}
+	if hooks := r.webhooks(); len(hooks) != 1 || hooks[0].Subject != "" || hooks[0].Type != alert.TypeOffline {
+		r.t.Fatalf("webhooks = %+v, want one summary", hooks)
+	}
+}
+
+// A controller that alternates between failing and answering for five days
+// does not hold a device that really left: the hold is bounded by the window
+// from its departure, then it goes offline in one summary (Wes, round 3).
+func TestIntermittentFailuresDoNotHoldForever(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	left := r.c.t
+	flap := func(i int) []int {
+		if i%2 == 0 {
+			return nil
+		}
+		return span(1, 19)
+	}
+	r.run(DefaultWindow-time.Hour, flap, 0)
+	r.run(90*time.Minute, flap, 1)
+	if n := r.events(alert.TypeOffline); n != 1 {
+		t.Fatalf("%d device_offline events by the bound, want 1", n)
+	}
+	r.run(5*24*time.Hour-DefaultWindow, flap, 1)
+	r.released(left)
+}
+
+// A failed poll every twenty hours: whether the device that left goes offline
+// when it turns stale or is held for a while, it goes offline once, within
+// the window of its departure.
+func TestRareFailuresDoNotHoldForever(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	polls := 0
+	blip := func(int) []int {
+		polls++
+		if polls%240 == 0 {
+			return nil
+		}
+		return span(1, 19)
+	}
+	r.run(DefaultWindow+30*time.Minute, blip, 1)
+	if n := r.events(alert.TypeOffline); n != 1 {
+		t.Fatalf("%d device_offline events by the bound, want 1", n)
+	}
+	r.run(3*24*time.Hour, blip, 1)
+	if hooks := r.webhooks(); len(hooks) != 1 || hooks[0].Type != alert.TypeOffline {
+		t.Fatalf("webhooks = %+v, want one offline notification", hooks)
+	}
+}
+
+// A restart while the controller is unreachable, an outage longer than
+// stale_after, and a device gone when it answers again: the device is held to
+// the bound, then reported once in a summary.
+func TestRestartDuringAnOutageStillReleasesAtTheBound(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	left := r.c.t
+	r.run(time.Hour, always(nil), 0)
+	r.restart()
+	r.run(30*time.Hour, always(nil), 0)
+	r.restart()
+	r.run(left.Add(DefaultWindow-time.Hour).Sub(r.c.t), always(span(1, 19)), 0)
+	r.run(26*time.Hour, always(span(1, 19)), 1)
+	r.released(left)
+}
+
+// A slow decline, one device an hour, is a collapse once it crosses half the
+// baseline. Nothing goes offline until the first device to leave reaches the
+// window; then each goes as its own hold ends, and every notification is a
+// summary, never a device's own.
+func TestSlowDeclineIsHeldToTheBound(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	start := r.c.t
+	r.run(18*time.Hour, func(i int) []int { return span(1, 20-i/12) }, 0)
+	r.run(start.Add(DefaultWindow).Sub(r.c.t), always(span(1, 2)), 0)
+	r.run(24*time.Hour, always(span(1, 2)), 18)
+	if n := r.events(alert.TypeOffline); n != 18 {
+		t.Fatalf("%d device_offline events after the decline, want 18", n)
+	}
+	for _, h := range r.webhooks() {
+		if h.Subject != "" {
+			t.Fatalf("webhook %+v is a device's own, want only summaries", h)
+		}
+	}
+}
+
+// After a shrink is accepted, the network returns: the eighteen come back in
+// one summary, the baseline is learned again from the return, and a second
+// collapse is caught and released in one summary like the first.
+func TestSecondCollapseAfterAcceptance(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	r.run(50*time.Hour, always(span(1, 2)), 18)
+	if n, hooks := r.events(alert.TypeOffline), r.webhooks(); n != 18 || len(hooks) != 1 {
+		t.Fatalf("after acceptance: %d offline, %d webhooks; want 18 and one summary", n, len(hooks))
+	}
+	r.run(2*time.Hour, always(span(1, 20)), 18)
+	hooks := r.webhooks()
+	if n := r.events(alert.TypeOnline); n != 18 || len(hooks) != 2 || hooks[1].Type != alert.TypeOnline || hooks[1].Subject != "" {
+		t.Fatalf("after the return: %d online, webhooks %+v; want 18 and one more summary", n, hooks)
+	}
+	r.run(26*time.Hour, always(span(1, 2)), 18)
+	if !r.tr.Collapsed("stubctl") {
+		t.Fatalf("the second drop was not a collapse: %+v", r.tr.State("stubctl"))
+	}
+	r.run(24*time.Hour, always(span(1, 2)), 36)
+	if n, hooks := r.events(alert.TypeOffline), r.webhooks(); n != 36 || len(hooks) != 3 || hooks[2].Subject != "" {
+		t.Fatalf("after the second acceptance: %d offline, webhooks %+v; want 36 and one more summary", n, hooks)
+	}
+}
+
+// A partial read holds only the devices of the part that could not be read:
+// a device that really left a part that read fine goes offline as usual, and
+// the unread part's devices are held to the bound, then go in one summary.
+func TestPartialReadHoldsOnlyTheUnreadPart(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	var unread []string
+	for i := 16; i <= 20; i++ {
+		unread = append(unread, mac(i))
+	}
+	read := append(span(1, 13), 15) // device 14 leaves for real
+	for range 30 * 12 {
+		r.c.t = r.c.t.Add(5 * time.Minute)
+		r.ctl.partial(t, r.c.t, read, unread)
+		if r.c.t.Minute()%30 == 0 {
+			r.step()
+		}
+	}
+	if s := r.tr.State("stubctl"); s.State != StateOK || !s.HoldingOffline || s.Unread != 5 {
+		t.Fatalf("partial read: %+v, want ok, holding the five unread devices", s)
+	}
+	if n := r.events(alert.TypeOffline); n != 1 {
+		t.Fatalf("%d device_offline events during the partial read, want 1 (the device that left a part that read fine)", n)
+	}
+	if hooks := r.webhooks(); len(hooks) != 1 || hooks[0].Subject == "" {
+		t.Fatalf("webhooks = %+v, want the one device's own notification", hooks)
+	}
+	for range 20 * 12 {
+		r.c.t = r.c.t.Add(5 * time.Minute)
+		r.ctl.partial(t, r.c.t, read, unread)
+		if r.c.t.Minute()%30 == 0 {
+			r.step()
+		}
+	}
+	if n := r.events(alert.TypeOffline); n != 6 {
+		t.Fatalf("%d device_offline events past the bound, want 6", n)
+	}
+	if hooks := r.webhooks(); len(hooks) != 2 || hooks[1].Subject != "" {
+		t.Fatalf("webhooks = %+v, want a summary for the five", hooks)
+	}
+}
+
+// A clock set back extends neither the grace after a recovery nor the hold:
+// both run on the time that really passed.
+func TestClockSetBackDoesNotExtendTheHold(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	c := &clock{t: t0}
+	tr := newTracker(st, c)
+	for range 12 {
+		c.t = c.t.Add(5 * time.Minute)
+		tr.Record(ctx, "unifi", 20)
+	}
+	seen := c.t
+	c.t = c.t.Add(5 * time.Minute)
+	tr.Fail(ctx, "unifi", errors.New("connection refused"))
+
+	// Ten hours on, the clock is set back ten hours.
+	c.t = c.t.Add(10 * time.Hour)
+	if !tr.holdsFor("unifi", seen, nil) {
+		t.Fatal("not holding ten hours into the outage")
+	}
+	c.t = c.t.Add(-10 * time.Hour)
+	if !tr.holdsFor("unifi", seen, nil) {
+		t.Fatal("not holding after the clock was set back")
+	}
+	// The bound comes when the window has really passed, ten hours earlier
+	// by the clock.
+	c.t = seen.Add(DefaultWindow - 10*time.Hour - time.Minute)
+	if !tr.holdsFor("unifi", seen, nil) {
+		t.Fatal("released before the window had passed")
+	}
+	c.t = seen.Add(DefaultWindow - 10*time.Hour)
+	if tr.holdsFor("unifi", seen, nil) {
+		t.Fatal("the clock set back extended the hold")
+	}
+
+	// The grace after a recovery: set back five hours just after it starts.
+	tr.Record(ctx, "unifi", 20)
+	recovered := c.t
+	if s := tr.State("unifi"); s.HoldUntil == nil {
+		t.Fatalf("no grace after the recovery: %+v", s)
+	}
+	c.t = c.t.Add(-5 * time.Hour)
+	_ = tr.State("unifi")
+	c.t = recovered.Add(DefaultStaleAfter - 5*time.Hour)
+	if s := tr.State("unifi"); s.HoldUntil != nil {
+		t.Fatalf("the clock set back extended the grace: %+v", s)
 	}
 }
 

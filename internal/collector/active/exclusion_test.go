@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
@@ -288,7 +289,7 @@ func TestSweepSendsNothingToExcludedTargets(t *testing.T) {
 
 	// A completed sweep is one cycle for the collapse warning (2.0 E6).
 	cycles := 0
-	p.SetCycleObserver(func(name string, _ int, _ error) {
+	p.SetCycleObserver(func(name string, _ collector.Cycle) {
 		if name != "active" {
 			t.Errorf("sweep reported as %q", name)
 		}

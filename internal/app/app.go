@@ -65,6 +65,7 @@ type App struct {
 	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
 	health     *health.Tracker               // collector collapse warning (2.0 E6)
 	skipped    []string                      // configured subnets the sweep skips, with why
+	heldAvail  map[string]bool               // hosts whose offline row is held back; touched only by the reconcile loop
 }
 
 // New builds the App: opens the store, applies DB settings over the file config,
@@ -805,26 +806,48 @@ func (a *App) trackAvailability(ctx context.Context) {
 		a.log.Error("availability: latest lookup failed", "err", err)
 		return
 	}
+	if a.heldAvail == nil {
+		a.heldAvail = map[string]bool{}
+	}
+	hold := func(h entity.Host) bool { return a.holdAbsence(ctx, snap, h) }
+	evs := availabilityChanges(snap, last, time.Now().UTC(), hold, a.heldAvail)
+	if err := a.store.AppendAvailability(ctx, evs); err != nil {
+		a.log.Error("availability: append failed", "err", err)
+	}
+}
+
+// availabilityChanges returns the availability rows for one reconcile: one
+// per host whose online state differs from its last row. An offline that
+// collector health holds is skipped (2.0 E6) and remembered in held; when the
+// hold ends and the host is still gone, its row is stamped when it was last
+// seen, not when the hold ended.
+func availabilityChanges(snap entity.Snapshot, last map[string]bool, now time.Time, hold func(entity.Host) bool, held map[string]bool) []entity.AvailabilityEvent {
 	online := map[int64]bool{}
 	for _, ad := range snap.Addresses {
 		if ad.HostID != nil && ad.State == entity.StateActive {
 			online[*ad.HostID] = true
 		}
 	}
-	now := time.Now().UTC()
 	var evs []entity.AvailabilityEvent
 	for _, h := range snap.Hosts {
 		cur := online[h.ID]
-		if prev, known := last[h.StableID]; known && prev && !cur && a.holdAbsence(ctx, snap, h) {
-			continue // a collector collapse, not a departure (2.0 E6)
+		prev, known := last[h.StableID]
+		if known && prev && !cur && hold(h) {
+			held[h.StableID] = true
+			continue // a collector collapse, not a departure
 		}
-		if prev, known := last[h.StableID]; !known || prev != cur {
-			evs = append(evs, entity.AvailabilityEvent{StableID: h.StableID, Online: cur, At: now})
+		at := now
+		if held[h.StableID] {
+			delete(held, h.StableID)
+			if !cur && !h.LastSeen.IsZero() && h.LastSeen.Before(now) {
+				at = h.LastSeen.UTC()
+			}
+		}
+		if !known || prev != cur {
+			evs = append(evs, entity.AvailabilityEvent{StableID: h.StableID, Online: cur, At: at})
 		}
 	}
-	if err := a.store.AppendAvailability(ctx, evs); err != nil {
-		a.log.Error("availability: append failed", "err", err)
-	}
+	return evs
 }
 
 // pruneLoop periodically forgets devices that haven't been seen on the network

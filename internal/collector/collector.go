@@ -39,10 +39,25 @@ type Status struct {
 // Reporter is implemented by collectors that publish a Status (UniFi, Fingerbank).
 type Reporter interface{ Status() Status }
 
+// Cycle is one cycle's result, as collector health sees it (2.0 E6).
+type Cycle struct {
+	// Devices is how many devices the cycle returned. For a partial read it
+	// also counts the unread parts at the size they had when last read, so a
+	// part that cannot be read does not look like the network shrinking.
+	Devices int
+	// Err is non-nil when the cycle could not read its devices, wholly or in
+	// part.
+	Err error
+	// Partial marks a cycle that read some parts (a hypervisor node, a DNS
+	// source) and not others. Unread then lists the subjects the unread parts
+	// returned when they were last read: only those devices are held.
+	Partial bool
+	Unread  []string
+}
+
 // CycleObserver receives each of a collector's cycles (2.0 E6, collector
-// health): how many devices a completed cycle returned, or, with a non-nil
-// err, that the cycle could not read its devices at all.
-type CycleObserver func(collector string, devices int, err error)
+// health).
+type CycleObserver func(collector string, c Cycle)
 
 // CycleReporter is implemented by collectors that run in cycles and report
 // their result counts.
@@ -64,27 +79,34 @@ func (h *Health) SetCycleObserver(fn CycleObserver) {
 	h.cycle = fn
 }
 
-// Cycle reports a completed cycle that returned devices devices. Report only
-// cycles whose device reads succeeded: a failed read is an unreachable
-// collector, not a small result.
-func (h *Health) Cycle(devices int) {
+func (h *Health) report(c Cycle) {
 	h.mu.Lock()
 	fn := h.cycle
 	h.mu.Unlock()
 	if fn != nil {
-		fn(h.name, devices, nil)
+		fn(h.name, c)
 	}
 }
+
+// Cycle reports a completed cycle that returned devices devices. Report only
+// cycles whose device reads succeeded: a failed read is an unreachable
+// collector, not a small result.
+func (h *Health) Cycle(devices int) { h.report(Cycle{Devices: devices}) }
 
 // CycleFailed reports a cycle that could not read its devices. Collector
 // health treats the collector as unreachable until its next Cycle, and holds
 // back offline reports for the devices only it saw.
 func (h *Health) CycleFailed(err error) {
-	h.mu.Lock()
-	fn := h.cycle
-	h.mu.Unlock()
-	if fn != nil && err != nil {
-		fn(h.name, 0, err)
+	if err != nil {
+		h.report(Cycle{Err: err})
+	}
+}
+
+// CyclePartial reports a cycle that read some parts and not others. Use
+// Parts to compute devices and unread.
+func (h *Health) CyclePartial(devices int, unread []string, err error) {
+	if err != nil {
+		h.report(Cycle{Devices: devices, Err: err, Partial: true, Unread: unread})
 	}
 }
 

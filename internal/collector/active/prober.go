@@ -348,7 +348,7 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	// Only a sweep that ran to the end is a cycle; one cut short by shutdown
 	// would read as a collapse on the next start.
 	if p.cycle != nil && ctx.Err() == nil {
-		p.cycle(p.Name(), live, nil)
+		p.cycle(p.Name(), collector.Cycle{Devices: live})
 	}
 }
 

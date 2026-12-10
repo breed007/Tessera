@@ -351,6 +351,7 @@
           "since": { "type": "string", "format": "date-time", "description": "When the collapse or outage began" },
           "holding_offline": { "type": "boolean", "description": "Devices only this collector saw are not reported offline now" },
           "hold_until": { "type": "string", "format": "date-time", "description": "End of the grace after a recovery" },
+          "unread": { "type": "integer", "description": "Devices held because the part of the read that reported them failed (a partial read)" },
           "error": { "type": "string", "description": "Why the last cycle could not read its devices" },
           "reason": { "type": "string" }
         }

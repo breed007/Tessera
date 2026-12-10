@@ -123,6 +123,11 @@ type hostState struct {
 	// offline is recorded as usual but dispatched in one summary with the
 	// others released at the same time.
 	Held bool `json:"held,omitempty"`
+	// Released marks a host whose held offline was reported when the hold
+	// ended. If it comes back, its return is summarized with the others that
+	// return at the same time: a network that comes back after a collapse
+	// was accepted sends one notification, not one per device.
+	Released bool `json:"released,omitempty"`
 }
 
 type state struct {
@@ -192,6 +197,7 @@ func (e *Engine) Process(ctx context.Context) error {
 	var events []Event
 	held := 0
 	released := map[string]bool{} // subjects whose held offline is reported now
+	returned := map[string]bool{} // subjects back online after a released offline
 	for _, host := range snap.Hosts {
 		a := byHost[host.ID]
 		hs := hostState{}
@@ -223,12 +229,26 @@ func (e *Engine) Process(ctx context.Context) error {
 				cur.Hosts[host.StableID] = hs
 				held++
 			} else if old.Online && !hs.Online {
-				events = append(events, Event{TypeOffline, "Device offline", fmt.Sprintf("🔴 Offline: %s%s", name, ipSuffix(old.IP)), host.StableID, time.Now(), "online", "offline"})
+				at := time.Now()
 				if old.Held {
+					// The hold ended: the device left when it was last
+					// seen, not now.
 					released[host.StableID] = true
+					hs.Released = true
+					cur.Hosts[host.StableID] = hs
+					if !host.LastSeen.IsZero() && host.LastSeen.Before(at) {
+						at = host.LastSeen
+					}
 				}
+				events = append(events, Event{TypeOffline, "Device offline", fmt.Sprintf("🔴 Offline: %s%s", name, ipSuffix(old.IP)), host.StableID, at, "online", "offline"})
 			} else if !old.Online && hs.Online {
 				events = append(events, Event{TypeOnline, "Device online", fmt.Sprintf("🟢 Back online: %s%s", name, ipSuffix(hs.IP)), host.StableID, time.Now(), "offline", "online"})
+				if old.Released {
+					returned[host.StableID] = true
+				}
+			} else if !hs.Online && old.Released {
+				hs.Released = true
+				cur.Hosts[host.StableID] = hs
 			}
 			if old.IP != "" && hs.IP != "" && old.IP != hs.IP {
 				events = append(events, Event{TypeIPChanged, "IP changed", fmt.Sprintf("🔀 %s: IP changed %s → %s", name, old.IP, hs.IP), host.StableID, time.Now(), old.IP, hs.IP})
@@ -290,7 +310,7 @@ func (e *Engine) Process(ctx context.Context) error {
 
 		// Dispatch the enabled subset to the webhook, when configured.
 		if e.cfg.Enabled && strings.TrimSpace(e.cfg.URL) != "" {
-			dispatched, summarized := 0, 0
+			dispatched, summarized, back := 0, 0, 0
 			for _, ev := range events {
 				if !e.cfg.wants(ev.Type) || quiet[ev.Subject] {
 					continue
@@ -299,13 +319,19 @@ func (e *Engine) Process(ctx context.Context) error {
 					summarized++
 					continue
 				}
+				if returned[ev.Subject] && ev.Type == TypeOnline {
+					back++
+					continue
+				}
 				if err := Notify(ctx, e.httpc, e.cfg.Kind, e.cfg.URL, ev); err != nil {
 					e.log.Warn("alert dispatch failed", "type", ev.Type, "err", err)
 				}
 				dispatched++
 			}
-			if summarized > 0 {
-				ev := releasedSummary(summarized)
+			for _, ev := range []Event{releasedSummary(summarized), returnedSummary(back)} {
+				if ev.Type == "" {
+					continue
+				}
 				if err := Notify(ctx, e.httpc, e.cfg.Kind, e.cfg.URL, ev); err != nil {
 					e.log.Warn("alert dispatch failed", "type", ev.Type, "err", err)
 				}
@@ -324,13 +350,31 @@ func (e *Engine) Process(ctx context.Context) error {
 // or its recovery grace runs out. Each device still has its own event in the
 // history.
 func releasedSummary(n int) Event {
-	what := "1 device"
-	if n != 1 {
-		what = fmt.Sprintf("%d devices", n)
+	if n == 0 {
+		return Event{}
 	}
 	return Event{Type: TypeOffline, Title: "Devices offline",
-		Message: fmt.Sprintf("🔴 Offline: %s that a collector stopped reporting while it was collapsed or unreachable. They were held back and are still gone; the change history lists each one.", what),
+		Message: fmt.Sprintf("🔴 Offline: %s that a collector stopped reporting while it was collapsed or unreachable. They were held back and are still gone; the change history lists each one.", devices(n)),
 		At:      time.Now(), Old: "online", New: "offline"}
+}
+
+// returnedSummary is the one notification sent for devices that come back
+// after their held offline was reported, typically a network returning after
+// its smaller size was accepted.
+func returnedSummary(n int) Event {
+	if n == 0 {
+		return Event{}
+	}
+	return Event{Type: TypeOnline, Title: "Devices back online",
+		Message: fmt.Sprintf("🟢 Back online: %s reported offline together earlier. The change history lists each one.", devices(n)),
+		At:      time.Now(), Old: "offline", New: "online"}
+}
+
+func devices(n int) string {
+	if n == 1 {
+		return "1 device"
+	}
+	return fmt.Sprintf("%d devices", n)
 }
 
 func (e *Engine) loadState(ctx context.Context) (state, bool, error) {

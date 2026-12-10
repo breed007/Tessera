@@ -144,8 +144,10 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 		}
 	}
 	unreachable := map[string]bool{}
+	unread := map[string]int{}
 	for _, c := range collectors {
 		unreachable[c.Name] = c.State == health.StateUnreachable
+		unread[c.Name] = c.Unread
 	}
 	statuses := append([]collector.Status(nil), v.Statuses...)
 	sort.Slice(statuses, func(i, j int) bool { return statuses[i].Name < statuses[j].Name })
@@ -157,11 +159,16 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 		if !st.LastRun.IsZero() {
 			when = " (last tried " + st.LastRun.UTC().Format(time.RFC3339) + ")"
 		}
-		// An unreachable collector's devices are held online. A poll that
-		// read its devices but failed elsewhere (a controller's network
-		// list, one of several lease files read) holds nothing.
-		effect := " Devices only it reports are not marked offline until it can be read again."
-		if !unreachable[st.Name] {
+		// An unreachable collector's devices are held online. A partial
+		// read holds only the devices of the parts it could not read. A poll
+		// that read its devices but failed elsewhere (a controller's network
+		// list) holds nothing.
+		effect := " Devices only it reports are not marked offline until it can be read again, for at most the collapse window from when each was last seen."
+		switch {
+		case unreachable[st.Name]:
+		case unread[st.Name] > 0:
+			effect = fmt.Sprintf(" Part of it was read. The %d devices the unread part reported before are not marked offline while this lasts, for at most the collapse window.", unread[st.Name])
+		default:
 			effect = " Its device list was read; the rest of what it reports may be out of date."
 		}
 		switch {

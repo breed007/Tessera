@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/observation"
 )
 
@@ -40,15 +41,15 @@ func TestPollReportsItsDeviceCount(t *testing.T) {
 	}
 	var got []int
 	failed := 0
-	p.SetCycleObserver(func(name string, n int, err error) {
+	p.SetCycleObserver(func(name string, c collector.Cycle) {
 		if name != "unifi" {
 			t.Errorf("cycle reported as %q", name)
 		}
-		if err != nil {
+		if c.Err != nil {
 			failed++
 			return
 		}
-		got = append(got, n)
+		got = append(got, c.Devices)
 	})
 	sink := observation.NewSink("unifi", &countingAppender{sync: &recordingSync{}})
 	_ = p.pollOnce(context.Background(), sink)

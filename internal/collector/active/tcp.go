@@ -14,6 +14,7 @@ type tcpResult struct {
 	open    bool   // the connection established → port is listening
 	refused bool   // RST received → host is alive but the port is closed
 	banner  string // optional, sanitized, single-line service banner
+	silent  bool   // the banner grab ran where a service must answer, and got zero bytes
 }
 
 // alive reports whether the probe proves the host is up (open or refused both do;
@@ -39,26 +40,43 @@ func probeTCP(ctx context.Context, s *sender, ip string, port int, connectTimeou
 
 	res := tcpResult{open: true}
 	if bannerTimeout > 0 {
-		res.banner = grabBanner(conn, port, bannerTimeout)
+		var silent bool
+		res.banner, silent = readBanner(conn, port, bannerTimeout)
+		res.silent = silent && answerExpected(port)
 	}
 	return res
 }
 
+// answerExpected reports whether a real service on port must send bytes in
+// the banner exchange: an SSH server sends its identification string first
+// (RFC 4253 §4.2), and an HTTP server answers the HEAD Tessera sends. Silence
+// anywhere else (TLS, SMB, RDP) is what a healthy service does.
+func answerExpected(port int) bool { return port == 22 || httpPorts[port] }
+
 // grabBanner reads a short, sanitized banner. Best-effort: any read error or
 // timeout simply yields no banner.
 func grabBanner(conn net.Conn, port int, timeout time.Duration) string {
+	b, _ := readBanner(conn, port, timeout)
+	return b
+}
+
+// readBanner is grabBanner that also reports whether the peer sent nothing at
+// all, which is different from sending something with no usable banner in it
+// (an HTTP response without a Server header).
+func readBanner(conn net.Conn, port int, timeout time.Duration) (banner string, silent bool) {
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if httpPorts[port] {
 		// A minimal HEAD request; only the response headers come back.
 		_, _ = conn.Write([]byte("HEAD / HTTP/1.0\r\nHost: tessera.local\r\n\r\n"))
-		return httpBanner(readHeaders(conn))
+		raw := readHeaders(conn)
+		return httpBanner(raw), len(raw) == 0
 	}
 	buf := make([]byte, 512)
 	n, _ := conn.Read(buf)
 	if n <= 0 {
-		return ""
+		return "", true
 	}
-	return sanitizeBanner(buf[:n])
+	return sanitizeBanner(buf[:n]), false
 }
 
 // maxHTTPHeaderBytes caps how much of a HEAD response is read. The Server header

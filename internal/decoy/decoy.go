@@ -7,22 +7,32 @@
 // default port list it showed:
 //
 //   - TCP 22, 80 and 445 accepted the connection at once and then sent
-//     nothing: no SSH identification string within the banner window, no
-//     answer to an HTTP HEAD, no answer to an SMB negotiate.
+//     nothing: no SSH identification string within the banner window, zero
+//     bytes in answer to an HTTP HEAD, no answer to an SMB negotiate.
 //   - Every other port, and the closed-port timing probe, was silently
 //     dropped: no RST, no answer.
 //
-// The tell is the first point. RFC 4253 §4.2 has an SSH server send its
-// identification string as soon as the connection is up, before the client
-// says anything, so a port 22 that accepts and stays silent is not behaving
-// like an SSH server. On its own that could be a slow host; together with
-// more open ports that are all just as silent, it is the shape of something
-// that accepts connections to log them.
+// THE RULE. A host is suspected when, at the latest sighting of each port and
+// within the last week:
 //
-// WHAT IT DOES NOT USE. A silent HTTP port is not evidence: Tessera records an
-// HTTP banner only from the Server header, so an ordinary web server that
-// omits the header looks the same as one that never answered. SMB and RDP
-// never send an unprompted banner. Neither is counted.
+//   - port 22 accepted and sent zero bytes (an SSH server sends its
+//     identification string first, RFC 4253 §4.2), and
+//   - an HTTP port accepted Tessera's HEAD and sent zero bytes back (any HTTP
+//     server answers a request, with or without a Server header), and
+//   - at least three TCP ports are open, and none has ever produced a banner.
+//
+// Silence must be PROVEN: the prober records a silent_service observation
+// only when its banner grab ran and got nothing, on 22 and the HTTP ports. A
+// missing banner is not silence (banners can be turned off), so with banners
+// off nothing is recorded and nothing is suspected. Needing both 22 and HTTP
+// rules out an SSH tarpit or a slow sshd beside client-first services (TLS,
+// SMB, RDP), which stay silent on any healthy host and are never counted.
+//
+// WHERE IT WORKS. Off the local segment, in practice. A host with a vendor
+// (non-randomized) MAC is skipped, because a vendor fingerprint is an identity
+// someone else established; on the local segment almost every host has one.
+// The routed networks Tessera reaches from an LXC or VM are where an unknown
+// address with no MAC is the norm, and where this rule applies.
 //
 // WHAT IT NEVER DOES. It never applies anything by itself: a suspicion becomes
 // a suggested exclusion that an operator approves, unless the operator has
@@ -35,18 +45,32 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/observation"
 )
 
-// sshPort is the port whose silence is the tell.
+// sshPort is the port whose silence is the core tell.
 const sshPort = 22
 
-// minSilentPorts is how many open TCP ports, port 22 included, must all be
-// silent. The capture had three; requiring three keeps a single slow SSH
-// daemon with one other service from ever qualifying.
-const minSilentPorts = 3
+// HTTPPorts are the ports the prober sends a HEAD on. It must match httpPorts
+// in collector/active; TestDecoyHTTPPortsMatchTheProber checks.
+var HTTPPorts = map[int]bool{80: true, 8080: true, 8000: true, 8008: true, 81: true}
+
+// minOpenPorts is how many TCP ports must be open, none with a banner. The
+// capture had three.
+const minOpenPorts = 3
+
+// EvidenceMaxAge is how old proven silence may be. Older evidence no longer
+// describes the host: an auto-applied exclusion stops the probing that would
+// refresh it, so after the exclusion expires the host is suspected again only
+// once a new sweep proves it silent again.
+const EvidenceMaxAge = 7 * 24 * time.Hour
+
+// latestSlack absorbs the moments between a port's open_port and its
+// silent_service observation within one probe.
+const latestSlack = time.Minute
 
 // Suspicion is one host that looks like a decoy.
 type Suspicion struct {
@@ -56,10 +80,35 @@ type Suspicion struct {
 	Reason   string // shown with the suggestion
 }
 
-// Suspects returns the hosts in snap that look like decoys. Call it on a
-// snapshot with exclusions applied (Registry.Apply), so hosts already
+// Suspects returns the hosts in snap that look like decoys. silent holds the
+// prober's silent_service observations (newest first or in any order). Call
+// it on a snapshot with exclusions applied (Registry.Apply), so hosts already
 // excluded are skipped.
-func Suspects(snap entity.Snapshot) []Suspicion {
+func Suspects(snap entity.Snapshot, silent []observation.Observation, now time.Time) []Suspicion {
+	// Newest proven silence per address and port.
+	type ipPort struct {
+		ip   netip.Addr
+		port int
+	}
+	quiet := map[ipPort]time.Time{}
+	for _, o := range silent {
+		if o.Attribute != observation.AttrSilentService || o.Source != observation.SourceActiveTCP {
+			continue
+		}
+		ip, err := netip.ParseAddr(o.Subject)
+		if err != nil {
+			continue
+		}
+		var port int
+		if _, err := fmt.Sscanf(o.Value, "tcp/%d", &port); err != nil {
+			continue
+		}
+		k := ipPort{ip.Unmap(), port}
+		if o.ObservedAt.After(quiet[k]) {
+			quiet[k] = o.ObservedAt
+		}
+	}
+
 	vendors := map[int64]bool{}
 	for _, i := range snap.Interfaces {
 		if i.OUIVendor != "" && !i.IsRandomized {
@@ -77,6 +126,7 @@ func Suspects(snap entity.Snapshot) []Suspicion {
 	}
 	type ports struct {
 		open    []int
+		seen    map[int]time.Time
 		banners int
 	}
 	svc := map[int64]*ports{}
@@ -86,11 +136,14 @@ func Suspects(snap entity.Snapshot) []Suspicion {
 		}
 		p := svc[*s.HostID]
 		if p == nil {
-			p = &ports{}
+			p = &ports{seen: map[int]time.Time{}}
 			svc[*s.HostID] = p
 		}
 		if !slices.Contains(p.open, s.Port) {
 			p.open = append(p.open, s.Port)
+		}
+		if s.LastSeen.After(p.seen[s.Port]) {
+			p.seen[s.Port] = s.LastSeen
 		}
 		if s.Banner != "" {
 			p.banners++
@@ -100,7 +153,7 @@ func Suspects(snap entity.Snapshot) []Suspicion {
 	var out []Suspicion
 	for _, h := range snap.Hosts {
 		p := svc[h.ID]
-		if p == nil || p.banners > 0 || len(p.open) < minSilentPorts || !slices.Contains(p.open, sshPort) {
+		if p == nil || p.banners > 0 || len(p.open) < minOpenPorts {
 			continue
 		}
 		if h.Exclusion != nil || describedByOthers(h) || vendors[h.ID] {
@@ -113,10 +166,28 @@ func Suspects(snap entity.Snapshot) []Suspicion {
 			// suggestion worth making.
 			continue
 		}
+		// provenSilent: the port's latest sighting was a silent one, recently.
+		provenSilent := func(port int) bool {
+			at, ok := quiet[ipPort{as[0], port}]
+			last, open := p.seen[port]
+			return ok && open && !at.Before(last.Add(-latestSlack)) && now.Sub(at) <= EvidenceMaxAge
+		}
+		if !provenSilent(sshPort) {
+			continue
+		}
+		var silentHTTP []int
+		for _, port := range p.open {
+			if HTTPPorts[port] && provenSilent(port) {
+				silentHTTP = append(silentHTTP, port)
+			}
+		}
+		if len(silentHTTP) == 0 {
+			continue
+		}
 		slices.Sort(p.open)
 		out = append(out, Suspicion{
 			HostID: h.ID, StableID: h.StableID, Target: as[0].String(),
-			Reason: fmt.Sprintf("Possible decoy: TCP %s accept connections but none ever answered, including SSH, which always speaks first", portList(p.open)),
+			Reason: fmt.Sprintf("Possible decoy: TCP %s accept connections and none has ever answered; SSH, which always speaks first, and HTTP, which answers every request, sent nothing", portList(p.open)),
 		})
 	}
 	return out

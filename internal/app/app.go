@@ -60,6 +60,7 @@ type App struct {
 	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
+	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
 }
 
 // New builds the App: opens the store, applies DB settings over the file config,
@@ -158,6 +159,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		}),
 		exclusions: excl,
 		probeGate:  gate,
+		started:    time.Now(),
 		decoys:     st,
 		alerts: alert.New(excludingStore{Store: st, excl: excl}, alert.Config{
 			Enabled: cfg.Alerts.Enabled, Kind: cfg.Alerts.Kind, URL: cfg.Secrets.AlertWebhookURL,
@@ -190,6 +192,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			Exclusions:      excl,
 			Reconcile:       func(ctx context.Context) error { _, e := a.recon.Rebuild(ctx); return e },
 			Rescan:          a.Rescan,
+			ProbeReady:      a.probeReady,
 			Statuses:        a.Statuses,
 			Dropped:         func() int64 { return a.obsBuf.Dropped() },
 			Version:         Version,

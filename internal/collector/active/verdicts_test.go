@@ -72,6 +72,69 @@ func verdictEmits(t *testing.T) map[string]string {
 	return out
 }
 
+// portGatedEmits returns the confidence expressions of verdicts emitted
+// directly inside an `if open[...]` block, with no call that could read
+// anything from the device first. That is the shape of a verdict resting on
+// an open port alone, whatever the registry claims about it.
+func portGatedEmits(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "prober.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		ifs, ok := n.(*ast.IfStmt)
+		if !ok {
+			return true
+		}
+		idx, ok := ifs.Cond.(*ast.IndexExpr)
+		if !ok {
+			return true
+		}
+		if id, ok := idx.X.(*ast.Ident); !ok || id.Name != "open" {
+			return true
+		}
+		for _, st := range ifs.Body.List {
+			es, ok := st.(*ast.ExprStmt)
+			if !ok {
+				continue
+			}
+			call, ok := es.X.(*ast.CallExpr)
+			if !ok || len(call.Args) != 3 {
+				continue
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "record" {
+				continue
+			}
+			lit, ok := call.Args[2].(*ast.CompositeLit)
+			if !ok || len(lit.Elts) != 6 {
+				continue
+			}
+			if sel, ok := lit.Elts[3].(*ast.SelectorExpr); ok && verdictAttrs[sel.Sel.Name] {
+				out[fset.Position(lit.Pos()).String()] = types.ExprString(lit.Elts[5])
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// The registry's evidence is checked, not trusted, for the shape that matters:
+// a verdict recorded straight from an open-port check is port-only.
+func TestPortGatedVerdictsAreDeclaredPortOnly(t *testing.T) {
+	gated := portGatedEmits(t)
+	if len(gated) == 0 {
+		t.Fatal("found no port-gated verdicts; lockdownd should be one, so the scan is broken")
+	}
+	for pos, conf := range gated {
+		if r, ok := verdictRules[conf]; !ok || r.evidence != EvidencePort {
+			t.Errorf("%s: %s is recorded straight from an open port but is not declared EvidencePort", pos, conf)
+		}
+	}
+}
+
 // Ports are evidence, not identity (2.0 E3). Every prober verdict is
 // registered with what it rests on, and none that rests on an open port alone
 // reaches the confident band. A new rule that is not registered fails here,

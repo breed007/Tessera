@@ -8,6 +8,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/decoy"
 	"github.com/breed007/Tessera/internal/exclusion"
+	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/store"
 )
 
@@ -47,6 +48,9 @@ func (h honeypotSync) SyncHoneypots(ctx context.Context, hps []unifi.Honeypot) e
 	return h.excl.SyncController(ctx, h.st, "unifi", want)
 }
 
+// silentEvidenceLimit bounds the silence evidence read per reconcile.
+const silentEvidenceLimit = 5000
+
 // proposeDecoys runs the decoy heuristic over the current entities and files
 // a suggested no-probe exclusion for each new suspect, approved at once only
 // when auto_exclude_suspected_decoys is set. Failures are logged and never
@@ -61,22 +65,52 @@ func (a *App) proposeDecoys(ctx context.Context) {
 		return
 	}
 	a.exclusions.Apply(&snap)
-	auto := a.cfg.ActiveProbe.AutoExcludeSuspectedDecoys
-	n, err := decoy.Propose(ctx, a.decoys, decoy.Suspects(snap), auto, time.Now())
+	// Proven silence is rare (only 22 and HTTP ports that sent zero bytes), so
+	// the newest few thousand rows cover every host's latest sweep.
+	silent, _, err := a.store.QueryObservations(ctx, store.ObservationFilter{
+		Attribute: string(observation.AttrSilentService), Limit: silentEvidenceLimit,
+	})
 	if err != nil {
-		a.log.Warn("decoy heuristic: could not file a suggestion", "err", err)
-	}
-	if n == 0 {
+		a.log.Warn("decoy heuristic: could not read silence evidence", "err", err)
 		return
 	}
-	if auto {
-		a.log.Warn("decoy heuristic: excluded suspected decoys from probing (auto_exclude_suspected_decoys is on)", "count", n)
-	} else {
-		a.log.Info("decoy heuristic: suggested excluding suspected decoys; approve them under Exclusions", "count", n)
+	now := time.Now()
+	auto := a.cfg.ActiveProbe.AutoExcludeSuspectedDecoys
+	res, err := decoy.Propose(ctx, a.decoys, decoy.Suspects(snap, silent, now), auto, now)
+	if err != nil {
+		a.log.Warn("decoy heuristic: could not update suggestions", "err", err)
+	}
+	if !res.Changed() {
+		return
+	}
+	switch {
+	case res.Added > 0 && auto:
+		a.log.Warn("decoy heuristic: excluded suspected decoys from probing (auto_exclude_suspected_decoys is on)", "count", res.Added)
+	case res.Added > 0:
+		a.log.Info("decoy heuristic: suggested excluding suspected decoys; approve them under Exclusions", "count", res.Added)
+	}
+	if res.Withdrawn+res.Expired > 0 {
+		a.log.Info("decoy heuristic: withdrew suggestions that no longer hold", "withdrawn", res.Withdrawn, "expired", res.Expired)
 	}
 	if err := a.exclusions.Load(ctx); err != nil {
 		a.log.Warn("decoy heuristic: could not reload exclusions", "err", err)
 	}
+}
+
+// probeReady reports, without waiting, whether probes may go out: the
+// controller's first honeypot sync has finished, or the same bound the
+// prober uses has passed. Settings test buttons use it; they cannot wait 90
+// seconds inside a request.
+func (a *App) probeReady() bool {
+	if a.probeGate == nil {
+		return true
+	}
+	select {
+	case <-a.probeGate:
+		return true
+	default:
+	}
+	return time.Since(a.started) >= active.DefaultStartGateTimeout
 }
 
 // waitProbeGate holds an on-demand rescan until the controller's first

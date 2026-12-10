@@ -444,6 +444,13 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 					// the same string to bare "Linux"; this reads what it says.
 					p.recordSSHDistro(ctx, sink, ipStr, res.banner)
 				}
+				// Silence is recorded only as positive evidence: the grab ran
+				// (banners on) on a port where a real service must answer, and
+				// nothing came back. The decoy heuristic needs it; "no banner
+				// recorded" is not the same thing.
+				if p.bannersOn && res.silent {
+					p.record(ctx, sink, emit{observation.SourceActiveTCP, observation.SubjectIPv4, ipStr, observation.AttrSilentService, pp, confTCPBanner})
+				}
 			case res.refused:
 				alive = true
 				p.record(ctx, sink, emit{observation.SourceActiveTCP, observation.SubjectIPv4, ipStr, observation.AttrLiveness, "up", confTCPLive})

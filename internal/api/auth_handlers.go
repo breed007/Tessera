@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -92,6 +93,12 @@ func (s *Server) handlePutPreferences(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&patch); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON: "+err.Error())
+		return
+	}
+	// One object and nothing after it: a second value would otherwise be
+	// silently ignored.
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "bad JSON: unexpected data after the object")
 		return
 	}
 	prefs, err := s.accounts.SetPreferences(r.Context(), p.username, patch)

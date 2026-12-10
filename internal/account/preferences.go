@@ -94,7 +94,15 @@ func (m *Manager) Preferences(ctx context.Context, username string) (Preferences
 // SetPreferences applies a patch to the user's own preferences and records the
 // change in the audit trail, as every other change to an account is. The whole
 // result is validated, so a stored row can never hold a value the UI cannot map.
+//
+// An empty patch is refused rather than treated as a save: it would stamp
+// updated_at and mark the defaults as chosen without anyone choosing them. A
+// patch that matches what is already saved changes nothing, so it is neither
+// written nor audited.
 func (m *Manager) SetPreferences(ctx context.Context, username string, patch PreferencesPatch) (Preferences, error) {
+	if patch.Appearance == nil && patch.TextSize == nil && patch.Density == nil {
+		return Preferences{}, fmt.Errorf("%w: give at least one of appearance, text_size, density", ErrInvalidPreference)
+	}
 	u, ok, err := m.store.UserByName(ctx, username)
 	if err != nil {
 		return Preferences{}, err
@@ -109,6 +117,7 @@ func (m *Manager) SetPreferences(ctx context.Context, username string, patch Pre
 	if !found {
 		p = DefaultPreferences()
 	}
+	before := p
 	if patch.Appearance != nil {
 		p.Appearance = *patch.Appearance
 	}
@@ -120,6 +129,9 @@ func (m *Manager) SetPreferences(ctx context.Context, username string, patch Pre
 	}
 	if err := p.Validate(); err != nil {
 		return Preferences{}, err
+	}
+	if found && p.Appearance == before.Appearance && p.TextSize == before.TextSize && p.Density == before.Density {
+		return p, nil
 	}
 	now := m.now().UTC()
 	p.UpdatedAt = &now

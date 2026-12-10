@@ -114,6 +114,11 @@ func TestPreferences(t *testing.T) {
 	if p := me(ada); p.Appearance != "dark" || p.TextSize != "large" || p.Density != "compact" {
 		t.Fatalf("after second PUT = %+v, want dark/large/compact", p)
 	}
+	// Saving what is already saved succeeds but changes nothing; the audit
+	// count below proves it was not recorded as a change.
+	if code, body := do(ada, "", http.MethodPut, "/api/v1/me/preferences", `{"density":"compact"}`); code != 200 {
+		t.Fatalf("unchanged PUT → %d %s", code, body)
+	}
 
 	// Another user's preferences are untouched.
 	if p := me(grace); p.Appearance != "system" || p.UpdatedAt != nil {
@@ -125,6 +130,10 @@ func TestPreferences(t *testing.T) {
 	for _, bad := range []string{
 		`{"appearance":"sepia"}`, `{"text_size":"huge"}`, `{"density":"cozy"}`,
 		`{"appearance":"DARK"}`, `{"theme":"dark"}`, `{"appearance":1}`, `not json`,
+		// Nothing to change: refused rather than stamping the defaults as chosen.
+		`{}`, `null`,
+		// Trailing data after the object.
+		`{"appearance":"dark"} {"appearance":"light"}`, `{"appearance":"dark"}x`,
 	} {
 		if code, _ := do(grace, "", http.MethodPut, "/api/v1/me/preferences", bad); code != http.StatusBadRequest {
 			t.Errorf("PUT %s → %d, want 400", bad, code)
@@ -141,6 +150,12 @@ func TestPreferences(t *testing.T) {
 	code, body = do("", testToken, http.MethodGet, "/api/v1/me", "")
 	if code != 200 || !strings.Contains(string(body), `"appearance":"system"`) {
 		t.Errorf("token GET /me → %d %s, want defaults", code, body)
+	}
+
+	// The endpoints are documented for API consumers.
+	code, body = do("", "", http.MethodGet, "/api/openapi.json", "")
+	if code != 200 || !strings.Contains(string(body), `"/me/preferences"`) || !strings.Contains(string(body), `"/me"`) {
+		t.Errorf("openapi.json → %d, want /me and /me/preferences documented", code)
 	}
 
 	// Signed out: no access at all.

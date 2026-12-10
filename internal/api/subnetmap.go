@@ -224,11 +224,11 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		if conflicted[a.IP] || (va.MAC != "" && conflicted[va.MAC]) || (h != nil && conflicted[h.StableID]) {
 			e.Flags = append(e.Flags, mapFlagConflict)
 		}
-		if h != nil && !h.IsExpected && !h.Ignored {
-			e.Flags = append(e.Flags, mapFlagNew)
-		}
+		// A decoy is never "new": it is not a device anyone reviews.
 		if e.Family == string(deviceclass.FamilyDecoy) {
 			e.Flags = append(e.Flags, mapFlagDecoy)
+		} else if h != nil && !h.IsExpected && !h.Ignored {
+			e.Flags = append(e.Flags, mapFlagNew)
 		}
 		return e
 	}

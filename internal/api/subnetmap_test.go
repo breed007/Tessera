@@ -136,7 +136,7 @@ func TestSubnetMapOneBed(t *testing.T) {
 	}
 
 	d := entryAt(m, mapDecoy)
-	if d.Family != "decoy" || !slices.Contains(d.Flags, "decoy") || !slices.Contains(d.Flags, "no-probe") {
+	if d.Family != "decoy" || !slices.Equal(d.Flags, []string{"no-probe", "decoy"}) {
 		t.Errorf("honeypot = %+v, want the decoy family, kept out of probing", d)
 	}
 	// A no-probe CIDR marks free addresses too, so the cut shows where the

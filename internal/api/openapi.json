@@ -17,7 +17,8 @@
     { "name": "changes", "description": "Change history for incremental sync" },
     { "name": "metrics", "description": "Counts, trends, Prometheus, system health" },
     { "name": "account", "description": "The caller's identity and interface preferences" },
-    { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list. Exclusions govern discovery probes, not integrations: configured endpoints (UniFi controller, Proxmox hosts, DNS server, Fingerbank, webhooks) are contacted even if an exclusion covers their address." }
+    { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list. Exclusions govern discovery probes, not integrations: configured endpoints (UniFi controller, Proxmox hosts, DNS server, Fingerbank, webhooks) are contacted even if an exclusion covers their address." },
+    { "name": "coverage", "description": "What Tessera can and cannot see here: which identification rules and identity probes have fired, collector health, and the limits of this install" }
   ],
   "paths": {
     "/me": {
@@ -157,6 +158,12 @@
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
         "responses": { "200": { "description": "Approved" }, "403": { "description": "Operator role required" }, "404": { "description": "No pending suggestion with that id" } }
       }
+    },
+    "/coverage": {
+      "get": {
+        "tags": ["coverage"], "summary": "Every inference rule and identity probe with how often it fires on this network and when it last fired (one that never fired has fired false), each polling collector's health and collapse warning, and what this install cannot see, each with a plain reason",
+        "responses": { "200": { "description": "Coverage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Coverage" } } } } }
+      }
     }
   },
   "components": {
@@ -294,6 +301,63 @@
               }
             }
           }
+        }
+      },
+      "Coverage": {
+        "type": "object",
+        "properties": {
+          "generated_at": { "type": "string", "format": "date-time" },
+          "rules": { "type": "array", "items": { "$ref": "#/components/schemas/RuleCoverage" } },
+          "identity_probes": { "type": "array", "items": { "$ref": "#/components/schemas/ProbeCoverage" } },
+          "icmp_mode": { "type": "string", "enum": ["off", "not_started", "datagram", "raw", "unavailable"], "description": "How the active sweep sends ICMP echo: an unprivileged datagram socket, or the raw-socket fallback under CAP_NET_RAW" },
+          "collectors": { "type": "array", "items": { "$ref": "#/components/schemas/CollectorHealth" } },
+          "cannot_see": { "type": "array", "items": { "$ref": "#/components/schemas/Blind" } }
+        }
+      },
+      "RuleCoverage": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "banner:openwrt" },
+          "signal": { "type": "string", "enum": ["port", "vendor", "hostname", "apple", "dhcp", "banner", "tcp"] },
+          "fired": { "type": "boolean", "description": "False if the rule has never fired on this network" },
+          "hosts": { "type": "integer", "description": "Hosts whose evidence the rule matches now" },
+          "decided": { "type": "integer", "description": "Hosts whose inferred class or OS the rule helped decide" },
+          "last_fired": { "type": "string", "format": "date-time", "description": "Latest sighting of a host the rule fired on; kept after the host is forgotten" }
+        }
+      },
+      "ProbeCoverage": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["udn", "hap", "sshfp", "tlsfp"] },
+          "label": { "type": "string" },
+          "probe": { "type": "string", "description": "What reads the identifier" },
+          "fired": { "type": "boolean" },
+          "identifiers": { "type": "integer", "description": "Distinct identifiers of this kind in the log" },
+          "hosts_keyed": { "type": "integer", "description": "Hosts keyed on an identifier of this kind" },
+          "last_fired": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CollectorHealth": {
+        "type": "object",
+        "description": "A polling collector's latest result count against the median of its earlier cycles. A count below health.collapse_fraction of that median is a collapse; while it lasts, devices only that collector saw are not reported offline.",
+        "properties": {
+          "name": { "type": "string", "example": "unifi" },
+          "state": { "type": "string", "enum": ["learning", "ok", "collapsed"] },
+          "last_count": { "type": "integer" },
+          "last_at": { "type": "string", "format": "date-time" },
+          "baseline": { "type": "number", "description": "Median of the earlier cycles in the window" },
+          "threshold": { "type": "number", "description": "A cycle below this is a collapse" },
+          "samples": { "type": "integer", "description": "Earlier cycles in the window" },
+          "reason": { "type": "string" }
+        }
+      },
+      "Blind": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "enum": ["unprivileged_container", "packet_capture_off", "icmp_off", "icmp_unavailable", "scope_skipped", "controller_unreachable", "source_unreadable", "collector_collapsed", "excluded_scope"] },
+          "subject": { "type": "string", "description": "The collector, scope or range the entry is about" },
+          "reason": { "type": "string", "description": "A plain sentence for the interface" },
+          "detail": { "type": "string", "description": "The underlying error, when there is one" }
         }
       }
     }

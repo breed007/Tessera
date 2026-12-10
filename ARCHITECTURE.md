@@ -522,10 +522,14 @@ as a moved `model` or `vendor`.
   none the model is left empty and the hardware line falls back to the class.
   Measured on the QA network: a controller's fingerprint database, keyed on a
   module maker's OUI, gave the module's chip family as the model of several
-  unrelated devices. A value an operator types is kept.
+  unrelated devices. A value an operator types is kept. The table lists only
+  companies that sell nothing but chips, modules and their development boards
+  under their own name, and whose name is not an ordinary word or another
+  company's: a wrong entry would empty the model of a real product.
 - **Legal suffixes are stripped from vendor names** (`Inc.`, `GmbH`,
-  `Co., Ltd.`, in any case, with or without periods, commas or spaces between
-  them), only from the end and never down to nothing. The stored and shown
+  `Co., Ltd.`, `GmbH & Co. KG`, in any case, with or without periods, commas
+  or spaces, including Unicode spaces, between them), only from the end and
+  never down to nothing; an `&` or `-` left dangling goes with the suffix. The stored and shown
   vendor is the stripped one. Inference still reads the registry's full name,
   so a vendor rule written against it keeps matching.
 - **The specificity guard.** A model value that is a less specific form of
@@ -535,8 +539,14 @@ as a moved `model` or `vendor`.
   them found in the other value in the same order. "Widget 4K" yields to
   "Widget 4K (3rd generation)"; "Phone 7" does not yield to "Phone 7a", because
   a word must match whole. Two values with the same words are left to the
-  ranking. A less specific form also opens no conflict with the value shown. A
-  manual model is exempt: an operator who shortens a model has corrected it.
+  ranking. Only live evidence can take over: a candidate whose decayed
+  confidence is below the conflict floor (10) is not considered, so one weak,
+  old, longer report cannot hold the model against fresh ones. When the guard
+  does override the ranked winner, a model conflict is opened between the
+  value shown and the ranked one, so the override is visible and correctable;
+  when the more specific value wins on rank anyway, a vaguer form opens no
+  conflict. A manual model is exempt: an operator who shortens a model has
+  corrected it.
 
 ### The confidence ladder
 

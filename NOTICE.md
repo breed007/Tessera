@@ -65,6 +65,36 @@ removed without touching the identification engine.
 
 ---
 
+## Naming tables (2.0 E5)
+
+Two small tables in `internal/naming` decide how vendor and model names are
+shown. Both are written for Tessera, as Go source, and are covered by
+Tessera's MIT license; neither copies a third-party data file. Their sources:
+
+### Legal-form suffixes (`legalSuffix` in `internal/naming/naming.go`)
+
+- **Contents:** 33 legal-form words and abbreviations (`Inc`, `GmbH`, `Ltd`,
+  `Pte`, `B.V.` and similar) removed from the end of a vendor name.
+- **Source:** the ISO 20275 Entity Legal Forms (ELF) code list, as published by
+  GLEIF — <https://www.gleif.org/en/about-lei/code-lists/iso-20275-entity-legal-forms-code-list>
+  (version 1.6, 2026-02-19, checked 2026-12-10). The forms were chosen from
+  the list's abbreviation columns. A few are parts of a longer abbreviation
+  the list gives (`Pte` from `Pte. Ltd.`, `Pty` from `Pty Ltd`); the table
+  strips such forms one word at a time.
+- **License:** GLEIF's data terms of use
+  (<https://www.gleif.org/en/meta/lei-data-terms-of-use>) state that its data
+  is provided under **CC0 1.0 Universal**. Nothing from the list is
+  redistributed beyond the abbreviations themselves.
+
+### Component makers (`componentMakers` in `internal/naming/components.go`)
+
+- **Contents:** about 30 companies whose products are chips or radio modules
+  built into other makers' devices (Wi-Fi, Bluetooth and cellular).
+- **Source:** each company's own published description of what it sells, at
+  the website named beside its entry in the source. The table records which
+  companies are included, not any text from those sites.
+- **License:** Tessera's own (MIT).
+
 ## Typeface
 
 ### `internal/web/assets/fonts/atkinson-hyperlegible-next-wght.woff2`

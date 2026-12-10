@@ -111,9 +111,9 @@ classification on the next rebuild, silently. `tessera diff -db <copy>` makes
 that visible before it ships: it replays the copy's log with this build and
 compares the result, host by host, with the entities stored in the copy, or
 with another build's replay of the same log (`-against <binary>`). Identity
-key, device class, OS, OS version, model, display name and confidence are
-compared, with the source and rules that decided the class and the OS, and so
-is the set of MACs each host owns.
+key, device class, OS, OS version, model, vendor, display name and confidence
+are compared, with the source and rules that decided the class and the OS, and
+so is the set of MACs each host owns.
 
 - **The input is never written.** It is opened read-only and copied into a
   private temporary directory; only the copy is migrated and read, and SQLite
@@ -158,6 +158,10 @@ is the set of MACs each host owns.
 - **Fields the baseline cannot know** (a database written before OS version or
   provenance were stored) are listed as not compared instead of reported as
   changed on every host.
+- **The vendor (2.0 E5)** is the one the API shows for the host: its first
+  interface, in MAC order, that has one. A replay lists the optional fields it
+  carries (`fields`); an `-against` build whose replay does not list `vendor`
+  (anything before E5) has its vendor listed as not compared. Report schema 3.
 
 The reconciler's `Replay` is the same fold as `Rebuild` without the write, and
 is deterministic: the same log, merges, precedence and clock give the same
@@ -502,6 +506,37 @@ probe says "26.6" — and folding them into one string let the weaker, more
 numerous bare guesses beat the versioned ones. A version attaches only when its
 own source also stated the winning `os_guess`, so a release derived for one
 family can never be printed against another.
+
+### Naming (2.0 E5)
+
+Three rules decide how a vendor and a model are shown (`internal/naming`). All
+three run in the reconciler, on its in-memory copy of each value: the
+observation log keeps exactly what a collector reported, and because the
+entities carry the result, `tessera diff` shows every effect of a naming change
+as a moved `model` or `vendor`.
+
+- **A component is not the device.** A model whose first words are the name of
+  a chip or radio-module maker (`componentMakers`) says what is inside the
+  device. It contributes no candidate, like a device class that normalizes to
+  nothing, so any product name for the device wins whatever its rank, and with
+  none the model is left empty and the hardware line falls back to the class.
+  Measured on the QA network: a controller's fingerprint database, keyed on a
+  module maker's OUI, gave the module's chip family as the model of several
+  unrelated devices. A value an operator types is kept.
+- **Legal suffixes are stripped from vendor names** (`Inc.`, `GmbH`,
+  `Co., Ltd.`, in any case, with or without periods, commas or spaces between
+  them), only from the end and never down to nothing. The stored and shown
+  vendor is the stripped one. Inference still reads the registry's full name,
+  so a vendor rule written against it keeps matching.
+- **The specificity guard.** A model value that is a less specific form of
+  another candidate never wins over it, whatever the ranks or the
+  source-precedence setting. "Less specific form" is defined on words (runs of
+  letters and digits, compared without regard to case): fewer words, all of
+  them found in the other value in the same order. "Widget 4K" yields to
+  "Widget 4K (3rd generation)"; "Phone 7" does not yield to "Phone 7a", because
+  a word must match whole. Two values with the same words are left to the
+  ranking. A less specific form also opens no conflict with the value shown. A
+  manual model is exempt: an operator who shortens a model has corrected it.
 
 ### The confidence ladder
 

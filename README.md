@@ -249,12 +249,20 @@ The honeypot itself appears as a device of class `decoy`. If the controller is
 unreachable when Tessera starts, the first sweep waits up to 90 seconds and then
 runs with the honeypot exclusions it already had.
 
-Tessera also looks for decoys no controller reports: a device that accepts
-connections on SSH and at least two other ports but never answers on any of
-them. It suggests an exclusion and leaves it pending until you approve it in
-**Settings → Exclusions**. Set `active_probe.auto_exclude_suspected_decoys: true`
-to apply these suggestions without waiting. Deleting a suggestion declines it,
-and Tessera won't suggest that address again.
+Tessera also looks for decoys no controller reports: a device with at least
+three open ports where both SSH and a web port accept a connection and then send
+nothing at all. This needs service banners on (`discovery.active_banners`), and
+in practice it applies to devices on other subnets, since a device on Tessera's
+own segment usually has a vendor MAC that already identifies it. Tessera
+suggests an exclusion and leaves it pending until you approve it in
+**Settings → Exclusions**, and withdraws the suggestion if the device later
+answers. Deleting a suggestion declines it, and Tessera won't suggest that
+address again. Set `active_probe.auto_exclude_suspected_decoys: true` to apply
+suggestions without waiting; each automatic exclusion lasts 14 days, then the
+device is checked again.
+
+Until the controller's honeypot list has been read after a start, the SNMP
+**Test** button in Settings refuses to send anything.
 
 **Downgrading.** Version 1.1.2 knows only the *Ignored* flag. Going back to it
 keeps the devices that were ignored before the upgrade, but every exclusion

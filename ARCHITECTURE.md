@@ -293,15 +293,32 @@ exclusion stops applying without a reload.
 heuristic proposes a `suggested` `no-probe` exclusion after each reconcile. It
 comes from one capture of a gateway honeypot by Tessera's own prober (fixture
 `decoy-gateway-honeypot`): TCP 22, 80 and 445 accepted a connection and never
-sent a byte, and every other port was silently dropped. An SSH server sends its
-identification string first (RFC 4253 §4.2), so the rule is a silent port 22
-plus at least two more open ports, none of which has ever produced a banner. A
-silent HTTP port is not counted, because Tessera records an HTTP banner only from
-the `Server` header and an ordinary server without one looks the same. The
-heuristic never fires on a host a controller, vendor fingerprint or operator has
-described, proposes each address once (deleting a suggestion declines it for
-good), and applies nothing by itself unless `active_probe.auto_exclude_suspected_decoys`
-is set.
+sent a byte, and every other port was silently dropped. The rule: at the latest
+sighting of each port, within the last week, port 22 sent zero bytes (an SSH
+server speaks first, RFC 4253 §4.2) and an HTTP port sent zero bytes in answer
+to Tessera's HEAD, with at least three TCP ports open and no banner on any.
+
+Silence must be proven, not inferred from a missing banner. The prober records
+a `silent_service` observation only when its banner grab ran (banners on) on 22
+or an HTTP port and read nothing; an HTTP answer without a `Server` header is
+not silent. With banners off nothing is recorded and nothing is suspected, and
+an SSH tarpit beside client-first services (TLS, SMB, RDP) does not qualify. A
+host with a vendor MAC is skipped as already identified, so in practice the
+rule works off the local segment, where Tessera sees no MAC.
+
+The heuristic never fires on a host a controller, vendor fingerprint or
+operator has described. Deleting a pending suggestion declines it for good; a
+pending suggestion whose host stops qualifying (a banner appears, or the
+evidence ages out) is withdrawn. Nothing applies by itself unless
+`active_probe.auto_exclude_suspected_decoys` is set, and then each automatic
+exclusion expires after 14 days: it stops the probing that could clear the
+host, so after expiry probing resumes and the host is excluded again only on
+fresh evidence.
+
+**A controller-declared honeypot has no owner MAC.** The gateway hosting it
+answers ARP for its address, so an ARP binding to it is real, but the reconciler
+never lets one pull the address (or the `decoy` class) onto the gateway: the
+honeypot stays its own ip-keyed host.
 
 Security-finding suppressions stay separate: accepting a risk on a device is a
 different decision from not looking at it.

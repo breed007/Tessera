@@ -179,6 +179,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/host", s.handleHost)
 	mux.HandleFunc("GET /api/subnets", s.handleSubnets)
 	mux.HandleFunc("GET /api/subnet", s.handleSubnet)
+	// The mosaic's address map; the CIDR's slash may be escaped or literal.
+	mux.HandleFunc("GET /api/subnet/{cidr}/map", s.handleSubnetMap)
+	mux.HandleFunc("GET /api/subnet/{addr}/{bits}/map", s.handleSubnetMap)
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/topology", s.handleTopology)
 	mux.HandleFunc("GET /api/security", s.handleSecurity)
@@ -390,6 +393,11 @@ func v1Alias(next http.Handler) http.Handler {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = "/api/" + strings.TrimPrefix(r.URL.Path, "/api/v1/")
+			// Keep an escaped path in step, or an escaped slash inside one
+			// segment (a CIDR in /subnet/{cidr}/map) would split it in two.
+			if r.URL.RawPath != "" {
+				r2.URL.RawPath = "/api/" + strings.TrimPrefix(r.URL.RawPath, "/api/v1/")
+			}
 			next.ServeHTTP(w, r2)
 			return
 		}

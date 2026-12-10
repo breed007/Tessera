@@ -152,6 +152,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
 	mux.HandleFunc("POST /api/me/password", s.handleChangePassword)
+	mux.HandleFunc("PUT /api/me/preferences", s.handlePutPreferences)
 
 	// Read API.
 	mux.HandleFunc("GET /api/summary", s.handleSummary)

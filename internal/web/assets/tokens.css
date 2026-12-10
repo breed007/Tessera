@@ -1,0 +1,222 @@
+/* Tessera design tokens (docs/design-2.0.md §4).
+
+   Mineral glazes on a cool lime-mortar ground. Each theme is a complete set of
+   values, not an inversion: dark mode lifts the glazes so they keep their
+   contrast on a dark mortar, and steps the weights down because light text on a
+   dark ground blooms.
+
+   The theme blocks are scoped to [data-theme] as well as :root so any element
+   can force a theme for its subtree (the component sheet shows both side by
+   side). That only works for tokens declared in these blocks: a custom property
+   that refers to another one is resolved where it is declared, so an alias
+   declared once on :root would keep the root theme's value inside a forced
+   subtree. Declare every color token in each theme block.
+
+   internal/web/contrast_test.go reads this file and checks every text pair for
+   WCAG AA (4.5:1) and every tile edge and state mark for 3:1 against the mortar,
+   in both themes. Change a value here and that test tells you what it broke. */
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("fonts/atkinson-hyperlegible-next-wght.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ── light (and the default before the browser reports a preference) ─────── */
+:root,
+[data-theme="light"] {
+  --mortar: #d5d9d3;       /* page ground; the bed between tiles */
+  --bed: #eef0ec;          /* panels: freshly floated mortar */
+  --raised: #e3e6e1;       /* a control or card set on a panel; hover */
+  --ink: #1d2a31;          /* slate ink: text */
+  --ink-2: #4a5a62;        /* secondary text; AA on mortar, bed and raised */
+  --ink-3: #6a777c;        /* NOT for text: pin-pricks, outlines, control edges (3:1 on mortar) */
+  --rule: #bfc5bf;         /* hairlines between rows; decorative, carries no meaning */
+
+  /* Tile glazes, one per device family. */
+  --t-infra: #2c4a86;      /* lapis: network infrastructure */
+  --t-compute: #2b7a6f;    /* verdigris: servers, VMs, containers, storage */
+  --t-personal: #c08a26;   /* ochre: computers, phones, tablets */
+  --t-media: #7a3a5a;      /* porphyry: media, speakers, displays */
+  --t-things: #77863a;     /* olive: IoT and VoIP */
+  --t-periph: #6b5440;     /* umber: printers and cameras */
+  --t-unknown: #a3a8a4;    /* stone: not yet identified (unglazed) */
+
+  --risk: #b4302a;         /* cinnabar: conflicts and findings only, as a mark */
+  --risk-text: #a12a25;    /* cinnabar for words: AA where the mark color is not */
+
+  /* Tile edge. Ochre, olive and stone sit under 3:1 against the light mortar,
+     so every tile carries a fired edge, a darker rim composited over its own
+     glaze, and it is the edge that meets 3:1. */
+  --tile-edge: rgb(0 0 0 / 0.4);
+  --fresh: #ffffff;        /* the "new" rim */
+  --fresh-keyline: #1d2a31;/* inside the rim, so it reads on light and dark glazes alike */
+
+  --w-body: 400;
+  --w-strong: 600;
+  --w-display: 800;
+  color-scheme: light;
+}
+
+/* ── dark: followed from the browser when the choice is System ─────────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mortar: #1b2125;
+    --bed: #252c31;
+    --raised: #2d353b;
+    --ink: #e3e7e2;
+    --ink-2: #a7b2b4;
+    --ink-3: #78858a;
+    --rule: #38424a;
+    --t-infra: #4f72bd;
+    --t-compute: #3aa392;
+    --t-personal: #d9a540;
+    --t-media: #a9557f;
+    --t-things: #9aad50;
+    --t-periph: #9a7a5c;
+    --t-unknown: #5f686c;
+    --risk: #e0574e;
+    --risk-text: #f07c72;
+    --tile-edge: rgb(255 255 255 / 0.28);
+    --fresh: #e3e7e2;
+    --fresh-keyline: #1b2125;
+    --w-body: 370;
+    --w-strong: 560;
+    --w-display: 740;
+    color-scheme: dark;
+  }
+}
+
+/* ── dark: chosen explicitly. Must match the block above value for value; the
+   contrast test fails if the two drift apart. ──────────────────────────────── */
+[data-theme="dark"] {
+  --mortar: #1b2125;
+  --bed: #252c31;
+  --raised: #2d353b;
+  --ink: #e3e7e2;
+  --ink-2: #a7b2b4;
+  --ink-3: #78858a;
+  --rule: #38424a;
+  --t-infra: #4f72bd;
+  --t-compute: #3aa392;
+  --t-personal: #d9a540;
+  --t-media: #a9557f;
+  --t-things: #9aad50;
+  --t-periph: #9a7a5c;
+  --t-unknown: #5f686c;
+  --risk: #e0574e;
+  --risk-text: #f07c72;
+  --tile-edge: rgb(255 255 255 / 0.28);
+  --fresh: #e3e7e2;
+  --fresh-keyline: #1b2125;
+  --w-body: 370;
+  --w-strong: 560;
+  --w-display: 740;
+  color-scheme: dark;
+}
+
+/* ── legacy 1.x names ─────────────────────────────────────────────────────────
+   Aliases for the 1.x palette names, kept only until U2–U7 retire the screens
+   and branches that still use them. Do not use them in new code. They are set
+   on every themed element, not just :root, so each resolves against its own
+   subtree's theme (see the note at the top). assets_test.go fails if one is
+   removed while still referenced. */
+:root,
+[data-theme] {
+  --accent: var(--ink);
+  --accent-dim: var(--ink-3);
+  --text: var(--ink);
+  --bg: var(--mortar);
+  --surface: var(--bed);
+  --surface-raised: var(--raised);
+  --hairline: var(--rule);
+  --muted: var(--ink-2);
+  --faint: var(--ink-2);
+  --absent: var(--risk-text);
+  --warning: var(--risk-text);
+  --error: var(--risk-text);
+  --mono: var(--font);
+}
+
+/* ── type, shape, size and density (theme-independent) ─────────────────────── */
+:root {
+  --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+
+  /* Scale 30 / 24 / 19 / 15 / 13. Text size "large" adds 2 px to each step;
+     tiles do not scale with it, so the mosaic stays a map. */
+  --fs-display: 30px;
+  --fs-title: 24px;
+  --fs-heading: 19px;
+  --fs-body: 15px;
+  --fs-small: 13px;
+
+  /* Tiles 30 px on 3 px mortar joints, 3 px radius; panels and controls have
+     their own radius, one per kind of thing. */
+  --tile: 30px;
+  --joint: 3px;
+  --r-tile: 3px;
+  --r-control: 6px;
+  --r-panel: 8px;
+
+  /* A stale tile keeps this share of its glaze; the rest is mortar. */
+  --stale: 42%;
+
+  /* Density: comfortable is the default; compact tightens list rows. */
+  --row-pad: 8px;
+  --stack: 12px;
+}
+:root[data-text-size="large"] {
+  --fs-display: 32px;
+  --fs-title: 26px;
+  --fs-heading: 21px;
+  --fs-body: 17px;
+  --fs-small: 15px;
+}
+:root[data-density="compact"] {
+  --row-pad: 4px;
+  --stack: 8px;
+}
+@media (max-width: 720px) {
+  :root { --tile: 17px; --joint: 2px; }
+}
+
+/* ── base ──────────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--mortar);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  font-weight: var(--w-body);
+  /* Addresses, MACs and counts line up in columns without a second typeface. */
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+/* A forced-theme subtree repaints itself; weights are numbers once inherited,
+   so they are set again here for the subtree's theme. */
+[data-theme] {
+  background: var(--mortar);
+  color: var(--ink);
+  font-weight: var(--w-body);
+}
+:root[data-theme] { background: var(--mortar); }
+button, input, select, textarea { font: inherit; color: inherit; }
+b, strong { font-weight: var(--w-strong); }
+a { color: inherit; text-underline-offset: 3px; }
+
+/* Keyboard focus is always visible, in ink, which meets 3:1 on every ground. */
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Motion answers an action and is dropped entirely when the user asks. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

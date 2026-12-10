@@ -60,6 +60,9 @@ type Store interface {
 	CountUsers(ctx context.Context) (int, error)
 	CountAdmins(ctx context.Context) (int, error)
 
+	UserPreferences(ctx context.Context, userID int64) (Preferences, bool, error)
+	SetUserPreferences(ctx context.Context, userID int64, p Preferences) error
+
 	CreateSession(ctx context.Context, token, username string, role Role, expires time.Time) error
 	Session(ctx context.Context, token string) (username string, role Role, ok bool, err error)
 	DeleteSession(ctx context.Context, token string) error

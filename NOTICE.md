@@ -65,6 +65,29 @@ removed without touching the identification engine.
 
 ---
 
+## Typeface
+
+### `internal/web/assets/fonts/atkinson-hyperlegible-next-wght.woff2`
+
+- **Contents:** Atkinson Hyperlegible Next, upright, variable weight axis
+  200–800, WOFF2. Font version 2.001. The italic is not bundled.
+- **Source:** <https://github.com/googlefonts/atkinson-hyperlegible-next>, file
+  `fonts/webfonts/AtkinsonHyperlegibleNext[wght].woff2` at commit
+  `7925f50f649b3813257faf2f4c0b381011f434f1` (the commit the Google Fonts
+  catalog builds from, per `ofl/atkinsonhyperlegiblenext/METADATA.pb` in
+  <https://github.com/google/fonts>). Bundled unmodified; SHA-256
+  `abde1ad5cf78b9ac575ef90d991f2e9101eb0b3b6668bde9a00e2e1e27d99afd`.
+- **Copyright:** 2020–2024 The Atkinson Hyperlegible Next Project Authors.
+  Designed for the Braille Institute.
+- **License:** SIL Open Font License 1.1. The full text, as shipped upstream at
+  the same commit, is in `internal/web/assets/fonts/OFL.txt`.
+- **Used by:** `internal/web/assets/tokens.css`.
+
+## Interface icons
+
+The interface icons in `internal/web/assets/icons.js` and the mark are drawn for
+Tessera and are covered by Tessera's own license.
+
 ## Device icons
 
 Icons served by the web UI are original SVGs, or drawn from Simple Icons

@@ -15,9 +15,20 @@
     { "name": "topology", "description": "Physical/logical network map" },
     { "name": "posture", "description": "Security findings and conflicts" },
     { "name": "changes", "description": "Change history for incremental sync" },
-    { "name": "metrics", "description": "Counts, trends, Prometheus, system health" }
+    { "name": "metrics", "description": "Counts, trends, Prometheus, system health" },
+    { "name": "account", "description": "The caller's identity and interface preferences" }
   ],
   "paths": {
+    "/me": {
+      "get": { "tags": ["account"], "summary": "The caller's identity and role, and their interface preferences (defaults for an API token, which has no account)", "responses": { "200": { "description": "Identity", "content": { "application/json": { "schema": { "type": "object", "properties": { "username": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "operator", "viewer"] }, "is_admin": { "type": "boolean" }, "can_edit": { "type": "boolean" }, "preferences": { "$ref": "#/components/schemas/Preferences" } } } } } } } }
+    },
+    "/me/preferences": {
+      "put": {
+        "tags": ["account"], "summary": "Change the signed-in user's own interface preferences. A partial update: omitted fields keep their value. Session only; an API token gets 403.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "minProperties": 1, "properties": { "appearance": { "type": "string", "enum": ["light", "dark", "system"] }, "text_size": { "type": "string", "enum": ["default", "large"] }, "density": { "type": "string", "enum": ["comfortable", "compact"] } } } } } },
+        "responses": { "200": { "description": "The saved preferences", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preferences" } } } }, "400": { "description": "Unknown field, value outside the allowed set, empty body, or data after the object" }, "403": { "description": "Not a signed-in user (API token or open mode)" } }
+      }
+    },
     "/summary": {
       "get": { "tags": ["metrics"], "summary": "Top-line counts (hosts, addresses, subnets, services, conflicts, observations)", "responses": { "200": { "description": "Counts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Summary" } } } } } }
     },
@@ -106,6 +117,15 @@
       "apiTokenHeader": { "type": "apiKey", "in": "header", "name": "X-API-Token" }
     },
     "schemas": {
+      "Preferences": {
+        "type": "object",
+        "properties": {
+          "appearance": { "type": "string", "enum": ["light", "dark", "system"], "description": "system follows the browser's prefers-color-scheme (default)" },
+          "text_size": { "type": "string", "enum": ["default", "large"] },
+          "density": { "type": "string", "enum": ["comfortable", "compact"] },
+          "updated_at": { "type": "string", "format": "date-time", "description": "Absent until the user first saves a choice" }
+        }
+      },
       "Summary": {
         "type": "object",
         "properties": {

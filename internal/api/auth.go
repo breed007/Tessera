@@ -21,6 +21,11 @@ const sessionCookie = "tessera_session"
 type principal struct {
 	username string
 	role     account.Role
+	// session is true only for a signed-in user (cookie). API tokens and the
+	// insecure open mode carry a name but have no account behind them, so
+	// anything stored per user (preferences) refuses them on this flag rather
+	// than on the shape of the name.
+	session bool
 }
 
 type ctxKey int
@@ -36,17 +41,17 @@ func principalFrom(ctx context.Context) (principal, bool) {
 func (s *Server) principal(r *http.Request) (principal, bool) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if user, role, ok := s.accounts.Session(r.Context(), c.Value); ok {
-			return principal{user, role}, true
+			return principal{username: user, role: role, session: true}, true
 		}
 	}
 	presented := bearerToken(r)
 	if s.token != "" && presented != "" && ctEqual(presented, s.token) {
-		return principal{"api-token", account.RoleAdmin}, true
+		return principal{username: "api-token", role: account.RoleAdmin}, true
 	}
 	// Named, revocable API tokens (for dashboards, sync jobs and scripts).
 	if presented != "" {
 		if name, role, ok := s.accounts.VerifyAPIToken(r.Context(), presented); ok {
-			return principal{"token:" + name, role}, true
+			return principal{username: "token:" + name, role: role}, true
 		}
 	}
 	return principal{}, false
@@ -83,7 +88,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 		if s.allowInsecure || s.publicPath(r.URL.Path) {
 			// Even when open, attach an admin principal so write handlers work.
 			if s.allowInsecure {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey, principal{"insecure", account.RoleAdmin})))
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey, principal{username: "insecure", role: account.RoleAdmin})))
 				return
 			}
 			next.ServeHTTP(w, r)

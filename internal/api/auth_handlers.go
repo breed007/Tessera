@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -55,6 +56,16 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r.Context())
+	// Interface preferences (2.0): the defaults for anything without an account
+	// behind it, so the UI always has a complete set to apply.
+	prefs := account.DefaultPreferences()
+	if p.session {
+		var err error
+		if prefs, err = s.accounts.Preferences(r.Context(), p.username); err != nil {
+			writeErr(w, http.StatusInternalServerError, "could not read preferences")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username":          p.username,
 		"role":              string(p.role),
@@ -62,7 +73,47 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"can_edit":          account.CanEdit(p.role), // admin or operator: may curate inventory
 		"can_store_secrets": s.settings.CanStoreSecrets(),
 		"tls":               s.tls.Enabled,
+		"preferences":       prefs,
 	})
+}
+
+// handlePutPreferences updates the caller's own interface preferences. There
+// is no user id in the path: the account is always the signed-in one, so no
+// role can reach another user's preferences, and every role (viewer included)
+// may change its own. Unknown fields are refused so a typo is an error, not a
+// silent no-op.
+func (s *Server) handlePutPreferences(w http.ResponseWriter, r *http.Request) {
+	p, ok := principalFrom(r.Context())
+	if !ok || !p.session {
+		writeErr(w, http.StatusForbidden, account.ErrNoUser.Error())
+		return
+	}
+	var patch account.PreferencesPatch
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&patch); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad JSON: "+err.Error())
+		return
+	}
+	// One object and nothing after it: a second value would otherwise be
+	// silently ignored.
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "bad JSON: unexpected data after the object")
+		return
+	}
+	prefs, err := s.accounts.SetPreferences(r.Context(), p.username, patch)
+	switch {
+	case errors.Is(err, account.ErrInvalidPreference):
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, account.ErrNoUser):
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, "could not save preferences")
+		return
+	}
+	writeJSON(w, http.StatusOK, prefs)
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {

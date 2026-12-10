@@ -45,7 +45,34 @@ async function loadIcons(force) { if (force || !iconCache) iconCache = await get
 
 // ── auth ─────────────────────────────────────────────────────────────────────
 
+// ── appearance (light / dark / system, text size, density) ──────────────────
+// appearance.js has already painted the last choice this browser saw. Signed
+// in, the account is the source of truth: its saved choice wins, and a choice
+// made before sign-in is carried onto an account that has none yet. Before
+// sign-in the choice stays in this browser only.
+
+// savePrefs stores the full preference set on the signed-in account. A token
+// or the insecure open mode has no account (403); the choice then stays in
+// this browser, which is all the fallback there is.
+async function savePrefs(prefs) {
+  if (!me) return;
+  try {
+    await fetch("/api/me/preferences", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appearance: prefs.appearance, text_size: prefs.text_size, density: prefs.density }),
+    });
+  } catch { /* offline: the local copy still applies */ }
+}
+
+function syncPrefs() {
+  const A = window.TesseraAppearance;
+  const carry = A.reconcile(me.preferences);
+  if (carry) savePrefs(carry);
+  A.renderSwitch($("appearance-switch"), savePrefs);
+}
+
 async function showAuth() {
+  window.TesseraAppearance.renderSwitch($("login-appearance"));
   $("login").classList.remove("hidden");
   let st = { first_run: false, token_required: false };
   try { st = await fetch("/api/setup/status").then((r) => r.json()); } catch {}
@@ -87,11 +114,11 @@ function renderUserbar() {
   const settings = me.is_admin ? link("system", "System") + link("settings", "Settings") : "";
   $("userbar").innerHTML =
     `<nav class="nav">${link("dashboard", "Dashboard")}${link("activity", "Activity")}${link("topology", "Topology")}${link("ports", "Ports")}${link("observations", "Observations")}${link("security", "Security")}${settings}</nav>` +
-    `<button id="nav-search" class="nav-search" title="Search devices, subnets, services (⌘K or /)">🔍 <kbd>⌘K</kbd></button>` +
+    `<button id="nav-search" class="nav-search" title="Search devices, subnets, services (⌘K or /)" aria-label="Search">${window.TesseraIcons.svg("search")} <kbd>⌘K</kbd></button>` +
     `<b>${esc(me.username)}</b><span class="role">${esc(me.role)}</span><a id="nav-logout">Logout</a>`;
   for (const a of document.querySelectorAll("#userbar .nav-link")) a.onclick = () => showView(a.dataset.view);
   $("nav-search").onclick = () => openPalette();
-  $("nav-logout").onclick = async () => { await post("/api/logout"); location.reload(); };
+  $("nav-logout").onclick = async () => { await post("/api/logout"); window.TesseraAppearance.forgetChoice(); location.reload(); };
 }
 
 // ── inventory (unchanged behavior, admin-gated annotation) ───────────────────
@@ -112,7 +139,7 @@ async function refresh() {
 // ── trend charts (hand-rolled SVG, no deps) ──────────────────────────────────
 // sparkLine draws a filled line chart from [{t,v}] points into a viewBox.
 function sparkLine(points, opts) {
-  const o = Object.assign({ w: 300, h: 90, pad: 6, color: "var(--accent)", fmt: (v) => v }, opts || {});
+  const o = Object.assign({ w: 300, h: 90, pad: 6, color: "var(--ink)", fmt: (v) => v }, opts || {});
   if (!points || points.length === 0) return `<div class="chart-empty">no data yet</div>`;
   const xs = points.map((p) => new Date(p.t).getTime());
   const ys = points.map((p) => p.v);
@@ -137,7 +164,7 @@ function utilBars(subnets) {
   if (!subnets || !subnets.length) return `<div class="chart-empty">no subnets</div>`;
   return `<div class="ubars">${subnets.slice(0, 8).map((s) => {
     const pct = Math.round((s.utilization || 0) * 100);
-    const col = pct >= 90 ? "var(--absent)" : pct >= 75 ? "#e0a23c" : "var(--accent)";
+    const col = "var(--ink)"; // a number in a column says how full; cinnabar is for findings
     return `<div class="ubar"><span class="ubar-l mono">${esc(s.name || s.cidr)}</span>
       <span class="ubar-track"><span class="ubar-fill" style="width:${s.total ? pct : 0}%;background:${col}"></span></span>
       <span class="ubar-v">${s.total ? pct + "%" : "—"} <span class="muted-note">(${s.used}${s.total ? "/" + s.total : ""})</span></span></div>`;
@@ -248,8 +275,8 @@ async function renderTrends() {
   if (growth.length === 0 && avail.length === 0 && subnets.length === 0) { sec.classList.add("hidden"); return; }
   sec.classList.remove("hidden");
   $("trends-body").innerHTML = `<div class="charts">
-    <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--accent)" })}</div>
-    <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "#4aa3ff" })}</div>
+    <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--ink)" })}</div>
+    <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "var(--ink-2)" })}</div>
     <div class="chart-card"><h3>Subnet utilization</h3>${utilBars(subnets)}</div>
   </div>`;
 }
@@ -500,7 +527,7 @@ async function renderTopology(preserveView) {
     const tog = n._hasKids ? `<button class="tnode-tog" data-tid="${esc(n.stable_id)}" title="${n._collapsed ? "Expand" : "Collapse"}">${n._collapsed ? "+" : "–"}</button>` : "";
     return `<foreignObject x="${n._x}" y="${n._y}" width="${NODE_W}" height="${NODE_H}">
       <div class="tnode" data-id="${esc(n.stable_id)}" xmlns="http://www.w3.org/1999/xhtml">
-        <span class="dev-icon" style="${iconStyle(n.icon_url, "var(--accent)")}"></span>
+        <span class="dev-icon" style="${iconStyle(n.icon_url, "var(--ink)")}"></span>
         <span class="tnode-text"><span class="tnode-name">${esc(n.name)}</span>${n.sub ? `<span class="tnode-sub">${esc(n.sub)}</span>` : ""}</span>
         ${tog}
       </div></foreignObject>`;
@@ -514,7 +541,7 @@ async function renderTopology(preserveView) {
       <span class="muted-note">Drag to pan · scroll or +/− to zoom · click a device to open · the ± on a node expands/collapses its branch</span>
     </div>
     <div class="topo-canvas" id="topo-canvas"><svg id="topo-svg"><g id="topo-g"><g class="topo-edges">${edgeSVG}</g>${nodeSVG}</g></svg></div>
-    ${unplaced.length ? `<details class="topo-unplaced"><summary>Unplaced devices <span class="badge">${unplaced.length}</span></summary>${unplaced.map((u) => `<div class="topo-row" data-id="${esc(u.stable_id)}"><span class="dev-icon" style="${iconStyle(u.icon_url, "var(--accent)")}"></span>${esc(u.name)}${u.sub ? ` <span class="topo-sub">${esc(u.sub)}</span>` : ""}</div>`).join("")}</details>` : ""}`;
+    ${unplaced.length ? `<details class="topo-unplaced"><summary>Unplaced devices <span class="badge">${unplaced.length}</span></summary>${unplaced.map((u) => `<div class="topo-row" data-id="${esc(u.stable_id)}"><span class="dev-icon" style="${iconStyle(u.icon_url, "var(--ink)")}"></span>${esc(u.name)}${u.sub ? ` <span class="topo-sub">${esc(u.sub)}</span>` : ""}</div>`).join("")}</details>` : ""}`;
 
   initTopoPan();
   const canvas = $("topo-canvas"), svg = $("topo-svg");
@@ -659,7 +686,7 @@ async function renderPortmap() {
         <span class="port-num">${p.port}</span>${p.device ? `<span class="port-dev">${esc(p.device)}</span>` : ""}</div>`;
     }).join("");
     return `<div class="faceplate">
-      <div class="faceplate-head"><span class="dev-icon" style="${iconStyle(sw.icon_url, "var(--accent)")}"></span>
+      <div class="faceplate-head"><span class="dev-icon" style="${iconStyle(sw.icon_url, "var(--ink)")}"></span>
         <b>${esc(sw.name)}</b>${sw.model ? ` <span class="topo-sub">${esc(sw.model)}</span>` : ""}
         <span class="topo-link">${sw.used}/${sw.total} ports</span></div>
       <div class="ports">${cells}</div></div>`;
@@ -682,31 +709,12 @@ function renderDrill(title, cols, rows) {
 }
 const expectedPill = (v) => v ? `<span class="pill yes">expected</span>` : `<span class="pill no">new</span>`;
 
-// Brand/OS logo colors — each glyph painted in its official brand color (values
-// tuned for legibility on the dark surface). Generic device-type icons aren't
-// listed and fall back to the theme color passed by the caller.
-const BRAND_COLORS = {
-  amazon: "#ff9900", apple: "#e6ebed", google: "#4285f4", intel: "#1c91e6",
-  microsoft: "#00a4ef", samsung: "#4263eb", synology: "#c7c8ca", ubiquiti: "#2596ff",
-  android: "#3ddc84", ubuntu: "#e95420", debian: "#e0457b", raspberrypi: "#e5447a", linux: "#f6c915",
-  fortinet: "#ee3124", opnsense: "#f0703a", pfsense: "#d0d3d6",
-  // Networking vendors / homelab / smart-home brands (official Simple Icons hues,
-  // dark ones lightened for legibility on the surface).
-  tplink: "#4acbd6", netgear: "#c7c8ca", asus: "#cfd3d6", mikrotik: "#8aa0ad", cisco: "#1ba0d7",
-  huawei: "#ff2d2d", openwrt: "#00b5e2", ring: "#1c9ad6", philipshue: "#2e90ff", sonos: "#e6ebed",
-  homeassistant: "#18bcf2", shelly: "#4495d1", wyze: "#1df0bb", lifx: "#d8d8d8", smartthings: "#15bfff",
-  wemo: "#72d44c", roku: "#8b5cc7", plex: "#ebaf00", jellyfin: "#00a4dc", kodi: "#17b2e7",
-  nvidia: "#76b900", lg: "#e3486f", sony: "#e6ebed", panasonic: "#2f6fd6", xiaomi: "#ff6900", dell: "#0096d6",
-  hp: "#0096d6", lenovo: "#e2231a", qnap: "#3a6fd6", acer: "#83b81a", framework: "#cfd3d6",
-  supermicro: "#5566cc", truenas: "#0095d5", openmediavault: "#5dacdf", proxmox: "#e57000",
-  docker: "#2496ed", unraid: "#f15a2c", oneplus: "#f5010c", oppo: "#3fa65f", motorola: "#4a90e2",
-  nokia: "#3a7fff", epson: "#3a6fd6",
-};
-// iconId pulls the icon id from its URL (…/icons/lib/<id> or …/icons/custom/<id>).
-const iconId = (url) => String(url || "").split("/").pop();
-// iconStyle builds the mask + fill style: a brand color when the icon is a known
-// logo, otherwise the caller's theme fallback (e.g. accent).
-const iconStyle = (url, fallback) => `--i:url('${esc(url)}');background-color:${BRAND_COLORS[iconId(url)] || fallback}`;
+// iconStyle builds the mask + fill style for a device icon, painted in the
+// caller's theme color. (1.x painted vendor logos in their brand colors, tuned
+// for a dark ground; several were invisible on the light theme, and a hue per
+// brand competes with the family glazes 2.0 uses for color.)
+const iconStyle = (url, fill) => `--i:url('${esc(url)}');background-color:${fill}`;
+
 // confBadge maps a 0–100 confidence to a high/medium/low badge: a strong signal
 // is high, ≥2 agreeing weak signals are medium, a lone hint is low.
 function confLevel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
@@ -874,7 +882,7 @@ function renderHosts(hosts) {
     <tr data-id="${esc(h.stable_id)}">
       <td class="sel-col">${isAdmin ? `<input type="checkbox" class="row-sel" data-id="${esc(h.stable_id)}" ${selectedHosts.has(h.stable_id) ? "checked" : ""}>` : ""}</td>
       <td>${statusPill(h.online)}</td>
-      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--accent)")}"></span>${esc(h.display_name || "(unnamed)")}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
+      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
       <td>${esc(h.model || h.device_class || "—")}</td>
       <td class="mono">${primaryIPCell(h)}</td>
       <td>${esc(h.vendor || "")}</td>
@@ -1077,7 +1085,7 @@ function renderDevices(hosts, openCount) {
   };
   $("device-list").innerHTML = list.length ? list.map((h) => `
     <div class="card" data-id="${esc(h.stable_id)}">
-      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--accent)")}"></span>${esc(h.display_name || "(unnamed)")}</div>
+      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}</div>
       <div class="meta mono">${(h.ips || []).map(esc).join(", ") || (h.macs || []).map(esc).join(", ")}</div>
       <div class="meta">${esc(h.model || h.device_class || "unclassified")} · first seen ${fmtTime(h.first_seen)}</div>
       ${actions(h)}
@@ -1315,7 +1323,7 @@ async function openHost(id) {
     <h3>Icon</h3>
     <div class="icon-picker" id="icon-picker">
       <button class="icon-tile ${h.icon ? "" : "sel"}" data-icon="" title="Auto">A</button>
-      ${(await loadIcons()).map((i) => `<button class="icon-tile ${h.icon === i.id ? "sel" : ""}" data-icon="${esc(i.id)}" title="${esc(i.id)}"><span class="ic" style="${iconStyle(i.url, "var(--text)")}"></span></button>`).join("")}
+      ${(await loadIcons()).map((i) => `<button class="icon-tile ${h.icon === i.id ? "sel" : ""}" data-icon="${esc(i.id)}" title="${esc(i.id)}"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span></button>`).join("")}
     </div>` : "";
   const annotate = me.can_edit ? `
     <h3>Annotate</h3>
@@ -1363,7 +1371,7 @@ async function openHost(id) {
     (h.model && h.device_class && h.model !== h.device_class ? ` <span class="topo-sub">${esc(h.device_class)}</span>` : "");
 
   $("detail-body").innerHTML = `
-    <h2><span class="dev-icon-lg" style="${iconStyle(d.icon_url, "var(--accent)")}"></span>${esc(h.display_name || "(unnamed)")}</h2>
+    <h2><span class="dev-icon-lg" style="${iconStyle(d.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}</h2>
     <div class="detail-sub">
       <span class="pill ${online ? "yes" : "no"}">${online ? "online" : "offline"}</span>
       ${primaryIP ? `<span class="mono">${esc(primaryIP)}</span>` : ""}
@@ -1685,7 +1693,7 @@ async function openSettings() {
 
     <div class="settings-section"><h3>Device icons</h3>
       <p class="muted-note">${allIcons.length} icons available (${customIcons.length} custom). Icons auto-assign by vendor/OS/type; override per device on its detail page.</p>
-      <div class="icon-grid">${allIcons.map((i) => `<div class="icon-cell" title="${esc(i.id)} (${i.source})"><span class="ic" style="${iconStyle(i.url, "var(--text)")}"></span>${i.source === "custom" ? `<button class="icon-del" data-icon="${esc(i.id)}">×</button>` : ""}<span class="lbl">${esc(i.id)}</span></div>`).join("")}</div>
+      <div class="icon-grid">${allIcons.map((i) => `<div class="icon-cell" title="${esc(i.id)} (${i.source})"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span>${i.source === "custom" ? `<button class="icon-del" data-icon="${esc(i.id)}">×</button>` : ""}<span class="lbl">${esc(i.id)}</span></div>`).join("")}</div>
       <div class="field row" style="margin-top:10px">
         <input type="text" id="ic-id" placeholder="icon id (e.g. plex)" style="width:160px">
         <input type="text" id="ic-svg" placeholder="paste SVG markup" style="flex:1">
@@ -1917,7 +1925,7 @@ $("detail-close").onclick = closePanels;
 $("overlay").onclick = closePanels;
 
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["dashboard", "activity", "topology", "ports", "observations", "security", "system", "settings"];
+const VIEWS = ["dashboard", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
 function showView(name) {
   if (!VIEWS.includes(name)) name = "dashboard";
   closePanels();
@@ -1932,6 +1940,7 @@ function showView(name) {
   else if (name === "ports") renderPortmap();
   else if (name === "activity") renderActivity();
   else if (name === "system") renderSystem();
+  else if (name === "design") window.TesseraDesign.render($("view-design"), savePrefs);
 }
 
 // ── global search palette (Cmd/Ctrl-K, or "/") ───────────────────────────────
@@ -2021,7 +2030,7 @@ document.addEventListener("keydown", (e) => {
 async function init() {
   try { me = await fetch("/api/me").then((r) => (r.ok ? r.json() : Promise.reject())); }
   catch { showLogin(); return; }
-  hideLogin(); renderUserbar(); setupSortHeaders(); setupObservations(); renderFooter();
+  hideLogin(); syncPrefs(); renderUserbar(); setupSortHeaders(); setupObservations(); renderFooter();
   $("palette-input").oninput = (e) => { paletteSel = 0; renderPaletteResults(e.target.value); };
   $("palette").onclick = (e) => { if (e.target.id === "palette") closePalette(); };
   await refresh().catch((e) => $("summary").textContent = "error: " + e.message);
@@ -2032,8 +2041,11 @@ async function init() {
 async function renderFooter() {
   try {
     const v = await getJSON("/api/version");
-    $("footer").textContent = `Tessera v${v.version}` + (v.build && v.build !== "dev" ? ` · build ${v.build}` : "");
+    $("footer").textContent = `Tessera v${v.version}` + (v.build && v.build !== "dev" ? ` · build ${v.build}` : "") + " · ";
   } catch { /* footer is best-effort */ }
+  const sheet = document.createElement("a");
+  sheet.href = "#design"; sheet.textContent = "Component sheet";
+  $("footer").appendChild(sheet);
 }
 init();
 setInterval(() => { if (me && $("login").classList.contains("hidden")) refresh().catch(() => {}); }, 15000);

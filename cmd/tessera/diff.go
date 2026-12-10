@@ -199,6 +199,9 @@ func diffMain(ctx context.Context, args []string, stdout io.Writer) (int, error)
 	rep.Now = mine.Now
 	rep.Observations = mine.Observations
 	rep.Thresholds = mine.Thresholds
+	if mine.SharedDeviceIDs != nil {
+		rep.SharedDeviceIDs = mine.SharedDeviceIDs
+	}
 	rep.ThresholdsFrom = "built-in defaults"
 	if configUsed != configNone {
 		rep.ThresholdsFrom = configUsed
@@ -301,7 +304,7 @@ func replayDatabase(ctx context.Context, st *sqlite.Store, params reconcile.Para
 		return diff.Replay{}, err
 	}
 	return diff.Replay{
-		Schema:       diff.SchemaVersion,
+		Schema:       diff.ReplaySchemaVersion,
 		Build:        fmt.Sprintf("%s (build %s)", version, buildNumber),
 		Now:          now,
 		Observations: count,
@@ -310,7 +313,8 @@ func replayDatabase(ctx context.Context, st *sqlite.Store, params reconcile.Para
 			FreeAfterSeconds:          int64(params.FreeAfter / time.Second),
 			ConfidenceHalfLifeSeconds: int64(params.ConfidenceHalfLife / time.Second),
 		},
-		Hosts: diff.FromSnapshot(snap),
+		Hosts:           diff.FromSnapshot(snap),
+		SharedDeviceIDs: snap.SharedDeviceIDs,
 	}, nil
 }
 
@@ -347,8 +351,8 @@ func replayWith(ctx context.Context, bin, dbPath, configUsed string, timeout tim
 	if err := json.Unmarshal(out.buf, &r); err != nil {
 		return diff.Replay{}, fmt.Errorf("-against %s: unreadable replay output: %w", bin, err)
 	}
-	if r.Schema != diff.SchemaVersion {
-		return diff.Replay{}, fmt.Errorf("-against %s: replay schema %d, this build reads %d", bin, r.Schema, diff.SchemaVersion)
+	if r.Schema != diff.ReplaySchemaVersion {
+		return diff.Replay{}, fmt.Errorf("-against %s: replay schema %d, this build reads %d", bin, r.Schema, diff.ReplaySchemaVersion)
 	}
 	return r, nil
 }

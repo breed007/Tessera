@@ -806,6 +806,9 @@ const SOURCE_LABELS = {
   active_ntlm: "NTLM challenge (SMB/RDP)",
   active_proxmox_ve: "Proxmox VE login page",
   active_esphome: "ESPHome /events",
+  active_ssdp: "SSDP search (UPnP UDN)",
+  active_ssh_hostkey: "SSH host key",
+  active_tls_cert: "TLS certificate",
   active_media: "AirPlay / Cast probe",
   active_mdns: "mDNS query",
   active_snmp: "SNMP",
@@ -1666,6 +1669,7 @@ async function openSettings() {
         ${chk("disc-a-ntlm", "Windows identity <span class='th'>NTLM challenge on SMB :445 / RDP :3389 — release + build · no credentials sent</span>", e.disc_active_ntlm)}
         ${chk("disc-a-pve", "Proxmox VE <span class='th'>login page :8006 — hypervisor identity + version · unauthenticated</span>", e.disc_active_proxmox)}
         ${chk("disc-a-esph", "ESPHome <span class='th'>/events — device name + entity set · needs mDNS query on</span>", e.disc_active_esphome)}
+        ${chk("disc-a-ident", "Identity without a MAC <span class='th'>SSH host key :22 · self-signed TLS certificate · UPnP UDN — keys routed devices · no credentials sent</span>", e.disc_active_identity !== false)}
         ${chk("disc-a-tcpbeh", "TCP behavioral scan <span class='th'>OS / firewall fingerprint</span>", e.disc_tcp_behavioral)}
         ${chk("disc-a-wake", "Thorough Wake <span class='th'>extra pass for sleepy devices · slower</span>", e.disc_thorough_wake)}
       </div>
@@ -1955,7 +1959,7 @@ function wireSettings(canSec) {
       disc_active_arp_table: checked("disc-a-arp"), disc_active_snmp: checked("disc-a-snmp"),
       disc_active_mdns: checked("disc-a-mdns"), disc_active_media: checked("disc-a-media"),
       disc_active_ntlm: checked("disc-a-ntlm"), disc_active_proxmox: checked("disc-a-pve"),
-      disc_active_esphome: checked("disc-a-esph"),
+      disc_active_esphome: checked("disc-a-esph"), disc_active_identity: checked("disc-a-ident"),
       disc_tcp_behavioral: checked("disc-a-tcpbeh"), disc_thorough_wake: checked("disc-a-wake"),
       alerts_enabled: checked("set-al-en"), alerts_kind: $("set-al-kind").value,
       alert_new_device: checked("set-al-new"), alert_offline: checked("set-al-off"),

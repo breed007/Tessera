@@ -381,6 +381,7 @@ func activeProbeConfig(cfg config.Config) active.Config {
 		NTLM:            disc.ActiveNTLM,
 		Proxmox:         disc.ActiveProxmox,
 		ESPHome:         disc.ActiveESPHome,
+		Identity:        disc.ActiveIdentity,
 		TCPBehavioral:   disc.TCPBehavioral,
 		ThoroughWake:    disc.ThoroughWake,
 		SNMPCommunities: communities,

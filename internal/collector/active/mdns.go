@@ -8,6 +8,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/breed007/Tessera/internal/collector/passive"
+	"github.com/breed007/Tessera/internal/observation"
 )
 
 // mDNS service-type catalog — the service types worth asking a host about.
@@ -64,6 +65,7 @@ type mdnsFindings struct {
 	services []string // service labels seen, e.g. "_airplay"
 	model    string   // TXT model= self-report (e.g. "AppleTV14,1", "Mac16,7")
 	name     string   // instance / host name
+	hapID    string   // _hap._tcp TXT id= as a device identifier ("hap:…"), 2.0 E4
 }
 
 // hasService reports whether any of the given service labels (e.g. "_airplay")
@@ -112,7 +114,7 @@ func queryMDNS(ctx context.Context, s *sender, ip string, timeout time.Duration)
 	for s := range svcSet {
 		f.services = append(f.services, s)
 	}
-	if len(f.services) == 0 && f.model == "" && f.name == "" {
+	if len(f.services) == 0 && f.model == "" && f.name == "" && f.hapID == "" {
 		return nil
 	}
 	return f
@@ -178,9 +180,20 @@ func foldMDNSResource(r dnsmessage.Resource, f *mdnsFindings, svcSet map[string]
 			f.name = inst
 		}
 	case *dnsmessage.TXTResource:
+		hap := strings.Contains(strings.ToLower(owner), "._hap._tcp.")
 		for _, kv := range body.TXT {
 			if v, ok := strings.CutPrefix(kv, "model="); ok && f.model == "" {
 				f.model = strings.TrimSpace(v)
+			}
+			// The HomeKit Accessory Protocol Specification defines the
+			// _hap._tcp TXT key "id" as the accessory's Device ID: MAC-shaped,
+			// but a random value chosen at factory reset, so it is an
+			// identifier and never a MAC. Read only from a _hap record: other
+			// services use "id" for other things.
+			if v, ok := strings.CutPrefix(kv, "id="); ok && hap && f.hapID == "" {
+				if id, ok := observation.HAPID(v); ok {
+					f.hapID = id
+				}
 			}
 		}
 	case *dnsmessage.AResource, *dnsmessage.AAAAResource:

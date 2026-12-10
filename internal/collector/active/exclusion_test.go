@@ -163,6 +163,14 @@ func TestEveryTechniqueChecksTheGuard(t *testing.T) {
 		"google-cast":   func(ctx context.Context, p *Prober, ip string) { probeGoogleCast(ctx, ip, p.mediaClient) },
 		"media-records": func(ctx context.Context, p *Prober, ip string) { p.recordMedia(ctx, discardSink(), ip, mf, nil) },
 		"esphome":       func(ctx context.Context, p *Prober, ip string) { probeESPHome(ctx, ip, p.esphomeClient) },
+		"ssh-host-key": func(ctx context.Context, p *Prober, ip string) {
+			probeSSHHostKey(ctx, p.send, ip, 22, time.Millisecond)
+		},
+		"tls-leaf": func(ctx context.Context, p *Prober, ip string) { probeTLSLeaf(ctx, p.send, ip, 443, time.Millisecond) },
+		"ssdp-udn": func(ctx context.Context, p *Prober, ip string) { probeSSDPUDN(ctx, p.send, ip, 1900, time.Millisecond) },
+		"device-ids": func(ctx context.Context, p *Prober, ip string) {
+			p.recordDeviceIDs(ctx, discardSink(), ip, map[int]bool{22: true, 443: true, 8006: true})
+		},
 		"icmp": func(ctx context.Context, p *Prober, ip string) {
 			_, _ = p.pinger.ping(ctx, p.send, netip.MustParseAddr(ip), time.Millisecond)
 		},
@@ -199,7 +207,7 @@ func TestExclusionMidProbeStopsTheNextSend(t *testing.T) {
 	p := NewProber(Config{
 		Guard: guard, TCPPorts: []int{22, 80, 443, 445, 3389, 8006}, UDPPorts: []int{161},
 		TCP: true, UDP: true, Banners: true, ReverseDNS: true, SNMP: true, SNMPCommunities: []string{"public"},
-		MDNS: true, Media: true, NTLM: true, Proxmox: true, ESPHome: true, TCPBehavioral: true,
+		MDNS: true, Media: true, NTLM: true, Proxmox: true, ESPHome: true, Identity: true, TCPBehavioral: true,
 		MaxProbesPerSec: 100000,
 	}.WithTechniques(), nil)
 	w.attach(p.send)

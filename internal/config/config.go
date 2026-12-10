@@ -119,6 +119,7 @@ type Discovery struct {
 	ActiveNTLM       *bool `yaml:"active_ntlm"`        // NTLMSSP challenge on SMB/RDP → Windows release + build
 	ActiveProxmox    *bool `yaml:"active_proxmox"`     // unauthenticated Proxmox VE login page → identity + version
 	ActiveESPHome    *bool `yaml:"active_esphome"`     // ESPHome /events → device title + entity set
+	ActiveIdentity   *bool `yaml:"active_identity"`    // SSH host key, self-signed TLS leaf, UPnP UDN → identity without a MAC
 	TCPBehavioral    *bool `yaml:"tcp_behavioral"`     // closed-port timing → OS/firewall behavior (weak, corroborating)
 	ThoroughWake     *bool `yaml:"thorough_wake"`      // extra wake pass for power-saving devices (slower)
 }
@@ -128,7 +129,7 @@ type EffectiveDiscovery struct {
 	PassiveARP, PassiveDHCP, PassiveMDNS, PassiveSSDP, PassiveNetBIOS                 bool
 	ActiveICMP, ActiveTCP, ActiveUDP, ActiveBanners, ActiveReverseDNS, ActiveARPTable bool
 	ActiveSNMP, ActiveMDNS, ActiveMedia, TCPBehavioral, ThoroughWake                  bool
-	ActiveNTLM, ActiveProxmox, ActiveESPHome                                          bool
+	ActiveNTLM, ActiveProxmox, ActiveESPHome, ActiveIdentity                          bool
 }
 
 // Resolve turns the pointer-valued toggles into concrete booleans, defaulting
@@ -143,7 +144,8 @@ func (d Discovery) Resolve() EffectiveDiscovery {
 		ActiveReverseDNS: on(d.ActiveReverseDNS), ActiveARPTable: on(d.ActiveARPTable),
 		ActiveSNMP: on(d.ActiveSNMP), ActiveMDNS: on(d.ActiveMDNS), ActiveMedia: on(d.ActiveMedia),
 		ActiveNTLM: on(d.ActiveNTLM), ActiveProxmox: on(d.ActiveProxmox), ActiveESPHome: on(d.ActiveESPHome),
-		TCPBehavioral: on(d.TCPBehavioral), ThoroughWake: on(d.ThoroughWake),
+		ActiveIdentity: on(d.ActiveIdentity),
+		TCPBehavioral:  on(d.TCPBehavioral), ThoroughWake: on(d.ThoroughWake),
 	}
 }
 

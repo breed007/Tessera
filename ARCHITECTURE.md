@@ -315,10 +315,17 @@ exclusion expires after 14 days: it stops the probing that could clear the
 host, so after expiry probing resumes and the host is excluded again only on
 fresh evidence.
 
-**A controller-declared honeypot has no owner MAC.** The gateway hosting it
-answers ARP for its address, so an ARP binding to it is real, but the reconciler
-never lets one pull the address (or the `decoy` class) onto the gateway: the
-honeypot stays its own ip-keyed host.
+**A current honeypot has no owner MAC.** The gateway hosting it answers ARP for
+its address, so an ARP binding to it is real, but the reconciler never lets one
+pull the address (or the `decoy` class) onto the gateway: the honeypot stays its
+own ip-keyed host. "Current" means the log has the controller's decoy
+declaration for the address AND its `controller` exclusion is in effect at the
+reconcile's clock. The guard follows the same record the prober obeys: it holds
+through a controller outage (the exclusion persists), lifts when the
+controller drops or moves the honeypot (the sync removes the exclusion), and
+reads only the database, so a `tessera diff` replay is deterministic. Once
+lifted, a device that takes over the address owns it normally, and the old
+declaration's class and model are not folded into that device.
 
 Security-finding suppressions stay separate: accepting a risk on a device is a
 different decision from not looking at it.

@@ -110,15 +110,14 @@ $("setup-form").onsubmit = async (e) => {
 };
 
 function renderUserbar() {
-  const link = (v, label) => `<a class="nav-link" data-view="${v}">${label}</a>`;
-  const settings = me.is_admin ? link("system", "System") + link("settings", "Settings") : "";
-  $("userbar").innerHTML =
-    `<nav class="nav">${link("dashboard", "Dashboard")}${link("activity", "Activity")}${link("topology", "Topology")}${link("ports", "Ports")}${link("observations", "Observations")}${link("security", "Security")}${settings}</nav>` +
-    `<button id="nav-search" class="nav-search" title="Search devices, subnets, services (⌘K or /)" aria-label="Search">${window.TesseraIcons.svg("search")} <kbd>⌘K</kbd></button>` +
-    `<b>${esc(me.username)}</b><span class="role">${esc(me.role)}</span><a id="nav-logout">Logout</a>`;
-  for (const a of document.querySelectorAll("#userbar .nav-link")) a.onclick = () => showView(a.dataset.view);
+  // Navigation lives in the rail; the top bar keeps search, appearance and
+  // the account.
+  for (const el of document.querySelectorAll(".admin-only")) el.classList.toggle("hidden", !me.is_admin);
+  $("nav-search").innerHTML = `${window.TesseraIcons.svg("search")}<span>Find a device, address, MAC or vendor</span><kbd>⌘K</kbd>`;
   $("nav-search").onclick = () => openPalette();
+  $("userbar").innerHTML = `<b>${esc(me.username)}</b><span class="role">${esc(me.role)}</span><button type="button" class="signout" id="nav-logout">Sign out</button>`;
   $("nav-logout").onclick = async () => { await post("/api/logout"); window.TesseraAppearance.forgetChoice(); location.reload(); };
+  for (const b of document.querySelectorAll("#rail [data-drill]")) b.onclick = () => openDrill(b.dataset.drill);
 }
 
 // ── inventory (unchanged behavior, admin-gated annotation) ───────────────────
@@ -131,8 +130,9 @@ async function refresh() {
     toast("Couldn't load inventory: " + e.message);
     return; // keep whatever's on screen rather than blanking it
   }
-  renderSummary(summary); renderHosts(hosts); renderDevices(hosts, summary.open_conflicts);
+  renderRailCounts(summary); renderHosts(hosts); renderDevices(hosts, summary.open_conflicts);
   renderTrends();
+  if (currentView === "network") refreshNetwork();
   paletteSubnets = null; // re-fetch subnets/services on next palette open
 }
 
@@ -280,12 +280,14 @@ async function renderTrends() {
     <div class="chart-card"><h3>Subnet utilization</h3>${utilBars(subnets)}</div>
   </div>`;
 }
-function renderSummary(s) {
-  const stat = (n, l, d) => `<div class="stat" data-drill="${d}"><b>${n}</b><span>${l}</span></div>`;
-  $("summary").innerHTML = stat(s.hosts, "hosts", "inventory") + stat(s.addresses, "addresses", "inventory") +
-    stat(s.subnets, "subnets", "subnets") + stat(s.services, "services", "services") +
-    stat(s.open_conflicts, "conflicts", "conflicts") + stat(s.observations, "observations", "observations");
-  for (const t of $("summary").querySelectorAll(".stat")) t.onclick = () => openDrill(t.dataset.drill);
+// renderRailCounts puts each count next to the place it counts (design §8:
+// a number appears next to what it counts, not on a summary card).
+function renderRailCounts(s) {
+  const n = (v) => (v ? Number(v).toLocaleString() : "");
+  $("rc-hosts").textContent = n(s.hosts);
+  $("rc-conflicts").textContent = n(s.open_conflicts);
+  $("rc-services").textContent = n(s.services);
+  $("rc-observations").textContent = n(s.observations);
 }
 
 async function openDrill(kind) {
@@ -299,7 +301,7 @@ async function openDrill(kind) {
     } else if (kind === "services") {
       await openServices();
     } else {
-      showView("dashboard");
+      showView("devices");
       document.getElementById("hosts").scrollIntoView({ behavior: "smooth", block: "start" });
     }
   } catch (e) { toast(e.message); }
@@ -1694,7 +1696,7 @@ async function openSettings() {
       <p class="muted-note">Restoring replaces ALL current data and restarts the server. The replaced database is kept as <code>&lt;db&gt;.prev</code> for one generation.</p>
     </div>
 
-    <div class="settings-section"><h3>Exclusions</h3>
+    <div class="settings-section" id="settings-exclusions"><h3>Exclusions</h3>
       <p class="muted-note">Devices Tessera leaves alone. <b>no-probe</b>: the prober never sends it a packet (passive and controller data still arrive). <b>no-alert</b>: shown, but never alerts or enters review. <b>hidden</b>: both, and left out of lists and exports. A target is an IP, a CIDR, a MAC (followed to its current addresses) or a host name (resolved every sweep).</p>
       <div id="excl-list">${(exclusions || []).map(exclusionRow).join("") || `<p class="muted-note">No exclusions.</p>`}</div>
       <div class="field row" style="margin-top:10px">
@@ -2002,6 +2004,433 @@ function setText(id, text, ok) {
 }
 const splitList = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
+// ── networks: the rail, the mosaic floor and the list (design §3, §5) ───────
+// The rail shows every IPv4 network as a thumbnail with its counts. The floor
+// shows the chosen network as a mosaic or as a list of the same addresses;
+// both share one selection, which the panel beside the floor describes.
+const MOS = window.TesseraMosaic;
+const net = {
+  subnets: [],       // IPv4 networks, in address order
+  maps: new Map(),   // cidr → map, for the rail
+  cidr: "",          // the network on the floor
+  map: null,         // the floor's map (the beds on screen)
+  bed: 0,            // first bed on screen, for networks wider than /22
+  floor: "mosaic",   // or "list"
+  selected: "",      // the selected address, shared by mosaic and list
+  focus: 0,          // the tile in the tab order
+  list: { q: "", family: "", show: "in-use", sort: "ip", dir: 1 },
+  railSig: "", floorSig: "",
+};
+
+const mapURL = (cidr, bed) => `/api/subnet/${encodeURIComponent(cidr)}/map` + (bed ? `?bed=${bed}` : "");
+const prefixBits = (cidr) => Number(String(cidr).split("/")[1] || 32);
+const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+async function loadRail() {
+  const all = await getJSON("/api/subnets");
+  const seen = new Set();
+  const subnets = (all || []).filter((s) => {
+    if (!s.cidr || s.cidr.includes(":") || seen.has(s.cidr)) return false; // IPv6 is not mapped in 2.0
+    seen.add(s.cidr);
+    return true;
+  });
+  subnets.sort((a, b) => MOS.ipNum(a.cidr.split("/")[0]) - MOS.ipNum(b.cidr.split("/")[0]) || prefixBits(a.cidr) - prefixBits(b.cidr));
+  const maps = await Promise.all(subnets.map((s) => getJSON(mapURL(s.cidr)).catch(() => null)));
+  const sig = JSON.stringify([subnets, maps]);
+  net.subnets = subnets;
+  net.maps = new Map(subnets.map((s, i) => [s.cidr, maps[i]]));
+  if (sig !== net.railSig) { net.railSig = sig; renderRail(); }
+}
+
+function railMeta(m) {
+  if (!m) return "Couldn't load";
+  const c = m.counts;
+  return `${c.in_use.toLocaleString()} in use` + (c.conflicts ? `, ${c.conflicts.toLocaleString()} disagree` : "");
+}
+
+function renderRail() {
+  const ul = $("rail-nets");
+  if (!net.subnets.length) { ul.innerHTML = `<li><p class="rail-empty">No networks yet.</p></li>`; return; }
+  const here = currentView === "network";
+  ul.innerHTML = net.subnets.map((s) => {
+    const m = net.maps.get(s.cidr);
+    return `<li><button type="button" class="net" data-cidr="${esc(s.cidr)}" aria-current="${here && s.cidr === net.cidr}">` +
+      `${MOS.thumbHTML(m)}<span><b>${esc(s.name || s.cidr)}</b><small>${s.name ? esc(s.cidr) + ", " : ""}${esc(railMeta(m))}</small></span></button></li>`;
+  }).join("");
+  for (const b of ul.querySelectorAll(".net")) b.onclick = () => selectNetwork(b.dataset.cidr);
+}
+
+function selectNetwork(cidr) {
+  location.hash = "#network?net=" + encodeURIComponent(cidr);
+}
+
+function syncNetHash() {
+  const p = new URLSearchParams();
+  if (net.cidr) p.set("net", net.cidr);
+  if (net.floor === "list") p.set("view", "list");
+  if (net.bed) p.set("bed", String(net.bed));
+  if (net.selected) p.set("ip", net.selected);
+  history.replaceState(null, "", "#network" + (p.toString() ? "?" + p.toString() : ""));
+}
+
+// bedOf returns which /24 bed of the network an address falls in.
+function bedOf(cidr, ip) {
+  return Math.max(0, Math.floor((MOS.ipNum(ip) - MOS.ipNum(cidr.split("/")[0])) / 256));
+}
+
+async function openNetwork(params) {
+  try { await loadRail(); } catch (e) { toast("Couldn't load networks: " + e.message); }
+  const want = params.get("net") || "";
+  const known = (c) => net.subnets.some((s) => s.cidr === c);
+  const cidr = known(want) ? want : known(net.cidr) ? net.cidr : (net.subnets[0] || {}).cidr || "";
+  if (cidr !== net.cidr) { net.cidr = cidr; net.focus = -1; net.selected = ""; }
+  net.floor = params.get("view") === "list" ? "list" : "mosaic";
+  if (params.get("ip")) net.selected = params.get("ip");
+  net.bed = Number(params.get("bed")) || 0;
+  if (cidr && net.selected && prefixBits(cidr) < 22) net.bed = bedOf(cidr, net.selected);
+  renderRail();
+  net.floorSig = "";
+  await loadFloor(false);
+}
+
+// refreshNetwork runs on the inventory refresh. It redraws only what changed,
+// and keeps keyboard focus where it was.
+async function refreshNetwork() {
+  try { await loadRail(); } catch { return; }
+  await loadFloor(true);
+}
+
+async function loadFloor(quiet) {
+  if (!net.cidr) { renderEmptyFloor(); return; }
+  let m;
+  try { m = await getJSON(mapURL(net.cidr, net.bed)); } catch (e) {
+    if (quiet) return;
+    $("net-title").textContent = net.cidr;
+    $("net-meta").textContent = "Couldn't load this network: " + e.message;
+    $("floor-body").innerHTML = "";
+    return;
+  }
+  const sig = JSON.stringify(m);
+  if (quiet && sig === net.floorSig) return;
+  net.floorSig = sig;
+  net.map = m;
+  renderFloor(quiet);
+}
+
+function renderEmptyFloor() {
+  $("net-title").textContent = "Networks";
+  $("net-meta").textContent = "No networks yet. Tessera adds one when the controller reports it, or you can add one by hand.";
+  $("net-views").classList.add("hidden");
+  $("bed-index").classList.add("hidden");
+  $("floor-legend").classList.add("hidden");
+  $("selection").classList.add("hidden");
+  $("floor-body").innerHTML = me && me.can_edit ? `<button type="button" class="button primary" id="net-add">Add a network</button>` : "";
+  if ($("net-add")) $("net-add").onclick = openCreateSubnet;
+}
+
+function netSentence(m) {
+  const sn = m.subnet, c = m.counts;
+  let s = (sn.name ? sn.cidr : "This network") + (sn.vlan_id != null ? ` on VLAN ${sn.vlan_id}` : "") +
+    `. ${c.in_use.toLocaleString()} of ${plural(c.usable, "address", "addresses")} in use` +
+    (c.kept_out ? `, ${c.kept_out.toLocaleString()} kept out of probing.` : ".");
+  if (c.conflicts) s += ` Sources disagree about ${plural(c.conflicts, "device", "devices")}.`;
+  return s;
+}
+
+// renderFloor draws the chosen network. quiet is a background refresh: keep
+// the floor's focus and any list filter the operator is typing into.
+function renderFloor(quiet) {
+  const m = net.map;
+  $("net-title").textContent = m.subnet.name || m.subnet.cidr;
+  $("net-meta").textContent = netSentence(m);
+  $("net-views").classList.remove("hidden");
+  for (const b of $("net-views").querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.floor === net.floor));
+    b.onclick = () => switchFloor(b.dataset.floor);
+  }
+  renderBedIndex();
+  const active = document.activeElement;
+  const hadFocus = quiet && active && $("floor-body").contains(active) ? active.id || active.dataset.ip || "" : "";
+  if (net.floor === "list") renderListView(quiet); else renderMosaic();
+  if (hadFocus) {
+    const back = document.getElementById(hadFocus) || $("floor-body").querySelector(`[data-ip="${CSS.escape(hadFocus)}"]`);
+    if (back) back.focus({ preventScroll: true });
+  }
+  renderLegend();
+  renderSelection();
+}
+
+function renderBedIndex() {
+  const m = net.map, box = $("bed-index");
+  if (m.beds <= m.bed_count) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  box.classList.remove("hidden");
+  const intro = `<p>This network spans ${m.beds} beds of 256 addresses. Choose one to lay it out.</p>`;
+  if (m.beds <= 16) {
+    box.innerHTML = intro + `<ol>${m.bed_summary.map((b) =>
+      `<li><button type="button" data-bed="${b.index}" aria-current="${b.index === m.bed_first}">${esc(b.cidr)}<small>${b.in_use.toLocaleString()} in use</small></button></li>`).join("")}</ol>`;
+    for (const b of box.querySelectorAll("button")) b.onclick = () => openBed(Number(b.dataset.bed));
+  } else {
+    box.innerHTML = intro + `<div class="control"><label for="bed-pick">Bed</label><select id="bed-pick" class="select">${m.bed_summary.map((b) =>
+      `<option value="${b.index}"${b.index === m.bed_first ? " selected" : ""}>${esc(b.cidr)}, ${b.in_use.toLocaleString()} in use</option>`).join("")}</select></div>`;
+    $("bed-pick").onchange = (e) => openBed(Number(e.target.value));
+  }
+}
+
+async function openBed(i) {
+  net.bed = i;
+  net.focus = -1;
+  syncNetHash();
+  net.floorSig = "";
+  await loadFloor(false);
+}
+
+function switchFloor(which) {
+  if (which === net.floor) return;
+  net.floor = which;
+  net.focus = -1; // the mosaic's tab stop lands on the selected address
+  syncNetHash();
+  renderFloor(false);
+  // Carry focus to the same address in the other view.
+  if (which === "mosaic") {
+    const t = $("floor-body").querySelector('.tile[tabindex="0"]');
+    if (t) t.focus();
+  } else {
+    const p = net.selected && $("floor-body").querySelector(`.pick[data-ip="${CSS.escape(net.selected)}"]`);
+    (p || $("list-q")).focus();
+  }
+}
+
+// ── the mosaic ──
+function gridLabel(m) {
+  const where = m.bed_count < m.beds ? m.bed_summary[m.bed_first].cidr : m.subnet.cidr;
+  return `${m.subnet.name ? m.subnet.name + ", " : ""}${where}, address map`;
+}
+
+function renderMosaic() {
+  const m = net.map, entries = m.entries;
+  const sel = entries.findIndex((e) => e.ip === net.selected);
+  if (net.focus < 0 || net.focus >= entries.length) {
+    net.focus = sel >= 0 ? sel : Math.max(0, entries.findIndex((e) => MOS.inUse(e)));
+  }
+  $("floor-body").innerHTML = MOS.bedHTML(entries, { focus: net.focus, selected: net.selected, multiBed: m.beds > 1, label: gridLabel(m) });
+  const grid = $("floor-body").querySelector(".bed");
+  const cols = Math.min(16, entries.length || 16);
+  grid.addEventListener("keydown", (ev) => {
+    const t = ev.target.closest(".tile");
+    if (!t) return;
+    const i = Number(t.dataset.i);
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); activateTile(i, ev.key === "Enter"); return; }
+    const j = MOS.nextIndex(i, ev.key, entries.length, cols, ev.ctrlKey || ev.metaKey);
+    if (j === null) return;
+    ev.preventDefault();
+    hideTip();
+    focusTile(j);
+  });
+  grid.addEventListener("click", (ev) => {
+    const t = ev.target.closest(".tile");
+    if (!t) return;
+    focusTile(Number(t.dataset.i));
+    selectAddress(entries[Number(t.dataset.i)].ip);
+  });
+  grid.addEventListener("dblclick", (ev) => {
+    const t = ev.target.closest(".tile");
+    const e = t && entries[Number(t.dataset.i)];
+    if (e && e.stable_id) openHost(e.stable_id);
+  });
+  grid.addEventListener("mouseover", (ev) => {
+    const t = ev.target.closest(".tile");
+    if (t) showTip(t, entries[Number(t.dataset.i)]); else hideTip();
+  });
+  grid.addEventListener("mouseleave", hideTip);
+}
+
+function focusTile(j) {
+  const grid = $("floor-body").querySelector(".bed");
+  if (!grid) return;
+  const old = grid.querySelector('.tile[tabindex="0"]');
+  if (old) old.tabIndex = -1;
+  const t = $("tile-" + j);
+  if (!t) return;
+  t.tabIndex = 0;
+  t.focus();
+  net.focus = j;
+}
+
+// activateTile: Enter or Space chooses the tile; Enter on the tile already
+// chosen opens the device behind it.
+function activateTile(i, enter) {
+  const e = net.map.entries[i];
+  if (!e) return;
+  if (enter && e.ip === net.selected && e.stable_id) { openHost(e.stable_id); return; }
+  selectAddress(e.ip);
+}
+
+// selectAddress is the one selection both views share.
+function selectAddress(ip) {
+  net.selected = ip;
+  for (const el of $("floor-body").querySelectorAll('[aria-selected="true"]')) el.setAttribute("aria-selected", "false");
+  const i = net.map.entries.findIndex((e) => e.ip === ip);
+  if (i >= 0 && $("tile-" + i)) $("tile-" + i).setAttribute("aria-selected", "true");
+  for (const tr of $("floor-body").querySelectorAll(`tr[data-ip="${CSS.escape(ip)}"]`)) tr.setAttribute("aria-selected", "true");
+  for (const b of $("floor-body").querySelectorAll(".pick")) b.setAttribute("aria-pressed", String(b.dataset.ip === ip));
+  syncNetHash();
+  renderSelection();
+}
+
+function tipText(e) {
+  if (!MOS.inUse(e)) return MOS.tileLabel(e).split(", ").join("\n");
+  const fam = MOS.FAMILY_LABEL[e.family || "unknown"];
+  const lines = [e.ip, e.family ? e.name || fam : "Hidden device", e.model || e.device_class || "", MOS.flagWords(e).join(", ")];
+  return lines.filter(Boolean).join("\n");
+}
+
+function showTip(el, e) {
+  if (!e) return;
+  const tip = $("tip");
+  tip.textContent = tipText(e);
+  tip.classList.remove("hidden");
+  const r = el.getBoundingClientRect();
+  tip.style.left = Math.min(r.right + 8, window.innerWidth - 290) + "px";
+  tip.style.top = Math.max(8, r.top) + "px";
+}
+function hideTip() { const t = $("tip"); if (t) t.classList.add("hidden"); }
+
+const LEGEND_STATES = [
+  ["tile f-compute stale", "Not seen lately"],
+  ["tile f-compute reserved", "Reserved"],
+  ["tile free", "Free"],
+  ["tile f-things excluded", "Kept out of probing"],
+  ["tile f-infra conflict", "Sources disagree"],
+  ["tile f-personal new", "New"],
+  ["tile f-decoy decoy excluded", "Decoy"],
+];
+
+function renderLegend() {
+  const L = $("floor-legend");
+  L.classList.toggle("hidden", net.floor !== "mosaic");
+  if (L.innerHTML) return;
+  const item = (cls, label) => `<li><span class="${cls}" aria-hidden="true"></span>${esc(label)}</li>`;
+  L.innerHTML = MOS.FAMILIES.filter(([k]) => k !== "decoy").map(([k, label]) => item("tile f-" + k, label)).join("") +
+    LEGEND_STATES.map(([c, l]) => item(c, l)).join("");
+}
+
+// ── the list ──
+const LIST_COLS = [
+  ["ip", "Address"], ["name", "Name"], ["kind", "Kind"],
+  ["state", "State"], ["vendor", "Vendor"], ["mac", "MAC"], ["seen", "Last seen"],
+];
+const SHOW_CHOICES = [
+  ["in-use", "In use"], ["all", "All addresses"], ["free", "Free"],
+  ["kept-out", "Kept out of probing"], ["conflict", "Sources disagree"], ["new", "New"],
+];
+
+function renderListView(quiet) {
+  const L = net.list;
+  if (!quiet || !$("list-rows")) {
+    $("floor-body").innerHTML = `
+      <div class="list-tools" role="search" aria-label="Filter addresses">
+        <div class="control"><label for="list-q">Find</label><input id="list-q" class="input" type="search" autocomplete="off" placeholder="Address, name, kind, vendor or MAC" value="${esc(L.q)}"></div>
+        <div class="control"><label for="list-family">Family</label><select id="list-family" class="select"><option value="">All families</option>${MOS.FAMILIES.map(([k, l]) =>
+          `<option value="${k}"${L.family === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+        <div class="control"><label for="list-show">Show</label><select id="list-show" class="select">${SHOW_CHOICES.map(([k, l]) =>
+          `<option value="${k}"${L.show === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+      </div>
+      <p id="list-count" class="list-count" aria-live="polite"></p>
+      <div id="list-rows" class="table-scroll"></div>`;
+    let timer = null;
+    $("list-q").oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { L.q = e.target.value; renderListRows(); }, 120); };
+    $("list-family").onchange = (e) => { L.family = e.target.value; renderListRows(); };
+    $("list-show").onchange = (e) => { L.show = e.target.value; renderListRows(); };
+  }
+  renderListRows();
+}
+
+function renderListRows() {
+  const L = net.list, all = net.map.entries;
+  const rows = MOS.sortEntries(MOS.filterEntries(all, L), L.sort, L.dir);
+  const total = all.filter((e) => e.state !== "network" && e.state !== "broadcast").length;
+  $("list-count").textContent = `Showing ${plural(rows.length, "address", "addresses")} of ${total.toLocaleString()}.`;
+  const head = LIST_COLS.map(([k, label]) => {
+    const sort = L.sort === k ? ` aria-sort="${L.dir > 0 ? "ascending" : "descending"}"` : "";
+    return `<th scope="col"${sort}><button type="button" data-sort="${k}">${label}</button></th>`;
+  }).join("") + `<th scope="col">Marks</th>`;
+  // Kind carries the family's tile beside the class; the family filter and
+  // the family's name (for an unclassified device) say the rest in words.
+  const kind = (e) => e.family
+    ? `<span class="fam"><span class="${MOS.tileClass({ ...e, state: "active", flags: [] })}" aria-hidden="true"></span>${esc(e.device_class || MOS.FAMILY_LABEL[e.family])}</span>` +
+      (e.model ? `<span class="model">${esc(e.model)}</span>` : "")
+    : "";
+  const body = rows.map((e) => {
+    const sel = e.ip === net.selected;
+    const name = e.family ? e.name || "" : MOS.inUse(e) ? "Hidden device" : "";
+    return `<tr data-ip="${esc(e.ip)}" aria-selected="${sel}">
+      <td><button type="button" class="pick" data-ip="${esc(e.ip)}" aria-pressed="${sel}">${esc(e.ip)}</button></td>
+      <td>${esc(name)}</td><td>${kind(e)}</td>
+      <td class="nowrap">${esc(MOS.STATE_LABEL[e.state] || e.state)}</td>
+      <td>${esc(e.vendor || "")}</td><td class="nowrap">${esc(e.mac || "")}</td><td>${e.last_seen ? esc(fmtTime(e.last_seen)) : ""}</td>
+      <td class="marks">${esc(MOS.flagWords(e).join(", "))}</td></tr>`;
+  }).join("");
+  $("list-rows").innerHTML = rows.length
+    ? `<table class="addr-list"><caption class="sr-only">Addresses in ${esc(net.map.subnet.cidr)}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
+    : `<p class="empty">No addresses match. Clear the search or choose another filter.</p>`;
+  for (const b of $("list-rows").querySelectorAll("th button")) {
+    b.onclick = () => {
+      if (L.sort === b.dataset.sort) L.dir = -L.dir; else { L.sort = b.dataset.sort; L.dir = 1; }
+      renderListRows();
+      $("list-rows").querySelector(`th button[data-sort="${L.sort}"]`).focus();
+    };
+  }
+  for (const b of $("list-rows").querySelectorAll(".pick")) b.onclick = () => selectAddress(b.dataset.ip);
+  for (const tr of $("list-rows").querySelectorAll("tbody tr")) {
+    tr.ondblclick = () => {
+      const e = net.map.entries.find((x) => x.ip === tr.dataset.ip);
+      if (e && e.stable_id) openHost(e.stable_id);
+    };
+  }
+}
+
+// ── the selection ──
+function selectionNotes(e) {
+  const notes = [];
+  if (MOS.inUse(e) && (e.flags || []).includes("hidden") && !e.family) {
+    notes.push(`<p class="note">A hidden exclusion covers the device at this address, so Tessera does not show it here. The address stays in use so it is not offered again.</p>`);
+    return notes;
+  }
+  const f = new Set(e.flags || []);
+  if (f.has("conflict")) notes.push(`<p class="finding"><b>Sources disagree</b>Two sources give different answers about this device. Open it to see both.</p>`);
+  if (f.has("decoy")) notes.push(`<p class="note">A decoy: nothing legitimate connects to it, so Tessera never probes it.</p>`);
+  else if (f.has("no-probe")) notes.push(`<p class="note">Kept out of probing: Tessera sends nothing to this address.</p>`);
+  if (f.has("no-alert") && !f.has("decoy")) notes.push(`<p class="note">No alerts: Tessera records this device but never alerts on it.</p>`);
+  if (f.has("hidden")) notes.push(`<p class="note">Hidden from lists and exports.</p>`);
+  if (f.has("new")) notes.push(`<p class="note">New: not yet marked as expected.</p>`);
+  return notes;
+}
+
+function renderSelection() {
+  const el = $("selection");
+  el.classList.remove("hidden");
+  const e = net.map && net.map.entries.find((x) => x.ip === net.selected);
+  if (!e) {
+    el.innerHTML = `<h2 id="sel-title" class="sr-only">Selected address</h2><p class="note">Choose a tile to see what is at that address. In the mosaic, arrow keys move across the bed and Enter or Space chooses a tile.</p>`;
+    return;
+  }
+  const inUse = MOS.inUse(e);
+  const title = !inUse ? (e.state === "free" ? "Free address" : MOS.STATE_LABEL[e.state].replace(/^./, (c) => c.toUpperCase()))
+    : !e.family ? "Hidden device"
+    : e.name || (e.family === "unknown" ? "Not yet identified" : "Unnamed device");
+  const what = inUse && e.family
+    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span>${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class ? ", " + esc(e.device_class) : ""}</p>`
+    : "";
+  const row = (k, v) => (v ? `<tr><th scope="row">${k}</th><td><span class="val">${esc(v)}</span></td></tr>` : "");
+  const claims = inUse && e.family
+    ? `<table class="claims">${row("Model", e.model)}${row("Vendor", e.vendor)}${row("MAC", e.mac)}${row("State", MOS.STATE_LABEL[e.state])}${row("Last seen", e.last_seen ? fmtTime(e.last_seen) : "")}</table>`
+    : "";
+  const notes = selectionNotes(e).join("");
+  const open = e.stable_id ? `<div class="actions"><button type="button" class="button primary" id="sel-open">Open device</button></div>` : "";
+  el.innerHTML = `<p class="addr">${esc(e.ip)}</p><h2 id="sel-title">${esc(title)}</h2>${what}${notes}${claims}${open}`;
+  if ($("sel-open")) $("sel-open").onclick = () => openHost(e.stable_id);
+}
+
 // ── panels / chrome ──────────────────────────────────────────────────────────
 
 function openPanel(id) { $(id).classList.remove("hidden"); $("overlay").classList.remove("hidden"); }
@@ -2012,22 +2441,49 @@ $("detail-close").onclick = closePanels;
 $("overlay").onclick = closePanels;
 
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["dashboard", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
-function showView(name) {
-  if (!VIEWS.includes(name)) name = "dashboard";
+const VIEWS = ["network", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
+// 1.x bookmarks: the dashboard's content is now All devices.
+const VIEW_ALIASES = { dashboard: "devices" };
+let currentView = "";
+
+// route splits the hash into a view name and its parameters:
+// #network?net=192.0.2.0/24&view=list&ip=192.0.2.12
+function route() {
+  const h = (location.hash || "").replace(/^#/, "");
+  const q = h.indexOf("?");
+  const name = q < 0 ? h : h.slice(0, q);
+  return { name: VIEW_ALIASES[name] || name || "network", params: new URLSearchParams(q < 0 ? "" : h.slice(q + 1)) };
+}
+
+function showView(name, params) {
+  if (!VIEWS.includes(name)) name = "network";
+  params = params || new URLSearchParams();
   closePanels();
+  hideTip();
+  currentView = name;
   for (const v of VIEWS) $("view-" + v).classList.toggle("hidden", v !== name);
-  for (const a of document.querySelectorAll("#userbar .nav-link")) a.classList.toggle("active", a.dataset.view === name);
-  if (location.hash !== "#" + name) location.hash = name;
+  for (const a of document.querySelectorAll("#rail a[data-view]")) {
+    const here = a.dataset.view === name && (a.dataset.section || "") === (params.get("section") || "");
+    if (here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  if (route().name !== name) {
+    const qs = params.toString();
+    history.replaceState(null, "", "#" + name + (qs ? "?" + qs : ""));
+  }
   window.scrollTo(0, 0);
-  if (name === "topology") renderTopology();
-  else if (name === "settings") openSettings();
+  if (name === "network") openNetwork(params);
+  else if (name === "topology") renderTopology();
+  else if (name === "settings") openSettings().then(() => {
+    const sec = params.get("section") && document.getElementById("settings-" + params.get("section"));
+    if (sec) sec.scrollIntoView({ block: "start" });
+  });
   else if (name === "observations") renderObservations(true);
   else if (name === "security") renderSecurity();
   else if (name === "ports") renderPortmap();
   else if (name === "activity") renderActivity();
   else if (name === "system") renderSystem();
   else if (name === "design") window.TesseraDesign.render($("view-design"), savePrefs);
+  if (name !== "network") for (const b of document.querySelectorAll("#rail-nets .net")) b.setAttribute("aria-current", "false");
 }
 
 // ── global search palette (Cmd/Ctrl-K, or "/") ───────────────────────────────
@@ -2064,7 +2520,10 @@ function paletteSearch(q) {
   }
   for (const s of (paletteSubnets || [])) {
     const hay = [s.cidr, s.name, s.gateway].join(" ").toLowerCase();
-    if (hit(hay)) out.push({ kind: "subnet", icon: "🧮", title: s.cidr, sub: s.name || s.source || "", act: () => { showView("dashboard"); openSubnet(s.id); } });
+    if (hit(hay)) out.push({ kind: "subnet", icon: "🧮", title: s.cidr, sub: s.name || s.source || "", act: () => {
+      if (s.cidr.includes(":")) { openSubnet(s.id); return; }
+      selectNetwork(s.cidr);
+    } });
   }
   for (const sv of (paletteServices || [])) {
     const hay = [sv.service, sv.proto, String(sv.port), sv.host].join(" ").toLowerCase();
@@ -2120,10 +2579,12 @@ async function init() {
   hideLogin(); syncPrefs(); renderUserbar(); setupSortHeaders(); setupObservations(); renderFooter();
   $("palette-input").oninput = (e) => { paletteSel = 0; renderPaletteResults(e.target.value); };
   $("palette").onclick = (e) => { if (e.target.id === "palette") closePalette(); };
-  await refresh().catch((e) => $("summary").textContent = "error: " + e.message);
-  // Restore the view from the URL hash (deep-link / back-button), default dashboard.
-  showView((location.hash || "").replace("#", "") || "dashboard");
-  window.onhashchange = () => showView((location.hash || "").replace("#", "") || "dashboard");
+  await refresh().catch((e) => toast("Couldn't load inventory: " + e.message));
+  // Restore the view from the URL hash (deep-link, back button); the network
+  // floor is the default.
+  const r = route();
+  showView(r.name, r.params);
+  window.onhashchange = () => { const r = route(); showView(r.name, r.params); };
 }
 async function renderFooter() {
   try {

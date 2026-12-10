@@ -50,8 +50,8 @@
   box-shadow: inset 0 0 0 1px var(--tile-edge);
   cursor: pointer;
 }
-button.tile:hover:not(.free) { transform: translateY(-1px); }
-@media (prefers-reduced-motion: reduce) { button.tile:hover:not(.free) { transform: none; } }
+button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translateY(-1px); }
+@media (prefers-reduced-motion: reduce) { button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: none; } }
 
 /* Not seen lately: the glaze fades into the mortar and the edge turns dashed.
    The fade alone left a stale tile indistinguishable from an unglazed one in
@@ -101,8 +101,36 @@ button.tile:hover:not(.free) { transform: translateY(-1px); }
 /* New: a fresh rim with a keyline inside it, so it reads on every glaze. */
 .tile.new { box-shadow: inset 0 0 0 1px var(--tile-edge), inset 0 0 0 3px var(--fresh), inset 0 0 0 4px var(--fresh-keyline); }
 
+/* Free but kept out of probing: the cut runs through the bare bed as a line,
+   so the exclusion shows where it takes effect before anything is there. */
+.tile.free.excluded {
+  background-image: linear-gradient(135deg,
+    transparent 46%, var(--ink-3) 46%, var(--ink-3) 54%, transparent 54%);
+}
+
+/* The network and broadcast addresses: an empty socket, no pin-prick. */
+.tile.netedge::after { content: none; }
+
+/* A decoy (a honeypot): not a device, so no glaze. A bare tile with an
+   outlined edge and a ring at its center, a target that nothing legitimate
+   touches. It is also kept out of probing, so it carries the cut as well. */
+.f-decoy { --glaze: var(--bed); }
+.tile.decoy {
+  background-color: var(--bed);
+  box-shadow: inset 0 0 0 2px var(--ink-3);
+}
+.tile.decoy::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: 46%; height: 46%; transform: translate(-50%, -50%);
+  border: 2px solid var(--ink); border-radius: 50%;
+}
+
 /* Selected: an ink outline outside the tile. */
-.tile[aria-pressed="true"], .tile.selected { outline: 3px solid var(--ink); outline-offset: 1px; z-index: 1; }
+.tile[aria-pressed="true"], .tile[aria-selected="true"], .tile.selected { outline: 3px solid var(--ink); outline-offset: 1px; z-index: 1; }
+/* Keyboard focus on a tile sits further out than the selection, so a tile
+   can show both, and a focused tile is never mistaken for a selected one. */
+.tile:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; z-index: 2; }
+.tile[aria-selected="true"]:focus-visible { outline: 4px double var(--ink); outline-offset: 2px; }
 
 /* ── buttons ───────────────────────────────────────────────────────────────── */
 .button {

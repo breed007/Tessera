@@ -9,18 +9,19 @@
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="components.css">
+  <link rel="stylesheet" href="shell.css">
   <!-- Applies light, dark or system appearance before the first paint. It must
        stay a blocking script in <head>; the CSP allows no inline script. -->
   <script src="appearance.js"></script>
 </head>
 <body>
-  <header>
-    <h1 class="mark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><rect class="m-infra" x="1" y="1" width="11" height="11" rx="2"/><rect class="m-compute" x="14" y="1" width="11" height="11" rx="2"/><rect class="m-personal" x="1" y="14" width="11" height="11" rx="2"/><rect class="m-empty" x="15" y="15" width="9" height="9" rx="1"/></svg>Tessera <span class="tag">discovery-first IPAM</span></h1>
-    <div id="summary" class="summary"></div>
-    <div id="userbar" class="userbar"></div>
+  <header class="top">
+    <h1 class="mark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><rect class="m-infra" x="1" y="1" width="11" height="11" rx="2"/><rect class="m-compute" x="14" y="1" width="11" height="11" rx="2"/><rect class="m-personal" x="1" y="14" width="11" height="11" rx="2"/><rect class="m-empty" x="15" y="15" width="9" height="9" rx="1"/></svg>Tessera</h1>
+    <button type="button" id="nav-search" class="top-search" aria-keyshortcuts="Meta+K Control+K /"></button>
     <div id="appearance-switch"></div>
+    <div id="userbar" class="userbar"></div>
     <details id="export" class="export">
-      <summary>Export ▾</summary>
+      <summary>Export</summary>
       <div class="export-menu">
         <a href="/api/export/inventory.json">Inventory (JSON)</a>
         <a href="/api/export/hosts.csv">Hosts (CSV)</a>
@@ -34,8 +35,62 @@
     </details>
   </header>
 
+  <div class="shell">
+  <nav id="rail" class="rail" aria-label="Tessera">
+    <section class="rail-networks" aria-labelledby="rail-nets-h">
+      <h2 id="rail-nets-h">Networks</h2>
+      <ul id="rail-nets"></ul>
+      <ul><li><button type="button" class="rail-link" data-drill="subnets">All networks</button></li></ul>
+    </section>
+    <section aria-labelledby="rail-dev-h">
+      <h2 id="rail-dev-h">Devices</h2>
+      <ul>
+        <li><a class="rail-link" href="#devices" data-view="devices">All devices <small id="rc-hosts"></small></a></li>
+        <li><button type="button" class="rail-link" data-drill="conflicts">Sources disagree <small id="rc-conflicts"></small></button></li>
+        <li><button type="button" class="rail-link" data-drill="services">Services <small id="rc-services"></small></button></li>
+        <li><a class="rail-link" href="#topology" data-view="topology">Topology</a></li>
+        <li><a class="rail-link" href="#ports" data-view="ports">Switch ports</a></li>
+        <li><a class="rail-link" href="#security" data-view="security">Security findings</a></li>
+      </ul>
+    </section>
+    <section class="admin-only hidden" aria-labelledby="rail-out-h">
+      <h2 id="rail-out-h">Keeping out</h2>
+      <ul><li><a class="rail-link" href="#settings?section=exclusions" data-view="settings" data-section="exclusions">Exclusions</a></li></ul>
+    </section>
+    <section aria-labelledby="rail-sees-h">
+      <h2 id="rail-sees-h">How Tessera sees</h2>
+      <ul>
+        <li><a class="rail-link" href="#observations" data-view="observations">Observations <small id="rc-observations"></small></a></li>
+        <li><a class="rail-link" href="#activity" data-view="activity">Activity</a></li>
+        <li class="admin-only hidden"><a class="rail-link" href="#system" data-view="system">System</a></li>
+      </ul>
+    </section>
+    <section class="admin-only hidden" aria-label="Administration">
+      <ul><li><a class="rail-link" href="#settings" data-view="settings" data-section="">Settings</a></li></ul>
+    </section>
+  </nav>
+
   <main>
-    <div id="view-dashboard" class="view">
+    <div id="view-network" class="view hidden">
+      <div class="network">
+        <section class="floor" aria-labelledby="net-title">
+          <div class="floor-head">
+            <h1 id="net-title">Networks</h1>
+            <p id="net-meta"></p>
+            <div id="net-views" class="segmented hidden" role="group" aria-label="View">
+              <button type="button" data-floor="mosaic" aria-pressed="true">Mosaic</button>
+              <button type="button" data-floor="list" aria-pressed="false">List</button>
+            </div>
+          </div>
+          <div id="bed-index" class="bed-index hidden"></div>
+          <div id="floor-body"></div>
+          <ul id="floor-legend" class="legend hidden" aria-label="Legend"></ul>
+        </section>
+        <aside id="selection" class="selection hidden" aria-labelledby="sel-title"></aside>
+      </div>
+    </div>
+
+    <div id="view-devices" class="view hidden">
       <section id="trends-section" class="panel hidden">
         <h2>Trends</h2>
         <div id="trends-body"></div>
@@ -101,6 +156,7 @@
 
     <div id="view-design" class="view hidden"></div>
   </main>
+  </div>
 
   <footer id="footer"></footer>
 
@@ -109,6 +165,9 @@
     <div id="detail-body"></div>
   </aside>
   <div id="overlay" class="overlay hidden"></div>
+  <!-- Pointer-only hover detail for tiles; keyboard and screen-reader users
+       get the same words from each tile's label and the selection panel. -->
+  <div id="tip" class="tip hidden" aria-hidden="true"></div>
 
   <div id="palette" class="palette hidden">
     <div class="palette-box">
@@ -149,6 +208,7 @@
 
   <script src="icons.js"></script>
   <script src="design.js"></script>
+  <script src="mosaic.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

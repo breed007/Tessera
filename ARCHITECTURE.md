@@ -191,8 +191,20 @@ the fold, from the log alone:
   within ten minutes), or while two different MACs held its addresses,
   identifies nothing and keys no host. A move is sequential, old address then
   new, so it keeps its identity; a cloned VM answers on both addresses in the
-  same sweep. The log is append-only, so shared is permanent, and a link the
-  identifier made earlier is undone on the next rebuild.
+  same sweep. Shared is permanent, and a link the identifier made earlier is
+  undone on the next rebuild. Log compaction deletes the repeated sightings
+  that showed the overlap, so each rebuild that finds an identifier shared
+  records a `device_id_shared` mark for it in the log (source `reconcile`),
+  and the app rebuilds once more right before every compaction. The mark is
+  what keeps the identifier shared once its evidence is gone.
+- **Known limits of "at once".** Clones that are never online at the same
+  time cannot be told apart from one device that moved, and are linked until
+  the first sweep that finds both; that is accepted. With a probe cycle of ten
+  minutes or less, a device's last sighting on its old address and its first
+  on the new one fall within the window, so a device that moves reads as
+  shared. That fails safe (no link, never a wrong one), but it means
+  identifiers do not follow moves at that cadence; the default cycle is 15
+  minutes.
 - **Same device.** Identifiers seen together on one address are one device, so
   a pass that misses one probe does not re-key the host. A medium identifier
   never joins two groups that each hold a different high one.
@@ -202,7 +214,13 @@ the fold, from the log alone:
   address only after the identifier stopped answering there anchors nothing.
 - **Key.** A MAC-less address takes the group of the strongest identifier in
   its latest pass, keyed on the group's anchor MAC or else its strongest
-  identifier.
+  identifier. The claim ends when another device answers on the address:
+  something answered a probe there after the identifier was last seen on it,
+  and the identifier has since been seen on another address or went unseen
+  there for longer than `stale_after`. The address then becomes whatever now
+  answers on it, an `ip:` host if that device publishes nothing. A device that
+  moves keeps its old address as history until something else answers there,
+  as a MAC host does.
 
 **Annotations and merges follow the key.** An annotation on an
 identifier-keyed host is recorded against the key (subject type `host`), and

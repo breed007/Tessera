@@ -323,3 +323,122 @@ func TestIdentityReplayDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// A device leaves its address; hours later an unrelated device with no
+// identifier answers there. The address is the new device's, not the old
+// key's: it goes back to a provisional host, which takes the annotation.
+func TestReusedAddressWithoutIdentifierLeavesTheKey(t *testing.T) {
+	l := newIDLog(t)
+	t0 := testT0
+	for i := 0; i < 3; i++ {
+		l.seen(t0.Add(time.Duration(i)*sweep), "192.0.2.10", udnA)
+	}
+	for i := 0; i < 3; i++ {
+		at := t0.Add(6*time.Hour + time.Duration(i)*sweep)
+		l.seen(at, "192.0.2.20", udnA)
+		l.seen(at, "192.0.2.10") // a different device, no identifier
+	}
+	l.annotate(observation.SubjectIPv4, "192.0.2.10", observation.AttrDisplayName, "other box")
+	snap := l.rebuild()
+	if got := addrsOf(snap, udnA); !reflect.DeepEqual(got, []string{"192.0.2.20"}) {
+		t.Errorf("%s addresses = %v, want only its new one", udnA, got)
+	}
+	h := findHost(snap.Hosts, "ip:192.0.2.10")
+	if h == nil {
+		t.Fatalf("hosts = %v, want ip:192.0.2.10 back as its own host", hostKeys(snap))
+	}
+	if h.DisplayName != "other box" {
+		t.Errorf("ip:192.0.2.10 name = %q, want the annotation made on it", h.DisplayName)
+	}
+	if a := findHost(snap.Hosts, udnA); a.DisplayName != "" {
+		t.Errorf("%s took the other device's name %q", udnA, a.DisplayName)
+	}
+}
+
+// A device that stays put but stops presenting its identifier, while
+// something keeps answering on the address for longer than an address stays
+// fresh, no longer proves the address is that device's.
+func TestIdentifierGoneStaleLeavesTheAddress(t *testing.T) {
+	l := newIDLog(t)
+	t0 := testT0
+	l.seen(t0, "192.0.2.11", udnA)
+	l.seen(t0.Add(sweep), "192.0.2.11", udnA)
+	for h := 1; h <= 30; h++ {
+		l.seen(t0.Add(time.Duration(h)*time.Hour), "192.0.2.11")
+	}
+	snap := l.rebuild()
+	if got := hostKeys(snap); !reflect.DeepEqual(got, []string{"ip:192.0.2.11"}) {
+		t.Errorf("hosts = %v, want the address provisional again", got)
+	}
+}
+
+// A device that moves keeps its old address as history when nothing else
+// answers there, as a MAC host keeps a stale address.
+func TestMovedDeviceKeepsQuietOldAddress(t *testing.T) {
+	l := newIDLog(t)
+	t0 := testT0
+	l.seen(t0, "192.0.2.12", udnA)
+	l.seen(t0.Add(6*time.Hour), "192.0.2.21", udnA)
+	snap := l.rebuild()
+	if got := addrsOf(snap, udnA); !reflect.DeepEqual(got, []string{"192.0.2.12", "192.0.2.21"}) {
+		t.Errorf("addresses = %v, want both", got)
+	}
+}
+
+// Another device with its own identifier on the old address takes it.
+func TestReusedAddressWithOtherIdentifier(t *testing.T) {
+	l := newIDLog(t)
+	t0 := testT0
+	for i := 0; i < 3; i++ {
+		l.seen(t0.Add(time.Duration(i)*sweep), "192.0.2.10", udnA)
+	}
+	for i := 0; i < 3; i++ {
+		at := t0.Add(6*time.Hour + time.Duration(i)*sweep)
+		l.seen(at, "192.0.2.20", udnA)
+		l.seen(at, "192.0.2.10", keyG)
+	}
+	snap := l.rebuild()
+	if got := addrsOf(snap, udnA); !reflect.DeepEqual(got, []string{"192.0.2.20"}) {
+		t.Errorf("%s addresses = %v", udnA, got)
+	}
+	if got := addrsOf(snap, keyG); !reflect.DeepEqual(got, []string{"192.0.2.10"}) {
+		t.Errorf("%s addresses = %v", keyG, got)
+	}
+}
+
+// Compaction keeps only the first and latest of each repeated observation,
+// which deletes the sightings that proved two clones answered at once. The
+// identifier must stay shared afterward.
+func TestSharedSurvivesCompaction(t *testing.T) {
+	l := newIDLog(t)
+	ctx := context.Background()
+	t0 := testT0
+	for i := 0; i < 72*4; i++ {
+		at := t0.Add(time.Duration(i) * sweep)
+		l.seen(at, "192.0.2.30", keyF)
+		if i >= 12*4 && i < 36*4 {
+			l.seen(at.Add(30*time.Second), "192.0.2.31", keyF)
+		}
+	}
+	want := []string{"ip:192.0.2.30", "ip:192.0.2.31"}
+	check := func(when string) {
+		t.Helper()
+		snap := l.rebuild()
+		if got := hostKeys(snap); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: hosts = %v, want %v", when, got, want)
+		}
+		if !reflect.DeepEqual(snap.SharedDeviceIDs, []string{keyF}) {
+			t.Errorf("%s: shared = %v, want %s", when, snap.SharedDeviceIDs, keyF)
+		}
+	}
+	check("before compaction")
+	now := l.last.Add(time.Minute)
+	if _, err := New(l.st, nil, Params{Now: func() time.Time { return now }}).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, err := l.st.CompactLog(ctx)
+	if err != nil || n == 0 {
+		t.Fatalf("compaction removed %d rows (err %v); the test needs it to remove the overlap", n, err)
+	}
+	check("after compaction")
+}

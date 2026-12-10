@@ -33,8 +33,10 @@ import (
 //     cloned VM answers on both every sweep, so its copied host key is shared
 //     from the sweep that sees both. An identifier also identifies nothing when
 //     it was seen while two different MACs held its addresses. Shared is
-//     permanent: the log is append-only, and a value that has been on two
-//     devices can never again prove which one it means.
+//     permanent: a value that has been on two devices can never again prove
+//     which one it means. Log compaction deletes the repeated sightings that
+//     showed the overlap, so a rebuild records a device_id_shared mark for
+//     each identifier it finds shared, and the mark keeps it shared.
 //
 //  3. Same device. Two identifiers seen on one address at once belong to one
 //     device, and are joined, so a device that sometimes misses one probe keeps
@@ -50,7 +52,11 @@ import (
 //  5. Key. An address with no owner takes the key of the group of the
 //     strongest identifier seen in its most recent pass: the group's anchor
 //     MAC, or the group's strongest identifier (kind precedence, then lexical
-//     order). Failing that it stays "ip:".
+//     order). Failing that it stays "ip:". An identifier stops claiming an
+//     address once another device answers there: something answered a probe
+//     on it after the identifier's last sighting, and the identifier has
+//     since been seen elsewhere or went unseen there for longer than
+//     StaleAfter (claimEnded).
 //
 // Annotations and merges follow the key. An annotation made on an identifier
 // key is recorded against that key (a "host" subject), and an operator merge
@@ -85,11 +91,13 @@ type identities struct {
 	sightings map[string]map[string][]time.Time // id -> ip -> times
 	episodes  map[string]map[string][]episode   // id -> ip -> episodes, time-ordered
 	shared    map[string]bool
-	parent    map[string]string   // union-find over unshared ids
-	highs     map[string][]string // root -> distinct high-tier ids in the group
-	groups    map[string]*idGroup // root -> group
-	ipLatest  map[string][]string // ip -> ids seen in the address's most recent pass
-	ipGroup   map[string]*idGroup // ip -> group keying the address (no-owner or anchored)
+	parent    map[string]string    // union-find over unshared ids
+	highs     map[string][]string  // root -> distinct high-tier ids in the group
+	groups    map[string]*idGroup  // root -> group
+	ipLatest  map[string][]string  // ip -> ids that still claim the address (rule 5)
+	ipGroup   map[string]*idGroup  // ip -> group keying the address (no-owner or anchored)
+	answered  map[string]time.Time // ip -> latest time something answered a probe there
+	marked    map[string]bool      // ids a previous rebuild recorded as shared
 }
 
 func newIdentities() *identities {
@@ -102,12 +110,23 @@ func newIdentities() *identities {
 		groups:    map[string]*idGroup{},
 		ipLatest:  map[string][]string{},
 		ipGroup:   map[string]*idGroup{},
+		answered:  map[string]time.Time{},
+		marked:    map[string]bool{},
 	}
 }
 
-// observeDeviceID records a sighting (pass 1).
-func (e *engine) observeDeviceID(obs observation.Observation) {
-	if obs.Attribute != observation.AttrDeviceID {
+// observeIdentity records, in pass 1, an identifier sighting, an address
+// answering a probe, or a shared mark kept from an earlier rebuild.
+func (e *engine) observeIdentity(obs observation.Observation) {
+	if obs.Attribute == observation.AttrDeviceIDShared {
+		if obs.SubjectType == observation.SubjectHost {
+			if id, err := observation.NormalizeDeviceID(obs.Subject); err == nil {
+				e.ids.marked[id] = true
+			}
+		}
+		return
+	}
+	if obs.Attribute != observation.AttrDeviceID && obs.Attribute != observation.AttrLiveness {
 		return
 	}
 	if obs.SubjectType != observation.SubjectIPv4 && obs.SubjectType != observation.SubjectIPv6 {
@@ -115,6 +134,12 @@ func (e *engine) observeDeviceID(obs observation.Observation) {
 	}
 	ip, _, err := netid.NormalizeIP(obs.Subject)
 	if err != nil {
+		return
+	}
+	if obs.Attribute == observation.AttrLiveness {
+		if obs.ObservedAt.After(e.ids.answered[ip]) {
+			e.ids.answered[ip] = obs.ObservedAt
+		}
 		return
 	}
 	id, err := observation.NormalizeDeviceID(obs.Value)
@@ -171,6 +196,12 @@ func (e *engine) resolveIdentities() {
 		if len(owners) > 1 {
 			ids.shared[id] = true
 		}
+	}
+	// Compaction deletes the repeated sightings that proved an overlap, so a
+	// rebuild records each identifier it finds shared (Reconciler.Rebuild),
+	// and the mark keeps it shared once the evidence is gone.
+	for id := range ids.marked {
+		ids.shared[id] = true
 	}
 
 	// 3. Same device: unshared ids seen together on one address. Pairs of two
@@ -250,9 +281,14 @@ func (e *engine) resolveIdentities() {
 	}
 	for _, id := range sortedKeys(ids.sightings) {
 		for ip, ts := range ids.sightings[id] {
-			if !ts[len(ts)-1].Before(newest[ip].Add(-coWindow)) {
-				ids.ipLatest[ip] = append(ids.ipLatest[ip], id)
+			last := ts[len(ts)-1]
+			if last.Before(newest[ip].Add(-coWindow)) {
+				continue
 			}
+			if ids.claimEnded(id, ip, last, gap) {
+				continue
+			}
+			ids.ipLatest[ip] = append(ids.ipLatest[ip], id)
 		}
 	}
 	// The address takes the group of the strongest identifier it presented,
@@ -269,6 +305,30 @@ func (e *engine) resolveIdentities() {
 			ids.ipGroup[ip] = ids.groupOf(best)
 		}
 	}
+}
+
+// claimEnded reports whether something other than the identifier's device
+// answers on ip now. The identifier was last seen there at last; an answer on
+// the address after that (beyond the same pass) is someone else's when the
+// identifier has since been seen on another address (its device moved), or
+// when it is more than gap later (the identifier went stale there while the
+// address stayed live). A device that misses one identifier probe and stays
+// put keeps the address; one that moves keeps its old address as history
+// until another device answers on it.
+func (ids *identities) claimEnded(id, ip string, last time.Time, gap time.Duration) bool {
+	answered := ids.answered[ip]
+	if !answered.After(last.Add(coWindow)) {
+		return false
+	}
+	if answered.Sub(last) > gap {
+		return true
+	}
+	for other, ts := range ids.sightings[id] {
+		if other != ip && ts[len(ts)-1].After(last) {
+			return true
+		}
+	}
+	return false
 }
 
 // anchorFor returns the MAC that held ip while the identifier was seen there:
@@ -482,9 +542,20 @@ func (e *engine) ipKey(ip string) string {
 	return "ip:" + ip
 }
 
-// sharedIDs lists the identifiers marked shared, sorted.
+// sharedIDs lists the identifiers that are shared, sorted.
 func (e *engine) sharedIDs() []string {
-	out := sortedKeys(e.ids.shared)
+	return sortedKeys(e.ids.shared)
+}
+
+// unmarkedShared lists the shared identifiers the log does not yet carry a
+// mark for, sorted.
+func (e *engine) unmarkedShared() []string {
+	var out []string
+	for _, id := range sortedKeys(e.ids.shared) {
+		if !e.ids.marked[id] {
+			out = append(out, id)
+		}
+	}
 	return out
 }
 

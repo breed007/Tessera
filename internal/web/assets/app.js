@@ -809,6 +809,7 @@ const SOURCE_LABELS = {
   active_ssdp: "SSDP search (UPnP UDN)",
   active_ssh_hostkey: "SSH host key",
   active_tls_cert: "TLS certificate",
+  reconcile: "Reconciler",
   active_media: "AirPlay / Cast probe",
   active_mdns: "mDNS query",
   active_snmp: "SNMP",

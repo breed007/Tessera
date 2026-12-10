@@ -36,6 +36,7 @@ const (
 	SourceActiveSSH       Source = "active_ssh_hostkey" // SSH key exchange up to the server's host key
 	SourceActiveTLS       Source = "active_tls_cert"    // TLS handshake up to the server's leaf certificate
 	SourceInferred        Source = "inferred"           // reconciler's generic-inference layer
+	SourceReconcile       Source = "reconcile"          // a conclusion the reconciler keeps after compaction removes its evidence
 	SourceUniFi           Source = "unifi"
 	SourceProxmox         Source = "proxmox" // Proxmox VE VM/CT inventory
 	SourceFingerbank      Source = "fingerbank"
@@ -50,7 +51,7 @@ var validSources = map[Source]bool{
 	SourcePassiveTLS: true, SourceActiveICMP: true, SourceActiveARP: true,
 	SourceActiveTCP: true, SourceActiveUDP: true, SourceActiveTCPBeh: true, SourceActiveRDNS: true,
 	SourceActiveSNMP: true, SourceActiveMDNS: true, SourceActiveMedia: true, SourceActiveNTLM: true, SourceActiveProxmoxVE: true, SourceActiveESPHome: true, SourceInferred: true,
-	SourceActiveSSDP: true, SourceActiveSSH: true, SourceActiveTLS: true,
+	SourceActiveSSDP: true, SourceActiveSSH: true, SourceActiveTLS: true, SourceReconcile: true,
 	SourceUniFi: true, SourceProxmox: true, SourceFingerbank: true, SourceDHCPLeases: true, SourceDNS: true, SourceManual: true,
 }
 
@@ -120,6 +121,11 @@ const (
 	// E4), on an IP subject. The value is a full identity key ("udn:…",
 	// "sshfp:…"); see deviceid.go.
 	AttrDeviceID Attribute = "device_id"
+	// AttrDeviceIDShared marks an identifier the reconciler found on two
+	// devices, on a host subject naming it, with the value "true". The
+	// sightings that proved it do not survive log compaction; the mark does,
+	// so a shared identifier stays shared.
+	AttrDeviceIDShared Attribute = "device_id_shared"
 )
 
 var validAttributes = map[Attribute]bool{
@@ -130,7 +136,7 @@ var validAttributes = map[Attribute]bool{
 	AttrSwitchPort: true, AttrVLANMembership: true, AttrSubnetHint: true,
 	AttrFirstSeen: true, AttrLastSeen: true,
 	AttrIsExpected: true, AttrIgnored: true, AttrTags: true, AttrNotes: true, AttrReservation: true, AttrDisplayName: true, AttrIcon: true,
-	AttrDHCPLease: true, AttrDeviceID: true,
+	AttrDHCPLease: true, AttrDeviceID: true, AttrDeviceIDShared: true,
 }
 
 // IsValidAttribute reports whether attr is a known observation attribute.
@@ -186,6 +192,9 @@ func (o Observation) Validate() error {
 		if _, err := NormalizeDeviceID(o.Value); err != nil {
 			return fmt.Errorf("observation: %w", err)
 		}
+	}
+	if o.Attribute == AttrDeviceIDShared && (o.SubjectType != SubjectHost || o.Source != SourceReconcile || o.Value != "true") {
+		return fmt.Errorf("observation: device_id_shared is recorded only by the reconciler, on a host subject, as \"true\"")
 	}
 	if o.SubjectType == SubjectHost {
 		if _, err := NormalizeDeviceID(o.Subject); err != nil {

@@ -45,7 +45,37 @@ async function loadIcons(force) { if (force || !iconCache) iconCache = await get
 
 // ── auth ─────────────────────────────────────────────────────────────────────
 
+// ── appearance (light / dark / system, text size, density) ──────────────────
+// appearance.js has already painted the last choice this browser saw. Signed
+// in, the account is the source of truth: its saved choice wins, and a choice
+// made before sign-in is carried onto an account that has none yet. Before
+// sign-in the choice stays in this browser only.
+
+// savePrefs stores the full preference set on the signed-in account. A token
+// or the insecure open mode has no account (403); the choice then stays in
+// this browser, which is all the fallback there is.
+async function savePrefs(prefs) {
+  if (!me) return;
+  try {
+    await fetch("/api/me/preferences", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appearance: prefs.appearance, text_size: prefs.text_size, density: prefs.density }),
+    });
+  } catch { /* offline: the local copy still applies */ }
+}
+
+function syncPrefs() {
+  const A = window.TesseraAppearance, server = me.preferences;
+  if (server && server.updated_at) A.apply(server);
+  else {
+    const local = A.get(), d = A.defaults;
+    if (local.appearance !== d.appearance || local.text_size !== d.text_size || local.density !== d.density) savePrefs(local);
+  }
+  A.renderSwitch($("appearance-switch"), savePrefs);
+}
+
 async function showAuth() {
+  window.TesseraAppearance.renderSwitch($("login-appearance"));
   $("login").classList.remove("hidden");
   let st = { first_run: false, token_required: false };
   try { st = await fetch("/api/setup/status").then((r) => r.json()); } catch {}
@@ -87,7 +117,7 @@ function renderUserbar() {
   const settings = me.is_admin ? link("system", "System") + link("settings", "Settings") : "";
   $("userbar").innerHTML =
     `<nav class="nav">${link("dashboard", "Dashboard")}${link("activity", "Activity")}${link("topology", "Topology")}${link("ports", "Ports")}${link("observations", "Observations")}${link("security", "Security")}${settings}</nav>` +
-    `<button id="nav-search" class="nav-search" title="Search devices, subnets, services (⌘K or /)">🔍 <kbd>⌘K</kbd></button>` +
+    `<button id="nav-search" class="nav-search" title="Search devices, subnets, services (⌘K or /)" aria-label="Search">${window.TesseraIcons.svg("search")} <kbd>⌘K</kbd></button>` +
     `<b>${esc(me.username)}</b><span class="role">${esc(me.role)}</span><a id="nav-logout">Logout</a>`;
   for (const a of document.querySelectorAll("#userbar .nav-link")) a.onclick = () => showView(a.dataset.view);
   $("nav-search").onclick = () => openPalette();
@@ -137,7 +167,7 @@ function utilBars(subnets) {
   if (!subnets || !subnets.length) return `<div class="chart-empty">no subnets</div>`;
   return `<div class="ubars">${subnets.slice(0, 8).map((s) => {
     const pct = Math.round((s.utilization || 0) * 100);
-    const col = pct >= 90 ? "var(--absent)" : pct >= 75 ? "#e0a23c" : "var(--accent)";
+    const col = "var(--ink)"; // a number in a column says how full; cinnabar is for findings
     return `<div class="ubar"><span class="ubar-l mono">${esc(s.name || s.cidr)}</span>
       <span class="ubar-track"><span class="ubar-fill" style="width:${s.total ? pct : 0}%;background:${col}"></span></span>
       <span class="ubar-v">${s.total ? pct + "%" : "—"} <span class="muted-note">(${s.used}${s.total ? "/" + s.total : ""})</span></span></div>`;
@@ -249,7 +279,7 @@ async function renderTrends() {
   sec.classList.remove("hidden");
   $("trends-body").innerHTML = `<div class="charts">
     <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--accent)" })}</div>
-    <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "#4aa3ff" })}</div>
+    <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "var(--ink-2)" })}</div>
     <div class="chart-card"><h3>Subnet utilization</h3>${utilBars(subnets)}</div>
   </div>`;
 }
@@ -682,31 +712,12 @@ function renderDrill(title, cols, rows) {
 }
 const expectedPill = (v) => v ? `<span class="pill yes">expected</span>` : `<span class="pill no">new</span>`;
 
-// Brand/OS logo colors — each glyph painted in its official brand color (values
-// tuned for legibility on the dark surface). Generic device-type icons aren't
-// listed and fall back to the theme color passed by the caller.
-const BRAND_COLORS = {
-  amazon: "#ff9900", apple: "#e6ebed", google: "#4285f4", intel: "#1c91e6",
-  microsoft: "#00a4ef", samsung: "#4263eb", synology: "#c7c8ca", ubiquiti: "#2596ff",
-  android: "#3ddc84", ubuntu: "#e95420", debian: "#e0457b", raspberrypi: "#e5447a", linux: "#f6c915",
-  fortinet: "#ee3124", opnsense: "#f0703a", pfsense: "#d0d3d6",
-  // Networking vendors / homelab / smart-home brands (official Simple Icons hues,
-  // dark ones lightened for legibility on the surface).
-  tplink: "#4acbd6", netgear: "#c7c8ca", asus: "#cfd3d6", mikrotik: "#8aa0ad", cisco: "#1ba0d7",
-  huawei: "#ff2d2d", openwrt: "#00b5e2", ring: "#1c9ad6", philipshue: "#2e90ff", sonos: "#e6ebed",
-  homeassistant: "#18bcf2", shelly: "#4495d1", wyze: "#1df0bb", lifx: "#d8d8d8", smartthings: "#15bfff",
-  wemo: "#72d44c", roku: "#8b5cc7", plex: "#ebaf00", jellyfin: "#00a4dc", kodi: "#17b2e7",
-  nvidia: "#76b900", lg: "#e3486f", sony: "#e6ebed", panasonic: "#2f6fd6", xiaomi: "#ff6900", dell: "#0096d6",
-  hp: "#0096d6", lenovo: "#e2231a", qnap: "#3a6fd6", acer: "#83b81a", framework: "#cfd3d6",
-  supermicro: "#5566cc", truenas: "#0095d5", openmediavault: "#5dacdf", proxmox: "#e57000",
-  docker: "#2496ed", unraid: "#f15a2c", oneplus: "#f5010c", oppo: "#3fa65f", motorola: "#4a90e2",
-  nokia: "#3a7fff", epson: "#3a6fd6",
-};
-// iconId pulls the icon id from its URL (…/icons/lib/<id> or …/icons/custom/<id>).
-const iconId = (url) => String(url || "").split("/").pop();
-// iconStyle builds the mask + fill style: a brand color when the icon is a known
-// logo, otherwise the caller's theme fallback (e.g. accent).
-const iconStyle = (url, fallback) => `--i:url('${esc(url)}');background-color:${BRAND_COLORS[iconId(url)] || fallback}`;
+// iconStyle builds the mask + fill style for a device icon, painted in the
+// caller's theme color. (1.x painted vendor logos in their brand colors, tuned
+// for a dark ground; several were invisible on the light theme, and a hue per
+// brand competes with the family glazes 2.0 uses for color.)
+const iconStyle = (url, fill) => `--i:url('${esc(url)}');background-color:${fill}`;
+
 // confBadge maps a 0–100 confidence to a high/medium/low badge: a strong signal
 // is high, ≥2 agreeing weak signals are medium, a lone hint is low.
 function confLevel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
@@ -1917,7 +1928,7 @@ $("detail-close").onclick = closePanels;
 $("overlay").onclick = closePanels;
 
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["dashboard", "activity", "topology", "ports", "observations", "security", "system", "settings"];
+const VIEWS = ["dashboard", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
 function showView(name) {
   if (!VIEWS.includes(name)) name = "dashboard";
   closePanels();
@@ -1932,6 +1943,7 @@ function showView(name) {
   else if (name === "ports") renderPortmap();
   else if (name === "activity") renderActivity();
   else if (name === "system") renderSystem();
+  else if (name === "design") window.TesseraDesign.render($("view-design"), savePrefs);
 }
 
 // ── global search palette (Cmd/Ctrl-K, or "/") ───────────────────────────────
@@ -2021,7 +2033,7 @@ document.addEventListener("keydown", (e) => {
 async function init() {
   try { me = await fetch("/api/me").then((r) => (r.ok ? r.json() : Promise.reject())); }
   catch { showLogin(); return; }
-  hideLogin(); renderUserbar(); setupSortHeaders(); setupObservations(); renderFooter();
+  hideLogin(); syncPrefs(); renderUserbar(); setupSortHeaders(); setupObservations(); renderFooter();
   $("palette-input").oninput = (e) => { paletteSel = 0; renderPaletteResults(e.target.value); };
   $("palette").onclick = (e) => { if (e.target.id === "palette") closePalette(); };
   await refresh().catch((e) => $("summary").textContent = "error: " + e.message);
@@ -2032,8 +2044,11 @@ async function init() {
 async function renderFooter() {
   try {
     const v = await getJSON("/api/version");
-    $("footer").textContent = `Tessera v${v.version}` + (v.build && v.build !== "dev" ? ` · build ${v.build}` : "");
+    $("footer").textContent = `Tessera v${v.version}` + (v.build && v.build !== "dev" ? ` · build ${v.build}` : "") + " · ";
   } catch { /* footer is best-effort */ }
+  const sheet = document.createElement("a");
+  sheet.href = "#design"; sheet.textContent = "Component sheet";
+  $("footer").appendChild(sheet);
 }
 init();
 setInterval(() => { if (me && $("login").classList.contains("hidden")) refresh().catch(() => {}); }, 15000);

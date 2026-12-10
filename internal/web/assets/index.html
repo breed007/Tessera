@@ -6,13 +6,19 @@
   <title>Tessera</title>
   <link rel="icon" type="image/svg+xml" href="icons/tessera-icon.svg">
   <link rel="apple-touch-icon" href="icons/tessera-icon-1024.png">
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="components.css">
+  <!-- Applies light, dark or system appearance before the first paint. It must
+       stay a blocking script in <head>; the CSP allows no inline script. -->
+  <script src="appearance.js"></script>
 </head>
 <body>
   <header>
-    <h1><img class="logo" src="icons/tessera-icon.svg" alt="">Tessera <span class="tag">discovery-first IPAM</span></h1>
+    <h1 class="mark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><rect class="m-infra" x="1" y="1" width="11" height="11" rx="2"/><rect class="m-compute" x="14" y="1" width="11" height="11" rx="2"/><rect class="m-personal" x="1" y="14" width="11" height="11" rx="2"/><rect class="m-empty" x="15" y="15" width="9" height="9" rx="1"/></svg>Tessera <span class="tag">discovery-first IPAM</span></h1>
     <div id="summary" class="summary"></div>
     <div id="userbar" class="userbar"></div>
+    <div id="appearance-switch"></div>
     <details id="export" class="export">
       <summary>Export ▾</summary>
       <div class="export-menu">
@@ -92,6 +98,8 @@
     <div id="view-system" class="view hidden"><section class="panel"><div id="system-body"></div></section></div>
 
     <div id="view-settings" class="view hidden"><section class="panel"><div id="settings-body"></div></section></div>
+
+    <div id="view-design" class="view hidden"></div>
   </main>
 
   <footer id="footer"></footer>
@@ -110,6 +118,7 @@
   </div>
 
   <div id="login" class="login-overlay hidden">
+    <div id="login-appearance" class="login-appearance"></div>
     <form id="login-form" class="login-card hidden">
       <img class="logo-lg" src="icons/tessera-icon.svg" alt="">
       <h2>Tessera</h2>
@@ -138,6 +147,8 @@
     </form>
   </div>
 
+  <script src="icons.js"></script>
+  <script src="design.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

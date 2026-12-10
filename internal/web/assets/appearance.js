@@ -1,0 +1,100 @@
+"use strict";
+
+// Appearance, text size and density, applied before the first paint.
+//
+// This file is loaded synchronously from <head> (the CSP allows no inline
+// script), so it runs before the body is drawn and a dark-mode user never sees
+// a light flash. It reads the last choice this browser saw from localStorage;
+// once signed in, app.js reconciles it with the choice stored on the account
+// (GET /api/v1/me) and writes the result back here for the next first paint.
+// localStorage can be unavailable (private modes, disabled storage), so every
+// access is guarded and the defaults apply.
+//
+// System is the default: no data-theme attribute, so tokens.css follows the
+// browser's prefers-color-scheme and keeps following it if the OS switches.
+(function () {
+  var KEYS = { appearance: "tessera.appearance", text_size: "tessera.textSize", density: "tessera.density" };
+  var ALLOWED = {
+    appearance: ["light", "dark", "system"],
+    text_size: ["default", "large"],
+    density: ["comfortable", "compact"],
+  };
+  var DEFAULTS = { appearance: "system", text_size: "default", density: "comfortable" };
+
+  function valid(field, v) { return ALLOWED[field].indexOf(v) !== -1; }
+
+  function read() {
+    var out = { appearance: DEFAULTS.appearance, text_size: DEFAULTS.text_size, density: DEFAULTS.density };
+    for (var f in KEYS) {
+      try {
+        var v = window.localStorage.getItem(KEYS[f]);
+        if (valid(f, v)) out[f] = v;
+      } catch (e) { /* storage unavailable: keep the default */ }
+    }
+    return out;
+  }
+
+  function write(p) {
+    for (var f in KEYS) {
+      try { window.localStorage.setItem(KEYS[f], p[f]); } catch (e) { /* best effort */ }
+    }
+  }
+
+  var current = read();
+
+  function paint(p) {
+    var root = document.documentElement;
+    if (p.appearance === "light" || p.appearance === "dark") root.setAttribute("data-theme", p.appearance);
+    else root.removeAttribute("data-theme");
+    if (p.text_size === "large") root.setAttribute("data-text-size", "large");
+    else root.removeAttribute("data-text-size");
+    if (p.density === "compact") root.setAttribute("data-density", "compact");
+    else root.removeAttribute("data-density");
+    var pressed = document.querySelectorAll("[data-appearance-choice]");
+    for (var i = 0; i < pressed.length; i++) {
+      pressed[i].setAttribute("aria-pressed", String(pressed[i].getAttribute("data-appearance-choice") === p.appearance));
+    }
+  }
+
+  paint(current);
+
+  // apply merges a partial set of preferences, ignores anything outside the
+  // allowed words, repaints, and remembers the result in this browser.
+  function apply(partial) {
+    var next = { appearance: current.appearance, text_size: current.text_size, density: current.density };
+    for (var f in KEYS) {
+      if (partial && valid(f, partial[f])) next[f] = partial[f];
+    }
+    current = next;
+    write(current);
+    paint(current);
+    return get();
+  }
+
+  function get() { return { appearance: current.appearance, text_size: current.text_size, density: current.density }; }
+
+  // renderSwitch fills el with the Light / Dark / System choice. onChoose, when
+  // given, is called after the change is applied locally (app.js uses it to
+  // save the choice on the account).
+  function renderSwitch(el, onChoose) {
+    if (!el) return;
+    el.classList.add("segmented");
+    el.setAttribute("role", "group");
+    el.setAttribute("aria-label", "Appearance");
+    el.innerHTML = "";
+    [["light", "Light"], ["dark", "Dark"], ["system", "System"]].forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = c[1];
+      b.setAttribute("data-appearance-choice", c[0]);
+      b.setAttribute("aria-pressed", String(current.appearance === c[0]));
+      b.addEventListener("click", function () {
+        apply({ appearance: c[0] });
+        if (onChoose) onChoose(get());
+      });
+      el.appendChild(b);
+    });
+  }
+
+  window.TesseraAppearance = { get: get, apply: apply, renderSwitch: renderSwitch, defaults: DEFAULTS };
+})();

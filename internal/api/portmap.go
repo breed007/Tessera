@@ -39,7 +39,7 @@ type PortmapView struct {
 // records the parent switch MAC + numeric port). Total port count comes from the
 // bundled model DB so empty ports render too.
 func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

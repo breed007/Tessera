@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -51,7 +52,7 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	snap, err := s.store.LoadEntities(ctx)
+	snap, err := s.entitiesAll(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -78,16 +79,19 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch req.Action {
+		// The ignored flag is an exclusion since 2.0 (setIgnored). Marking a
+		// device expected or new lifts the device's own Ignore; a wider
+		// exclusion that also covers it stays, and still shows on the device.
 		case "expected":
-			if rec(sid, observation.AttrIsExpected, "true") == nil && rec(sid, observation.AttrIgnored, "false") == nil {
+			if rec(sid, observation.AttrIsExpected, "true") == nil && s.bulkIgnored(ctx, who, h, false) {
 				affected++
 			}
 		case "ignored":
-			if rec(sid, observation.AttrIgnored, "true") == nil {
+			if s.bulkIgnored(ctx, who, h, true) {
 				affected++
 			}
 		case "new":
-			if rec(sid, observation.AttrIsExpected, "false") == nil && rec(sid, observation.AttrIgnored, "false") == nil {
+			if rec(sid, observation.AttrIsExpected, "false") == nil && s.bulkIgnored(ctx, who, h, false) {
 				affected++
 			}
 		case "add_tags":
@@ -104,6 +108,9 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.Action == "expected" || req.Action == "ignored" || req.Action == "new" {
+		s.loadExclusions(ctx)
+	}
 	s.log.Info("bulk action", "action", req.Action, "requested", len(req.StableIDs), "affected", affected)
 	s.auditf(ctx, who, "hosts.bulk", "action=%s affected=%d", req.Action, affected)
 	s.reconcileNow(ctx)
@@ -133,4 +140,14 @@ func unionTags(existing, add []string) []string {
 		}
 	}
 	return out
+}
+
+// bulkIgnored applies one host's ignored change, logging rather than failing
+// the batch.
+func (s *Server) bulkIgnored(ctx context.Context, who principal, h entity.Host, ignored bool) bool {
+	if _, err := s.setIgnored(ctx, who, h, ignored, true); err != nil {
+		s.log.Warn("bulk: ignored change failed", "stable_id", h.StableID, "err", err)
+		return false
+	}
+	return true
 }

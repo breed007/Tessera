@@ -717,6 +717,30 @@ const iconStyle = (url, fill) => `--i:url('${esc(url)}');background-color:${fill
 
 // confBadge maps a 0–100 confidence to a high/medium/low badge: a strong signal
 // is high, ≥2 agreeing weak signals are medium, a lone hint is low.
+// exclMark shows that an exclusion applies to a device, and why. The reason is
+// the operator's own words, so it goes in the tooltip and the detail page.
+const REACH_LABEL = { "no-probe": "not probed", "no-alert": "no alerts", hidden: "hidden" };
+// Every exclusion that applies, widest first (falls back to the single mark
+// from an older server).
+function exclList(h) {
+  if (!h) return [];
+  if (h.exclusions && h.exclusions.length) return h.exclusions;
+  return h.exclusion ? [h.exclusion] : [];
+}
+// The reaches in effect: hidden implies the other two, which are independent.
+function exclReaches(list) {
+  const set = new Set(list.map(x => x.reach));
+  if (set.has("hidden")) return ["hidden"];
+  return ["no-probe", "no-alert"].filter(r => set.has(r));
+}
+function exclMark(h) {
+  const list = exclList(h);
+  if (!list.length) return "";
+  const why = list.map(x => `Excluded (${x.reach}) by ${x.target}${x.reason ? ": " + x.reason : ""}`).join("\n");
+  const label = exclReaches(list).map(r => REACH_LABEL[r] || r).join(", ");
+  return ` <span class="pill excl" title="${esc(why)}">excluded · ${esc(label)}</span>`;
+}
+
 function confLevel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
 function confBadge(conf) {
   if (!conf) return "";
@@ -882,7 +906,7 @@ function renderHosts(hosts) {
     <tr data-id="${esc(h.stable_id)}">
       <td class="sel-col">${isAdmin ? `<input type="checkbox" class="row-sel" data-id="${esc(h.stable_id)}" ${selectedHosts.has(h.stable_id) ? "checked" : ""}>` : ""}</td>
       <td>${statusPill(h.online)}</td>
-      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
+      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${exclMark(h)}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
       <td>${esc(h.model || h.device_class || "—")}</td>
       <td class="mono">${primaryIPCell(h)}</td>
       <td>${esc(h.vendor || "")}</td>
@@ -1085,7 +1109,7 @@ function renderDevices(hosts, openCount) {
   };
   $("device-list").innerHTML = list.length ? list.map((h) => `
     <div class="card" data-id="${esc(h.stable_id)}">
-      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}</div>
+      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${exclMark(h)}</div>
       <div class="meta mono">${(h.ips || []).map(esc).join(", ") || (h.macs || []).map(esc).join(", ")}</div>
       <div class="meta">${esc(h.model || h.device_class || "unclassified")} · first seen ${fmtTime(h.first_seen)}</div>
       ${actions(h)}
@@ -1334,7 +1358,7 @@ async function openHost(id) {
       <label>Tags (comma-separated)</label><input type="text" id="an-tags" value="${esc((h.tags || []).join(", "))}" placeholder="e.g. iot, cameras, kids">
       <label>Notes</label><input type="text" id="an-notes" value="${esc(h.notes || "")}">
       <div class="row"><input type="checkbox" id="an-expected" ${h.is_expected ? "checked" : ""}><label for="an-expected" style="margin:0">Mark as expected</label></div>
-      <div class="row"><input type="checkbox" id="an-ignored" ${h.ignored ? "checked" : ""}><label for="an-ignored" style="margin:0">Ignore (suppress from review)</label></div>
+      <div class="row"><input type="checkbox" id="an-ignored" ${h.ignored ? "checked" : ""}><label for="an-ignored" style="margin:0">Ignore (no-alert exclusion: out of review, never alerts)</label></div>
       <button type="submit" class="primary">Save annotation</button>
     </form>` : "";
 
@@ -1384,6 +1408,7 @@ async function openHost(id) {
       ${h.firmware ? `<dt>Firmware</dt><dd class="mono">${esc(h.firmware)}</dd>` : ""}
       ${(h.tags || []).length ? `<dt>Tags</dt><dd><div class="tags">${tagChips(h.tags, false)}</div></dd>` : ""}
       <dt>Expected</dt><dd>${expectedPill(h.is_expected)}</dd>
+      ${exclList(h).map(x => `<dt>Excluded</dt><dd><span class="mono">${esc(x.reach)}</span> by <span class="mono">${esc(x.target)}</span>${x.reason ? " · " + esc(x.reason) : ""} <span class="muted-note">(${esc(x.origin)})</span></dd>`).join("")}
       <dt>First seen</dt><dd>${fmtTime(h.first_seen)}</dd>
       <dt>Last seen</dt><dd>${fmtTime(h.last_seen)}</dd>
       <dt>Notes</dt><dd>${esc(h.notes || "—")}</dd>
@@ -1463,9 +1488,10 @@ async function openHost(id) {
 // ── settings ─────────────────────────────────────────────────────────────────
 
 async function openSettings() {
-  const [s, users, allIcons, statuses, auditResp, tokens] = await Promise.all([
+  const [s, users, allIcons, statuses, auditResp, tokens, exclusions] = await Promise.all([
     getJSON("/api/settings"), getJSON("/api/users"), loadIcons(true), getJSON("/api/status").catch(() => []),
     getJSON("/api/audit").catch(() => ({ entries: [] })), getJSON("/api/tokens").catch(() => []),
+    getJSON("/api/exclusions").catch(() => []),
   ]);
   const audit = auditResp.entries || [];
   const customIcons = allIcons.filter((i) => i.source === "custom");
@@ -1663,6 +1689,18 @@ async function openSettings() {
       <p class="muted-note">Restoring replaces ALL current data and restarts the server. The replaced database is kept as <code>&lt;db&gt;.prev</code> for one generation.</p>
     </div>
 
+    <div class="settings-section"><h3>Exclusions</h3>
+      <p class="muted-note">Devices Tessera leaves alone. <b>no-probe</b>: the prober never sends it a packet (passive and controller data still arrive). <b>no-alert</b>: shown, but never alerts or enters review. <b>hidden</b>: both, and left out of lists and exports. A target is an IP, a CIDR, a MAC (followed to its current addresses) or a host name (resolved every sweep).</p>
+      <div id="excl-list">${(exclusions || []).map(exclusionRow).join("") || `<p class="muted-note">No exclusions.</p>`}</div>
+      <div class="field row" style="margin-top:10px">
+        <input type="text" id="ex-target" placeholder="IP, CIDR, MAC or host name" style="flex:1">
+        <select id="ex-reach"><option value="no-probe">no-probe</option><option value="no-alert">no-alert</option><option value="hidden">hidden</option></select>
+        <input type="text" id="ex-reason" placeholder="reason (shown where it applies)" style="flex:1">
+        <input type="number" id="ex-days" placeholder="days" min="1" style="width:70px" title="Expires after this many days (blank = never)">
+        <button class="btn" id="btn-add-excl">Add</button>
+      </div>
+    </div>
+
     <div class="settings-section"><h3>API tokens</h3>
       <p class="muted-note">Named tokens for API consumers (dashboards, documentation generators, inventory sync jobs, scripts). Send as <code>Authorization: Bearer &lt;token&gt;</code> or <code>X-API-Token</code>. Viewer = read-only (recommended). Pin the stable <code>/api/v1</code> base for integrations; the contract is at <a href="/api/openapi.json" target="_blank">/api/openapi.json</a>. Poll <code>/api/v1/events?since=&lt;cursor&gt;</code> to sync just what changed.</p>
       <div id="token-new"></div>
@@ -1729,6 +1767,48 @@ function tokenRow(t) {
     <button class="btn danger tok-revoke" data-id="${t.id}">Revoke</button></div>`;
 }
 
+function exclusionRow(x) {
+  const resolved = (x.addresses || []).length ? ` → <span class="mono">${x.addresses.map(esc).join(", ")}</span>` : "";
+  const expires = x.expires_at ? ` · expires ${fmtTime(x.expires_at)}` : "";
+  const del = x.origin === "controller" ? "" : `<button class="btn danger excl-del" data-id="${x.id}">Delete</button>`;
+  return `<div class="token-row" data-id="${x.id}">
+    <span class="grow"><b class="mono">${esc(x.target)}</b>${resolved} <span class="role">${esc(x.reach)}</span>
+      ${x.state !== "active" ? `<span class="role">${esc(x.state)}</span>` : ""}
+      <span class="muted-note">· ${esc(x.reason || "no reason given")} · ${esc(x.origin)}${esc(expires)}</span></span>${del}</div>`;
+}
+
+async function refreshExclusions() {
+  const rows = await getJSON("/api/exclusions").catch(() => []);
+  $("excl-list").innerHTML = rows.map(exclusionRow).join("") || `<p class="muted-note">No exclusions.</p>`;
+  wireExclusionRows();
+}
+
+function wireExclusionRows() {
+  for (const b of document.querySelectorAll(".excl-del")) {
+    b.onclick = async () => {
+      if (!confirm("Delete this exclusion? Tessera starts probing, alerting on, or listing the device again.")) return;
+      try { await api("DELETE", "/api/exclusions/" + b.dataset.id); toast("Exclusion deleted"); await refreshExclusions(); }
+      catch (e) { toast(e.message); }
+    };
+  }
+}
+
+async function addExclusion() {
+  const body = { target: val("ex-target"), reach: $("ex-reach").value, reason: val("ex-reason") };
+  const days = parseInt(val("ex-days"), 10);
+  if (days > 0) body.expires_in_days = days;
+  try {
+    await post("/api/exclusions", body);
+  } catch (e) {
+    // A very wide range needs a second, deliberate yes.
+    if (!/confirm_broad/.test(e.message) || !confirm(`${body.target} is a very wide range. Exclude all of it?`)) { toast(e.message); return; }
+    try { await post("/api/exclusions", { ...body, confirm_broad: true }); } catch (e2) { toast(e2.message); return; }
+  }
+  $("ex-target").value = ""; $("ex-reason").value = ""; $("ex-days").value = "";
+  toast("Exclusion added");
+  await refreshExclusions();
+}
+
 function wireTokenRows() {
   for (const b of document.querySelectorAll(".tok-revoke")) {
     b.onclick = async () => {
@@ -1744,6 +1824,8 @@ function checked(id) { return $(id).checked; }
 function secInput(id) { const v = $(id).value; return v ? v : undefined; }
 
 function wireSettings(canSec) {
+  wireExclusionRows();
+  if ($("btn-add-excl")) $("btn-add-excl").onclick = () => mutate(addExclusion);
   if ($("btn-restart")) $("btn-restart").onclick = async () => { await post("/api/restart"); toast("Restarting…"); setTimeout(() => location.reload(), 4000); };
 
   if ($("btn-restore")) $("btn-restore").onclick = async () => {

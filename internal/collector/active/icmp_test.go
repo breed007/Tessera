@@ -45,7 +45,7 @@ func TestConcurrentPingsLoopback(t *testing.T) {
 	defer p.Close()
 
 	lo := netip.MustParseAddr("127.0.0.1")
-	if ok, _ := p.ping(context.Background(), lo, time.Second); !ok {
+	if ok, _ := p.ping(context.Background(), newSender(nil), lo, time.Second); !ok {
 		t.Skip("loopback does not answer echo here")
 	}
 
@@ -56,7 +56,7 @@ func TestConcurrentPingsLoopback(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i], _ = p.ping(context.Background(), lo, 2*time.Second)
+			results[i], _ = p.ping(context.Background(), newSender(nil), lo, 2*time.Second)
 		}()
 	}
 	wg.Wait()
@@ -169,11 +169,11 @@ func TestRawICMPIgnoresForeignEchoID(t *testing.T) {
 	}
 
 	go reply(p.id ^ 0x5a5a)
-	if ok, _ := p.ping(context.Background(), target, 200*time.Millisecond); ok {
+	if ok, _ := p.ping(context.Background(), newSender(nil), target, 200*time.Millisecond); ok {
 		t.Error("a reply with a foreign echo ID counted as ours")
 	}
 	go reply(p.id)
-	if ok, _ := p.ping(context.Background(), target, 2*time.Second); !ok {
+	if ok, _ := p.ping(context.Background(), newSender(nil), target, 2*time.Second); !ok {
 		t.Error("a reply with our echo ID was not accepted")
 	}
 }

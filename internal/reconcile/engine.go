@@ -520,9 +520,9 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		if w, ok := winnerValue(h.attrs[observation.AttrIsExpected]); ok {
 			host.IsExpected = w == "true"
 		}
-		if w, ok := winnerValue(h.attrs[observation.AttrIgnored]); ok {
-			host.Ignored = w == "true"
-		}
+		// AttrIgnored is no longer folded: since 2.0 a device is kept out of
+		// review by a no-alert exclusion, applied when hosts are read. The 1.x
+		// flag was migrated to one, and old log rows stay valid but inert.
 		if w, ok := winnerValue(h.attrs[observation.AttrTags]); ok && w != "" {
 			host.Tags = strings.Split(w, ",")
 		}

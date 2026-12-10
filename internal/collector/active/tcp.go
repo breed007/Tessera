@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,15 +28,10 @@ var httpPorts = map[int]bool{80: true, 8080: true, 8000: true, 8008: true, 81: t
 // probeTCP performs a CONNECT-only probe (§4.2 / §8: no raw or SYN sockets). On
 // connect it optionally grabs a light banner: a HEAD request for plaintext HTTP
 // ports, otherwise whatever the server volunteers on connect (SSH/SMTP/etc).
-// localIP, when valid, pins the connection's source address to the management
-// interface so probes never egress a capture NIC.
-func probeTCP(ctx context.Context, ip string, port int, connectTimeout, bannerTimeout time.Duration, localIP netip.Addr) tcpResult {
-	addr := net.JoinHostPort(ip, strconv.Itoa(port))
-	d := net.Dialer{Timeout: connectTimeout}
-	if localIP.IsValid() {
-		d.LocalAddr = &net.TCPAddr{IP: localIP.AsSlice()}
-	}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+// The sender pins the source address to the management interface and refuses
+// excluded destinations.
+func probeTCP(ctx context.Context, s *sender, ip string, port int, connectTimeout, bannerTimeout time.Duration) tcpResult {
+	conn, err := s.dial(ctx, "tcp", ip, port, connectTimeout)
 	if err != nil {
 		return tcpResult{refused: errors.Is(err, syscall.ECONNREFUSED)}
 	}

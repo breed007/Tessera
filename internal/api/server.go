@@ -21,6 +21,8 @@ import (
 	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/settings"
 	"github.com/breed007/Tessera/internal/store"
@@ -43,6 +45,7 @@ type Options struct {
 	Settings        *settings.Service
 	EffectiveConfig config.Config // current effective config (for tests + display)
 	Store           store.Store
+	Exclusions      *exclusion.Registry // shared with the prober; nil → the server loads its own
 	Reconcile       func(context.Context) error
 	Rescan          func(context.Context, []netip.Addr) error // on-demand active probe of explicit targets
 	Statuses        func() []collector.Status                 // collector connection health (UniFi, Fingerbank)
@@ -65,6 +68,7 @@ type TLSOptions struct {
 // Server is the HTTP(S) server.
 type Server struct {
 	store         store.Store
+	exclusions    *exclusion.Registry
 	sink          *observation.Sink
 	accounts      *account.Manager
 	settings      *settings.Service
@@ -121,6 +125,15 @@ func New(opts Options) *Server {
 		setupFile:     opts.SetupTokenFile,
 		log:           log,
 	}
+	s.exclusions = opts.Exclusions
+	if s.exclusions == nil && opts.Store != nil {
+		// Tests and tools that build a server alone still get exclusions
+		// applied, from the same table the daemon uses.
+		s.exclusions = exclusion.New(opts.Store, log)
+		if err := s.exclusions.Load(context.Background()); err != nil {
+			log.Warn("exclusions: initial load failed", "err", err)
+		}
+	}
 	s.firstRun.Store(opts.FirstRun)
 	s.logins = newLoginThrottle()
 	s.http = &http.Server{
@@ -173,6 +186,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("GET /api/metrics", s.handleMetrics)
 	mux.HandleFunc("GET /api/trends", s.handleTrends)
+	mux.HandleFunc("GET /api/exclusions", s.handleListExclusions)
 
 	// Export.
 	mux.HandleFunc("GET /api/exports", s.handleExportList)
@@ -195,6 +209,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/conflict/precedence", s.handleSetPrecedence)
 	mux.HandleFunc("POST /api/security/suppress", s.handleSuppressFinding)
 	mux.HandleFunc("POST /api/security/unsuppress", s.handleUnsuppressFinding)
+	mux.HandleFunc("POST /api/exclusions", s.handleCreateExclusion)
+	mux.HandleFunc("DELETE /api/exclusions/{id}", s.handleDeleteExclusion)
+	mux.HandleFunc("POST /api/exclusions/{id}/approve", s.handleApproveExclusion)
 
 	// Settings + users + tests + restart (admin).
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
@@ -271,6 +288,37 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+// entities is the entity layer as the read API shows it: each host carries
+// the exclusion in effect for it, and hidden devices are left out unless the
+// request asks for them with include_hidden=true.
+func (s *Server) entities(r *http.Request) (entity.Snapshot, error) {
+	snap, err := s.store.LoadEntities(r.Context())
+	if err != nil {
+		return snap, err
+	}
+	return s.exclusions.View(snap, includeHidden(r)), nil
+}
+
+// entitiesAll is the entity layer with exclusions applied and nothing hidden:
+// for a request about one host by id, and for counts that must add up.
+func (s *Server) entitiesAll(ctx context.Context) (entity.Snapshot, error) {
+	snap, err := s.store.LoadEntities(ctx)
+	if err != nil {
+		return snap, err
+	}
+	s.exclusions.Apply(&snap)
+	return snap, nil
+}
+
+// includeHidden reports whether the request asked for hidden devices.
+func includeHidden(r *http.Request) bool {
+	switch strings.ToLower(r.URL.Query().Get("include_hidden")) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

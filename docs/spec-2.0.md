@@ -70,7 +70,7 @@ One model replaces the four partial mechanisms of 1.x.
 | Field | Values |
 |---|---|
 | Target | IP, CIDR, MAC, or FQDN |
-| Reach | `no-probe`, `no-alert`, `hidden` (cumulative: `hidden` implies the others) |
+| Reach | `no-probe`, `no-alert`, `hidden` (`hidden` implies `no-probe` and `no-alert`; those two are independent) |
 | Reason | free text, shown wherever the exclusion takes effect |
 | Origin | `operator`, `controller` (E3), `suggested` (pending operator approval) |
 | Expires | optional |

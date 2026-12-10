@@ -38,6 +38,9 @@ func newMapHarness(t *testing.T) *exclusionHarness {
 	}
 	rec(observation.SourceUniFi, observation.SubjectMAC, exMACa, observation.AttrDeviceClass, "smart speaker", 75)
 	rec(observation.SourceFingerbank, observation.SubjectMAC, exMACa, observation.AttrDeviceClass, "smart display", 80)
+	// Host b's sources disagree about its name: a disagreement, not a chip.
+	rec(observation.SourcePassiveMDNS, observation.SubjectMAC, exMACb, observation.AttrHostname, "bench-a", 80)
+	rec(observation.SourcePassiveDHCP, observation.SubjectMAC, exMACb, observation.AttrHostname, "bench-b", 80)
 	rec(observation.SourceUniFi, observation.SubjectIPv4, mapDecoy, observation.AttrDeviceClass, deviceclass.Decoy, 95)
 	rec(observation.SourceUniFi, observation.SubjectIPv4, mapDecoy, observation.AttrModel, "Gateway honeypot", 90)
 	rec(observation.SourceUniFi, observation.SubjectIPv4, mapDecoy, observation.AttrLiveness, "up", 90)
@@ -136,11 +139,13 @@ func TestSubnetMapOneBed(t *testing.T) {
 	if a.Family != string(deviceclass.FamilyOf(a.DeviceClass)) || a.Family == "unknown" {
 		t.Errorf("host a family %q for class %q", a.Family, a.DeviceClass)
 	}
-	if !slices.Contains(a.Flags, "conflict") || !slices.Contains(a.Flags, "new") {
-		t.Errorf("host a flags %v, want conflict and new", a.Flags)
+	// Sources disagree about what host a is, so it chips; about what host b
+	// is called, so it is listed as a disagreement and does not chip.
+	if !slices.Contains(a.Flags, "conflict") || !slices.Contains(a.Flags, "identity-conflict") || !slices.Contains(a.Flags, "new") {
+		t.Errorf("host a flags %v, want conflict, identity-conflict and new", a.Flags)
 	}
-	if b := entryAt(m, exIPb); b.Family != "unknown" || slices.Contains(b.Flags, "conflict") {
-		t.Errorf("host b = %+v", b)
+	if b := entryAt(m, exIPb); b.Family != "unknown" || !slices.Contains(b.Flags, "conflict") || slices.Contains(b.Flags, "identity-conflict") {
+		t.Errorf("host b = %+v, want a disagreement without the chip", b)
 	}
 	if old := entryAt(m, mapOldIP); old.State != "active" || slices.Contains(old.Flags, "new") {
 		t.Errorf("a device first seen a month ago = %+v, want in use and not new", old)
@@ -160,8 +165,41 @@ func TestSubnetMapOneBed(t *testing.T) {
 	}
 
 	c := m.Counts
-	if c.Usable != 254 || c.InUse != 4 || c.Free != 250 || c.Conflicts != 1 || c.KeptOut != 1 || c.New != 2 {
+	if c.Usable != 254 || c.InUse != 4 || c.Free != 250 || c.Conflicts != 2 || c.Identity != 1 || c.KeptOut != 1 || c.New != 2 {
 		t.Errorf("counts = %+v", c)
+	}
+}
+
+func TestIdentityConflict(t *testing.T) {
+	for _, tc := range []struct {
+		attr, a, b string
+		want       bool
+	}{
+		{"device_class", "unifi", "fingerbank", true},
+		{"model", "unifi", "active_mdns", true},
+		{string(observation.AttrOUIVendor), "unifi", "passive_arp", true},
+		{"os_guess", "active_ntlm", "active_ssh_hostkey", true},
+		{"os_guess", "active_tcp", "proxmox", false},
+		{"os_guess", "unifi", "active_tcp_behavior", false},
+		{"os_guess", "inferred", "fingerbank", false},
+		{"hostname", "passive_mdns", "passive_dhcp", false},
+	} {
+		c := entity.Conflict{Attribute: tc.attr, SourceA: tc.a, SourceB: tc.b}
+		if got := identityConflict(c); got != tc.want {
+			t.Errorf("%s %s vs %s: chip %v, want %v", tc.attr, tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// A non-canonical network is answered for its canonical form, and says so.
+func TestSubnetMapCanonicalCIDR(t *testing.T) {
+	h := newMapHarness(t)
+	code, m, body := h.subnetMap(h.viewer, "/api/v1/subnet/192.0.2.5%2F24/map")
+	if code != 200 {
+		t.Fatalf("→ %d %s", code, body)
+	}
+	if m.CIDR != mapNet || m.Subnet.CIDR != mapNet || m.Entries[0].IP != "192.0.2.0" {
+		t.Errorf("cidr %q subnet %q first %q, want %s", m.CIDR, m.Subnet.CIDR, m.Entries[0].IP, mapNet)
 	}
 }
 
@@ -190,7 +228,8 @@ func TestSubnetMapHidden(t *testing.T) {
 		if strings.Contains(strings.ToLower(body), exMACa) {
 			t.Error("the hidden device's MAC is in the response")
 		}
-		if slices.Contains(e.Flags, "conflict") || m.Counts.Conflicts != 0 {
+		// Only host b's name disagreement is left to count.
+		if slices.Contains(e.Flags, "conflict") || m.Counts.Conflicts != 1 || m.Counts.Identity != 0 {
 			t.Error("a conflict about the hidden device is reported")
 		}
 

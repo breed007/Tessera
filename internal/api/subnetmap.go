@@ -9,6 +9,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/observation"
 )
 
 // The address map behind the mosaic (docs/spec-2.0.md "Interface data needs",
@@ -25,7 +26,8 @@ const (
 	mapFlagNoProbe  = "no-probe"
 	mapFlagNoAlert  = "no-alert"
 	mapFlagHidden   = "hidden"
-	mapFlagConflict = "conflict"
+	mapFlagConflict = "conflict"          // any open disagreement about the device
+	mapFlagIdentity = "identity-conflict" // the chip: sources disagree about what it is
 	mapFlagNew      = "new"
 	mapFlagDecoy    = "decoy"
 
@@ -62,8 +64,9 @@ type MapCounts struct {
 	Stale     int `json:"stale"`
 	Reserved  int `json:"reserved"`
 	Free      int `json:"free"`
-	KeptOut   int `json:"kept_out"` // in use and kept out of probing
-	Conflicts int `json:"conflicts"`
+	KeptOut   int `json:"kept_out"`           // in use and kept out of probing
+	Conflicts int `json:"conflicts"`          // in use with any open disagreement
+	Identity  int `json:"identity_conflicts"` // in use with a disagreement about what the device is
 	New       int `json:"new"`
 }
 
@@ -76,6 +79,7 @@ type MapBed struct {
 
 // SubnetMap is the response of GET /api/v1/subnet/{cidr}/map.
 type SubnetMap struct {
+	CIDR     string        `json:"cidr"` // the network answered for, canonical
 	Subnet   entity.Subnet `json:"subnet"`
 	Counts   MapCounts     `json:"counts"`
 	Beds     int           `json:"beds"`      // /24 beds in the prefix (1 for a /24 or narrower)
@@ -154,9 +158,12 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 	for _, a := range vis.Addresses {
 		visible[a.IP] = a
 	}
-	conflicted := map[string]bool{}
+	conflicted, identity := map[string]bool{}, map[string]bool{}
 	for _, c := range s.openConflicts(r.Context(), vis) {
 		conflicted[c.Subject] = true
+		if identityConflict(c) {
+			identity[c.Subject] = true
+		}
 	}
 
 	// Every address the entity layer has inside the prefix, keyed by IP.
@@ -228,8 +235,14 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		if showHidden && h != nil && h.Exclusion != nil && h.Exclusion.Reach.Hidden() {
 			e.Flags = append(e.Flags, mapFlagHidden)
 		}
-		if conflicted[a.IP] || (va.MAC != "" && conflicted[va.MAC]) || (h != nil && conflicted[h.StableID]) {
+		about := func(m map[string]bool) bool {
+			return m[a.IP] || (va.MAC != "" && m[va.MAC]) || (h != nil && m[h.StableID])
+		}
+		if about(conflicted) {
 			e.Flags = append(e.Flags, mapFlagConflict)
+		}
+		if about(identity) {
+			e.Flags = append(e.Flags, mapFlagIdentity)
 		}
 		// A decoy is never "new": it is not a device anyone reviews.
 		if e.Family == string(deviceclass.FamilyDecoy) {
@@ -240,7 +253,10 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		return e
 	}
 
-	out := SubnetMap{Subnet: *sn, Beds: 1}
+	// The network as Tessera holds it, canonical: a request for
+	// 192.0.2.5/24 is answered for 192.0.2.0/24, and says so.
+	out := SubnetMap{CIDR: prefix.String(), Subnet: *sn, Beds: 1}
+	out.Subnet.CIDR = prefix.String()
 	if prefix.Bits() < 24 {
 		out.Beds = 1 << (24 - prefix.Bits())
 	}
@@ -277,6 +293,8 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 				out.Counts.KeptOut++
 			case mapFlagConflict:
 				out.Counts.Conflicts++
+			case mapFlagIdentity:
+				out.Counts.Identity++
 			case mapFlagNew:
 				out.Counts.New++
 			}
@@ -342,4 +360,31 @@ func addrOffset(base, ip netip.Addr) int {
 	av := uint32(a[0])<<24 | uint32(a[1])<<16 | uint32(a[2])<<8 | uint32(a[3])
 	bv := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
 	return int(bv - av)
+}
+
+// Weak or corroborating sources for an operating system: a guess from an open
+// port or banner, a TCP behavior fingerprint, the generic inference layer, or
+// a conclusion the reconciler kept after compaction. A disagreement with one
+// of these is worth reading on the device page, not worth a mark on the floor.
+var weakOSSources = map[string]bool{
+	string(observation.SourceActiveTCP):    true,
+	string(observation.SourceActiveTCPBeh): true,
+	string(observation.SourceInferred):     true,
+	string(observation.SourceReconcile):    true,
+}
+
+// identityConflict reports whether a disagreement is about what the device is,
+// which is what the chipped corner marks (design §3). Class, model and vendor
+// always are. The operating system is when both sides are sources that
+// identify it directly. Names and everything else stay visible in the host
+// page, the conflicts list and the list view's filter, but do not chip the
+// tile: on a real network they would chip nearly every one.
+func identityConflict(c entity.Conflict) bool {
+	switch observation.Attribute(c.Attribute) {
+	case observation.AttrDeviceClass, observation.AttrModel, observation.AttrOUIVendor:
+		return true
+	case observation.AttrOSGuess:
+		return !weakOSSources[c.SourceA] && !weakOSSources[c.SourceB]
+	}
+	return false
 }

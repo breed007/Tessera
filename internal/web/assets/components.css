@@ -1,0 +1,200 @@
+/* Tessera 2.0 components (docs/design-2.0.md §3, §4, §6). Built only from the
+   tokens in tokens.css, so each component follows the theme of whatever
+   subtree it sits in. The component sheet (#design) shows every state here. */
+
+/* ── icons ─────────────────────────────────────────────────────────────────── */
+.glyph {
+  width: 1.25em; height: 1.25em; flex: 0 0 auto;
+  vertical-align: -0.25em;
+  fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ── the mark ──────────────────────────────────────────────────────────────── */
+.mark { display: inline-flex; align-items: center; gap: 10px; font-weight: var(--w-display); font-size: var(--fs-heading); letter-spacing: -0.01em; }
+.mark svg { display: block; flex: 0 0 auto; }
+.mark .m-infra { fill: var(--t-infra); }
+.mark .m-compute { fill: var(--t-compute); }
+.mark .m-personal { fill: var(--t-personal); }
+.mark .m-empty { fill: none; stroke: var(--ink-3); stroke-width: 2; }
+
+/* ── tiles ─────────────────────────────────────────────────────────────────────
+   Glaze is the family; the tile's condition is its state. Every tile carries
+   the fired edge (--tile-edge over its own glaze), which is what meets 3:1
+   against the mortar for the paler glazes. */
+.f-infra { --glaze: var(--t-infra); }
+.f-compute { --glaze: var(--t-compute); }
+.f-personal { --glaze: var(--t-personal); }
+.f-media { --glaze: var(--t-media); }
+.f-things { --glaze: var(--t-things); }
+.f-periph { --glaze: var(--t-periph); }
+.f-unknown { --glaze: var(--t-unknown); }
+
+.mosaic {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 16), var(--tile));
+  grid-auto-rows: var(--tile);
+  gap: var(--joint);
+  padding: var(--joint);
+  background: var(--mortar);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--rule);
+  width: max-content;
+}
+.tile {
+  position: relative;
+  width: var(--tile); height: var(--tile);
+  border: 0; padding: 0; margin: 0;
+  border-radius: var(--r-tile);
+  background-color: var(--glaze, var(--t-unknown));
+  box-shadow: inset 0 0 0 1px var(--tile-edge);
+  cursor: pointer;
+}
+button.tile:hover:not(.free) { transform: translateY(-1px); }
+@media (prefers-reduced-motion: reduce) { button.tile:hover:not(.free) { transform: none; } }
+
+/* Not seen lately: the glaze fades into the mortar and the edge turns dashed.
+   The fade alone left a stale tile indistinguishable from an unglazed one in
+   grayscale; the dashes carry the state without color. The border is the same
+   --tile-edge composite, painted over the faded fill, that contrast_test.go
+   checks as "stale tile edge". */
+.tile.stale {
+  background-color: color-mix(in srgb, var(--glaze, var(--t-unknown)) var(--stale), var(--mortar));
+  border: 2px dashed var(--tile-edge);
+  box-shadow: none;
+}
+
+/* Reserved but empty: an outline in the family's glaze, darkened by the edge. */
+.tile.reserved {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 2px var(--tile-edge), inset 0 0 0 2px var(--glaze, var(--ink-3));
+}
+
+/* Free: bare bed with a pin-prick where a tile could go. */
+.tile.free { background-color: transparent; box-shadow: none; cursor: default; }
+.tile.free::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--ink-3);
+}
+
+/* Kept out of probing: a cut tessera, a mortar stripe through the tile with the
+   fired edge on both sides of the cut. */
+.tile.excluded {
+  background-image: linear-gradient(135deg,
+    transparent 40%, var(--tile-edge) 40%, var(--tile-edge) 44%,
+    var(--mortar) 44%, var(--mortar) 56%,
+    var(--tile-edge) 56%, var(--tile-edge) 60%, transparent 60%);
+}
+
+/* Sources disagree: a chipped corner. The corner is cut back to the mortar,
+   so the tile's outline changes shape, which reads without color. The cut is
+   lined in cinnabar and then ink: the mortar notch stands out from the darker
+   glazes and the ink line from the paler ones, so one of the two meets 3:1
+   against every glaze (contrast_test.go checks it). */
+.tile.conflict::before {
+  content: ""; position: absolute; top: 0; right: 0;
+  width: 48%; height: 48%;
+  background: linear-gradient(225deg,
+    var(--mortar) 0 26%, var(--risk) 26% 34%, var(--ink) 34% 42%, transparent 42%);
+}
+
+/* New: a fresh rim with a keyline inside it, so it reads on every glaze. */
+.tile.new { box-shadow: inset 0 0 0 1px var(--tile-edge), inset 0 0 0 3px var(--fresh), inset 0 0 0 4px var(--fresh-keyline); }
+
+/* Selected: an ink outline outside the tile. */
+.tile[aria-pressed="true"], .tile.selected { outline: 3px solid var(--ink); outline-offset: 1px; z-index: 1; }
+
+/* ── buttons ───────────────────────────────────────────────────────────────── */
+.button {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 6px 14px;
+  border: 1px solid var(--ink-3); border-radius: var(--r-control);
+  background: var(--raised); color: var(--ink);
+  font-size: var(--fs-body); font-weight: var(--w-strong);
+  cursor: pointer; text-decoration: none;
+}
+.button:hover { background: var(--bed); border-color: var(--ink-2); }
+.button.primary { background: var(--ink); border-color: var(--ink); color: var(--bed); }
+.button.primary:hover { background: var(--ink-2); border-color: var(--ink-2); }
+.button.quiet { background: none; border-color: transparent; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.button.quiet:hover { background: var(--raised); }
+/* Destructive: the verb says what happens; no cinnabar, which design §8 keeps
+   for conflicts and findings. A heavier ink edge sets it apart. */
+.button.danger { border: 2px solid var(--ink); }
+.button.danger:hover { background: var(--bed); }
+.button:disabled, .button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+
+/* ── segmented choice (appearance, view switch) ────────────────────────────── */
+.segmented { display: inline-flex; border: 1px solid var(--ink-3); border-radius: var(--r-control); overflow: hidden; flex: 0 0 auto; }
+.segmented button {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: none; border: 0; padding: 4px 10px; cursor: pointer;
+  color: var(--ink-2); font-size: var(--fs-small);
+}
+.segmented button + button { border-left: 1px solid var(--rule); }
+.segmented button:hover { color: var(--ink); background: var(--raised); }
+.segmented button[aria-pressed="true"] { background: var(--ink); color: var(--bed); font-weight: var(--w-strong); }
+.segmented button:focus-visible { outline-offset: -3px; }
+
+/* ── form controls ─────────────────────────────────────────────────────────── */
+.control { display: flex; flex-direction: column; gap: 4px; margin: 0 0 var(--stack); }
+.control > label, .control > .label { font-size: var(--fs-small); color: var(--ink-2); }
+.control .hint { font-size: var(--fs-small); color: var(--ink-2); margin: 0; }
+.control .error { font-size: var(--fs-small); font-weight: var(--w-strong); color: var(--ink); margin: 0; }
+.input, .select {
+  min-height: 34px; padding: 6px 10px; width: 100%;
+  background: var(--mortar); color: var(--ink);
+  border: 1px solid var(--ink-3); border-radius: var(--r-control);
+}
+.input::placeholder { color: var(--ink-2); }
+.input:focus-visible, .select:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.input[aria-invalid="true"] { border: 2px solid var(--ink); }
+.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
+
+/* ── claim rows (the device ledger, §6) ────────────────────────────────────── */
+.claims { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
+.claims th, .claims td { text-align: left; vertical-align: top; padding: var(--row-pad) 8px var(--row-pad) 0; border-top: 1px solid var(--rule); }
+.claims tr:first-child th, .claims tr:first-child td { border-top: 0; }
+.claims th { font-weight: var(--w-body); color: var(--ink-2); width: 28%; }
+.claims .val { display: block; font-weight: var(--w-strong); font-size: var(--fs-body); }
+.claims .why { display: block; color: var(--ink-2); }
+.meter { display: inline-block; width: 46px; height: 6px; border-radius: 3px; background: var(--rule); box-shadow: inset 0 0 0 1px var(--ink-3); vertical-align: 2px; margin-left: 6px; overflow: hidden; }
+.meter b { display: block; height: 100%; background: var(--ink); }
+.finding { border-left: 3px solid var(--risk); padding: 2px 0 2px 10px; margin: 0 0 var(--stack); }
+.finding b { display: block; }
+
+/* ── timeline ──────────────────────────────────────────────────────────────── */
+.timeline { list-style: none; margin: 0; padding: 0; font-size: var(--fs-small); }
+.timeline li { display: grid; grid-template-columns: 88px 1fr; gap: 8px; padding: var(--row-pad) 0; border-top: 1px solid var(--rule); }
+.timeline li:first-child { border-top: 0; }
+.timeline time { color: var(--ink-2); }
+
+/* ── legend ────────────────────────────────────────────────────────────────── */
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; color: var(--ink-2); font-size: var(--fs-small); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend .tile { --tile: 16px; cursor: default; }
+
+/* ── component sheet (#design) ─────────────────────────────────────────────── */
+.sheet-intro { max-width: 70ch; margin: 0 0 18px; }
+.sheet-intro h1 { font-size: var(--fs-display); font-weight: var(--w-display); letter-spacing: -0.02em; margin: 0 0 4px; }
+.sheet-intro p { color: var(--ink-2); margin: 0; }
+.sheet-themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 980px) { .sheet-themes { grid-template-columns: minmax(0, 1fr); } }
+.sheet-theme { border-radius: var(--r-panel); padding: 18px; box-shadow: inset 0 0 0 1px var(--rule); min-width: 0; }
+.sheet-theme > h2 { font-size: var(--fs-title); font-weight: var(--w-display); margin: 0 0 12px; }
+.sheet-section { background: var(--bed); border-radius: var(--r-panel); padding: 16px; margin: 0 0 14px; min-width: 0; }
+.sheet-section > h3 { font-size: var(--fs-heading); font-weight: var(--w-strong); margin: 0 0 10px; }
+.sheet-section > p { color: var(--ink-2); font-size: var(--fs-small); margin: 0 0 10px; }
+.sheet-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sheet-states { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px 10px; }
+.sheet-states figure { margin: 0; display: flex; align-items: center; gap: 10px; font-size: var(--fs-small); }
+.sheet-states figure .mosaic { --cols: 1; }
+.sheet-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; font-size: var(--fs-small); }
+.sheet-swatches div { display: flex; align-items: center; gap: 8px; }
+.sheet-swatches i { width: 22px; height: 22px; border-radius: var(--r-tile); background: var(--sw); box-shadow: inset 0 0 0 1px var(--tile-edge); flex: 0 0 auto; }
+.sheet-swatches code, .sheet-type code { font-family: inherit; color: var(--ink-2); }
+.sheet-type p { margin: 0 0 4px; }
+.sheet-glyphs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; font-size: var(--fs-small); }
+.sheet-glyphs span { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.sheet-glyphs .glyph { color: var(--ink); }

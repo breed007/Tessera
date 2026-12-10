@@ -39,7 +39,12 @@ jobs:
       # Step 2. The UI has NO build step, so this is the only thing standing
       # between a syntax error in app.js and a blank page in production.
       - name: Check UI syntax
-        run: node --check internal/web/assets/app.js
+        run: for f in internal/web/assets/*.js; do node --check "$f" || exit 1; done
+
+      # The UI scripts that hold logic worth pinning (appearance and the
+      # sign-in hand-off) have tests that run in Node with no dependencies.
+      - name: UI script tests
+        run: node --test 'internal/web/jstest/*.test.mjs'
 
       # Step 3.
       - name: Vet

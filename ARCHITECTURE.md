@@ -411,7 +411,7 @@ logs.
 go build ./...                              # build
 go test ./...                               # full suite
 go vet ./...                                # vet
-node --check internal/web/assets/app.js     # UI syntax (no build step)
+for f in internal/web/assets/*.js; do node --check "$f"; done   # UI syntax (no build step)
 ```
 
 **Run all four before committing.** The UI has no build step, so a syntax error

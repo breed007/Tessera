@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
+	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/store"
 )
 
@@ -224,6 +227,48 @@ func hostTarget(stableID string) (string, error) {
 	return norm, nil
 }
 
+// hostTargets lists the exclusion targets that name a host, the one an ignore
+// should create first. A host keyed on its own identifier (2.0 E4) has no
+// target of that kind, so it is named by its addresses, newest first: the same
+// target its provisional ip: key gave it before 2.0. Un-ignoring removes the
+// host's own ignore rows on any of them, so a device that moved can still be
+// un-ignored.
+func (s *Server) hostTargets(ctx context.Context, host entity.Host) ([]string, error) {
+	if !observation.IsDeviceIDKey(host.StableID) {
+		t, err := hostTarget(host.StableID)
+		if err != nil {
+			return nil, err
+		}
+		return []string{t}, nil
+	}
+	snap, err := s.store.LoadEntities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var addrs []entity.Address
+	for _, a := range snap.Addresses {
+		if a.HostID != nil && host.ID != 0 && *a.HostID == host.ID {
+			addrs = append(addrs, a)
+		}
+	}
+	sort.SliceStable(addrs, func(i, j int) bool {
+		if !addrs[i].LastSeen.Equal(addrs[j].LastSeen) {
+			return addrs[i].LastSeen.After(addrs[j].LastSeen)
+		}
+		return addrs[i].IP < addrs[j].IP
+	})
+	var out []string
+	for _, a := range addrs {
+		if kind, norm, err := exclusion.ParseTarget(a.IP); err == nil && kind == entity.TargetIP {
+			out = append(out, norm)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errBadStableID
+	}
+	return out, nil
+}
+
 // setIgnored maps the 1.x "ignored" flag (annotate and bulk actions) onto
 // exclusions, so /api/v1 clients keep working. Ignoring creates an operator
 // no-alert exclusion on the host's own target; un-ignoring deletes the operator
@@ -233,10 +278,11 @@ func hostTarget(stableID string) (string, error) {
 // A batch passes batch=true: the registry is then reloaded once by the caller
 // rather than per host, and no mark is returned.
 func (s *Server) setIgnored(ctx context.Context, who principal, host entity.Host, ignored, batch bool) (*entity.ExclusionMark, error) {
-	target, err := hostTarget(host.StableID)
+	targets, err := s.hostTargets(ctx, host)
 	if err != nil {
 		return nil, err
 	}
+	target := targets[0]
 	rows, err := s.store.ListExclusions(ctx)
 	if err != nil {
 		return nil, err
@@ -265,7 +311,7 @@ func (s *Server) setIgnored(ctx context.Context, who principal, host entity.Host
 	// those rows in place, so a refused request has no side effects.
 	own := map[int64]bool{}
 	for _, x := range rows {
-		if x.Target == target && x.Reach == entity.ReachNoAlert && x.Origin == entity.OriginOperator {
+		if slices.Contains(targets, x.Target) && x.Reach == entity.ReachNoAlert && x.Origin == entity.OriginOperator {
 			own[x.ID] = true
 		}
 	}

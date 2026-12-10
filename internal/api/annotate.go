@@ -191,7 +191,8 @@ func (s *Server) reconcileNow(ctx context.Context) {
 	}
 }
 
-// subjectFromStableID maps a host stable_id ("mac:.." / "ip:..") to the subject
+// subjectFromStableID maps a host stable_id ("mac:..", "ip:.." or a device
+// identifier such as "udn:..") to the subject
 // type and normalized identifier a manual observation should carry, so it routes
 // back to that host in reconciliation.
 func subjectFromStableID(stableID string) (observation.SubjectType, string, error) {
@@ -215,6 +216,13 @@ func subjectFromStableID(stableID string) (observation.SubjectType, string, erro
 			return observation.SubjectIPv6, v, nil
 		}
 		return observation.SubjectIPv4, v, nil
+	case observation.IsDeviceIDKey(stableID):
+		// A host keyed on its own identifier (2.0 E4) has no MAC, and its
+		// address can change, so the annotation is recorded against the key
+		// itself. The reconciler resolves the key when it folds, so the
+		// annotation follows the host if it later gains a MAC.
+		id, _ := observation.NormalizeDeviceID(stableID)
+		return observation.SubjectHost, id, nil
 	default:
 		return "", "", errBadStableID
 	}

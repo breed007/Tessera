@@ -193,7 +193,7 @@ func (s *Server) handleTestSNMP(w http.ResponseWriter, r *http.Request) {
 		testResult(w, "", err)
 		return
 	}
-	name, err := active.TestSNMP(ctx, req.IP, req.Community)
+	name, err := active.TestSNMP(ctx, s.exclusions, req.IP, req.Community)
 	testResult(w, "sysName: "+name, err)
 }
 

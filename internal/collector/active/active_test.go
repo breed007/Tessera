@@ -86,7 +86,7 @@ func TestProbeTCPOpenWithBanner(t *testing.T) {
 	}()
 
 	port := mustPort(t, ln.Addr().String())
-	res := probeTCP(context.Background(), "127.0.0.1", port, 2*time.Second, time.Second, netip.Addr{})
+	res := probeTCP(context.Background(), newSender(nil), "127.0.0.1", port, 2*time.Second, time.Second)
 	if !res.open {
 		t.Fatal("expected open")
 	}
@@ -100,7 +100,7 @@ func TestProbeTCPRefused(t *testing.T) {
 	port := mustPort(t, ln.Addr().String())
 	ln.Close() // now nothing is listening on that port → connect refused
 
-	res := probeTCP(context.Background(), "127.0.0.1", port, time.Second, 200*time.Millisecond, netip.Addr{})
+	res := probeTCP(context.Background(), newSender(nil), "127.0.0.1", port, time.Second, 200*time.Millisecond)
 	if res.open {
 		t.Error("closed port should not be open")
 	}

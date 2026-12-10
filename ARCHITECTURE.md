@@ -188,6 +188,7 @@ Four rules govern it, and all four are defensive:
 
 - **Never unscoped.** Subnets are mandatory and explicit. Configuration
   validation refuses to start an enabled prober with an empty scope.
+  Within the scope, `no-probe` exclusions (§4.4) are checked before every send.
 - **Connect scans only.** No raw or SYN sockets. Tessera is not a port scanner
   or a vulnerability scanner (§8), and it should never look like one to an IDS.
 - **Absence is never a fact.** A timeout or non-response records *nothing*. It
@@ -196,7 +197,7 @@ Four rules govern it, and all four are defensive:
 - **Gentle by default.** Rate-limited, bounded concurrency, and a long cycle
   interval.
 
-One consequence of the last two worth internalising: a probe that finds nothing
+One consequence of the last two worth internalizing: a probe that finds nothing
 is indistinguishable in the log from a probe that never ran. That is correct, and
 it is why probe wiring must be verified by looking at real output rather than at
 a passing test.
@@ -214,6 +215,63 @@ directly.
 
 Credentials come from the environment or the encrypted settings store. Local
 authentication methods only.
+
+### 4.4 Exclusions
+
+One model covers everything Tessera is told to leave alone (2.0 E2). An
+exclusion has a **target** (IP, CIDR, MAC or FQDN), a **reach**, a free-text
+**reason** shown wherever it takes effect, an **origin** and an optional
+**expiry**. It is operator workflow state in its own table, outside the log: it
+changes what Tessera does and shows, never what it has recorded.
+
+| Reach | Effect |
+|---|---|
+| `no-probe` | The prober never sends the target a packet |
+| `no-alert` | Listed, but never alerts or enters review |
+| `hidden` | Both, and absent from lists and exports unless `include_hidden` is set |
+
+`no-probe` and `no-alert` are independent; `hidden` implies both. The 1.x
+`Ignored` flag was migrated to `no-alert` (migration 0021) because that is
+exactly what it did. Making `no-alert` imply `no-probe` would have quietly
+stopped probing every device an operator had ever ignored.
+
+**`no-probe` is checked at the point of send.** Every technique in the prober
+reaches the network through one seam (`sender` in `collector/active`), which asks
+the exclusion registry before each dial, datagram, echo request and PTR lookup.
+An exclusion added mid-sweep therefore stops the next send, not the next sweep,
+and the on-demand rescan, which ignores scope, still honors it. A test parses
+the collector packages and fails if anything outside the seam opens a socket,
+writes to one, builds an HTTP client, resolves a name, runs a command or calls a
+raw socket package. Reverse DNS goes to the resolver rather than the
+host, but an excluded address gets no lookup either: "no active work on this
+address" is a rule an operator can check, and a list of which techniques count
+is not.
+
+**Targets that move are re-resolved.** A MAC target excludes every address the
+entity layer (in any state, freed included) and the kernel ARP table bind to
+it. When the device is seen nowhere, its last-known addresses stay excluded;
+they are stored, so a restart keeps them. An FQDN is resolved at the start of
+each sweep; a failed or empty answer keeps the previous addresses and logs a
+warning, and the last good answer is stored so a restart with DNS down still
+excludes it. Neither ever falls back to excluding nothing: over-excluding is the
+safe direction. The on-demand rescan also refuses any device an exclusion with
+`no-probe` covers, whatever its current addresses.
+
+**Exclusions govern discovery probes, not integrations.** Endpoints the
+operator configured by name (the UniFi controller, Proxmox hypervisors, the DNS
+server, Fingerbank, alert webhooks) are contacted even if an exclusion covers
+their address: configuring one is an explicit instruction to talk to it. The
+seam test scans every collector package and exempts only those clients, by
+package, with the reason written next to the list.
+
+**Origins.** `operator` exclusions come from the API and UI. `controller`
+exclusions (a declared honeypot, E3) cannot be deleted through the API, since
+the controller would re-declare them. `suggested` exclusions take no effect until
+an operator approves them. Expiry is checked at the moment of use, so an expired
+exclusion stops applying without a reload.
+
+Security-finding suppressions stay separate: accepting a risk on a device is a
+different decision from not looking at it.
 
 ---
 
@@ -438,6 +496,7 @@ floor plan of somebody's home.
 | `internal/reconcile/score.go` | confidence decay and winner selection |
 | `internal/reconcile/inference.go` | the voting classifier |
 | `internal/collector/active/` | the prober and the identity probes |
+| `internal/exclusion/` | exclusions: target parsing, the prober's guard, reach applied to hosts |
 | `internal/collector/passive/` | packet parsers |
 | `internal/store/sqlite/` | storage and migrations |
 

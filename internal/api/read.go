@@ -85,7 +85,7 @@ type Summary struct {
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -100,7 +100,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	sum.OpenConflicts = s.openConflictCount(r.Context(), snap)
 	for _, h := range snap.Hosts {
-		if !h.IsExpected {
+		if !h.IsExpected && !h.Ignored { // a no-alert exclusion keeps a device out of review
 			sum.NewDevices++
 		}
 	}
@@ -108,7 +108,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -125,7 +125,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "missing id")
 		return
 	}
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entitiesAll(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -305,7 +305,7 @@ func (s *Server) handleSubnets(w http.ResponseWriter, r *http.Request) {
 // and the operator's recorded resolutions (which value is source of truth).
 func (s *Server) handleConflicts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	snap, err := s.store.LoadEntities(ctx)
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -424,7 +424,7 @@ func (s *Server) openConflictCount(ctx context.Context, snap entity.Snapshot) in
 // handleNewDevices surfaces hosts not yet marked expected — the "new / unexpected
 // device" view, newest first.
 func (s *Server) handleNewDevices(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -432,7 +432,7 @@ func (s *Server) handleNewDevices(w http.ResponseWriter, r *http.Request) {
 	rows := buildHostRows(snap)
 	out := make([]HostRow, 0)
 	for _, row := range rows {
-		if !row.IsExpected {
+		if !row.IsExpected && !row.Ignored { // a no-alert exclusion keeps a device out of review
 			out = append(out, row)
 		}
 	}

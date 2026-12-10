@@ -228,17 +228,31 @@ func diffMain(ctx context.Context, args []string, stdout io.Writer) (int, error)
 // a fallback: quietly replaying on defaults is the mistake this guards against.
 func resolveThresholds(flagValue string) (reconcile.Params, string, error) {
 	path := flagValue
+	explicit := true
 	switch flagValue {
-	case configNone, "":
+	case "":
+		// An empty value is almost always an unset shell variable, not a
+		// request for the defaults. Saying so beats replaying on the wrong
+		// thresholds.
+		return reconcile.Params{}, "", errors.New(`-config is empty; pass a config file path, "auto" or "none"`)
+	case configNone:
 		return reconcile.DefaultParams(), configNone, nil
 	case configAuto:
 		if _, err := os.Stat(standardConfigPath); errors.Is(err, os.ErrNotExist) {
 			return reconcile.DefaultParams(), configNone, nil
 		}
 		path = standardConfigPath
+		explicit = false
 	}
 	if _, err := os.ReadFile(path); err != nil {
-		return reconcile.Params{}, "", fmt.Errorf("read config for reconcile thresholds: %w (run as a user who can read it, or pass -config none for the built-in defaults)", err)
+		// Permission advice only helps when the file is there. A path the
+		// operator typed that does not exist is a typo, not a permissions
+		// problem.
+		hint := "run as a user who can read it, or pass -config none for the built-in defaults"
+		if explicit && errors.Is(err, os.ErrNotExist) {
+			hint = "check the path, or pass -config none for the built-in defaults"
+		}
+		return reconcile.Params{}, "", fmt.Errorf("read config for reconcile thresholds: %w (%s)", err, hint)
 	}
 	cfg, err := config.Load(path)
 	if err != nil {

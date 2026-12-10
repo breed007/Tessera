@@ -22,7 +22,7 @@ type ServiceRow struct {
 // (alphabetical), with unnamed numeric ports last (by port number) — the order
 // the UI renders top to bottom.
 func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

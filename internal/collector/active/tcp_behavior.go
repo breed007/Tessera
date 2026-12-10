@@ -3,9 +3,6 @@ package active
 import (
 	"context"
 	"errors"
-	"net"
-	"net/netip"
-	"strconv"
 	"syscall"
 	"time"
 )
@@ -31,17 +28,13 @@ const (
 // Timing thresholds: a sub-100ms failure is
 // an immediate RST; a failure that takes most of the connect timeout is a silent
 // drop; in between is consistent with a forwarded ICMP unreachable.
-func probeTCPBehavior(ctx context.Context, ip string, connectTimeout time.Duration, localIP netip.Addr, lim *limiter) string {
+func probeTCPBehavior(ctx context.Context, s *sender, ip string, connectTimeout time.Duration, lim *limiter) string {
 	for _, port := range behaviorPorts {
 		if lim.wait(ctx) != nil {
 			return ""
 		}
-		d := net.Dialer{Timeout: connectTimeout}
-		if localIP.IsValid() {
-			d.LocalAddr = &net.TCPAddr{IP: localIP.AsSlice()}
-		}
 		start := time.Now()
-		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
+		conn, err := s.dial(ctx, "tcp", ip, port, connectTimeout)
 		elapsed := time.Since(start)
 		if err == nil {
 			// The port we assumed closed is actually open — uninformative; try the next.

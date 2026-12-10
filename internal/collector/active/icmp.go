@@ -159,7 +159,11 @@ func (p *icmpPinger) parseEchoReply(b []byte, peer net.Addr) (netip.Addr, int, b
 }
 
 // ping sends one echo request and waits up to timeout for the matching reply.
-func (p *icmpPinger) ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (bool, error) {
+// The sender's guard is checked first: an excluded address gets no echo.
+func (p *icmpPinger) ping(ctx context.Context, s *sender, ip netip.Addr, timeout time.Duration) (bool, error) {
+	if s.blocked(ip) {
+		return false, errExcluded
+	}
 	ch := make(chan struct{})
 	p.mu.Lock()
 	p.seq = (p.seq + 1) & 0xffff

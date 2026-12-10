@@ -3,8 +3,6 @@ package active
 import (
 	"context"
 	"errors"
-	"net"
-	"net/netip"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,16 +24,12 @@ var snmpReqID uint32
 // snmpGet sends a GET for oid to ip:161 with the given community and returns the
 // OCTET STRING value, or "" on any error/timeout/non-string value. localIP, when
 // valid, pins the request's source address to the management interface.
-func snmpGet(ctx context.Context, ip, community, oid string, timeout time.Duration, localIP netip.Addr) (string, error) {
+func snmpGet(ctx context.Context, s *sender, ip, community, oid string, timeout time.Duration) (string, error) {
 	req, err := buildSNMPGet(community, oid, int(atomic.AddUint32(&snmpReqID, 1)))
 	if err != nil {
 		return "", err
 	}
-	d := net.Dialer{Timeout: timeout}
-	if localIP.IsValid() {
-		d.LocalAddr = &net.UDPAddr{IP: localIP.AsSlice()}
-	}
-	conn, err := d.DialContext(ctx, "udp", net.JoinHostPort(ip, "161"))
+	conn, err := s.dial(ctx, "udp", ip, 161, timeout)
 	if err != nil {
 		return "", err
 	}

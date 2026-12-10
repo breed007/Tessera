@@ -174,6 +174,7 @@ func (e *Engine) Process(ctx context.Context) error {
 	for _, h := range snap.Hosts {
 		hostByID[h.ID] = h
 	}
+	quiet := quietSubjects(snap)
 	var events []Event
 	for _, host := range snap.Hosts {
 		a := byHost[host.ID]
@@ -260,7 +261,7 @@ func (e *Engine) Process(ctx context.Context) error {
 		if e.cfg.Enabled && strings.TrimSpace(e.cfg.URL) != "" {
 			dispatched := 0
 			for _, ev := range events {
-				if !e.cfg.wants(ev.Type) {
+				if !e.cfg.wants(ev.Type) || quiet[ev.Subject] {
 					continue
 				}
 				if err := Notify(ctx, e.httpc, e.cfg.Kind, e.cfg.URL, ev); err != nil {
@@ -310,6 +311,33 @@ func (e *Engine) saveState(ctx context.Context, s state) error {
 }
 
 // toEntityEvents maps detected alert events to the persisted change-history shape.
+// quietSubjects is every subject a no-alert (or hidden) exclusion covers: the
+// host's stable id and each of its MACs and addresses, so a conflict about one
+// of its interfaces stays quiet too. Their changes are still recorded in the
+// event history; they are never dispatched. Host.Ignored is set by the
+// exclusion registry when the snapshot is read.
+func quietSubjects(snap entity.Snapshot) map[string]bool {
+	quiet := map[string]bool{}
+	ids := map[int64]bool{}
+	for _, h := range snap.Hosts {
+		if h.Ignored {
+			ids[h.ID] = true
+			quiet[h.StableID] = true
+		}
+	}
+	for _, i := range snap.Interfaces {
+		if ids[i.HostID] {
+			quiet[i.MAC] = true
+		}
+	}
+	for _, a := range snap.Addresses {
+		if a.HostID != nil && ids[*a.HostID] {
+			quiet[a.IP] = true
+		}
+	}
+	return quiet
+}
+
 func toEntityEvents(evs []Event) []entity.Event {
 	out := make([]entity.Event, 0, len(evs))
 	for _, e := range evs {

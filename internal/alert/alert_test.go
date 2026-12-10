@@ -236,3 +236,73 @@ func TestEventHistoryPersistsWhenAlertingDisabled(t *testing.T) {
 		t.Fatalf("unexpected event: %+v", fs.events[0])
 	}
 }
+
+// A no-alert host never alerts: not when it appears, goes offline, changes
+// address, opens a risky port, or is the subject of a conflict. Its changes
+// still reach the event history; a host without an exclusion alerts as before.
+func TestNoAlertHostNeverAlerts(t *testing.T) {
+	var mu sync.Mutex
+	var got []Event
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var ev Event
+		_ = json.Unmarshal(b, &ev)
+		mu.Lock()
+		got = append(got, ev)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+
+	quiet := entity.Host{ID: 1, StableID: "mac:00:00:5e:00:53:01", Ignored: true,
+		Exclusion: &entity.ExclusionMark{ID: 1, Reach: entity.ReachNoAlert}}
+	loud := entity.Host{ID: 2, StableID: "mac:00:00:5e:00:53:02"}
+	fs := &fakeStore{kv: map[string]string{}, snap: entity.Snapshot{
+		Hosts:      []entity.Host{quiet, loud},
+		Interfaces: []entity.Interface{{HostID: 1, MAC: "00:00:5e:00:53:01"}, {HostID: 2, MAC: "00:00:5e:00:53:02"}},
+		Addresses: []entity.Address{
+			{IP: "192.0.2.1", HostID: id(1), State: entity.StateActive},
+			{IP: "192.0.2.2", HostID: id(2), State: entity.StateActive},
+		},
+	}}
+	cfg := Config{Enabled: true, Kind: "webhook", URL: srv.URL, NewDevice: true, Offline: true, Online: true, IPChanged: true, Conflict: true, RiskyService: true}
+	e := New(fs, cfg, nil)
+	if err := e.Process(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Both hosts change address, open telnet, and get a conflict.
+	fs.snap.Addresses = []entity.Address{
+		{IP: "192.0.2.11", HostID: id(1), State: entity.StateActive},
+		{IP: "192.0.2.12", HostID: id(2), State: entity.StateActive},
+	}
+	fs.snap.Services = []entity.Service{{HostID: id(1), Proto: "tcp", Port: 23}, {HostID: id(2), Proto: "tcp", Port: 23}}
+	fs.snap.Conflicts = []entity.Conflict{{Subject: "00:00:5e:00:53:01", Attribute: "hostname", ValueA: "a", ValueB: "b"},
+		{Subject: "00:00:5e:00:53:02", Attribute: "hostname", ValueA: "a", ValueB: "b"}}
+	// A third host appears already excluded.
+	fs.snap.Hosts = append(fs.snap.Hosts, entity.Host{ID: 3, StableID: "mac:00:00:5e:00:53:03", Ignored: true})
+	if err := e.Process(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	kinds := map[string]bool{}
+	for _, ev := range got {
+		if ev.Subject == quiet.StableID || ev.Subject == "00:00:5e:00:53:01" || ev.Subject == "mac:00:00:5e:00:53:03" {
+			t.Errorf("a no-alert host alerted: %+v", ev)
+		}
+		kinds[ev.Type] = true
+	}
+	for _, k := range []string{TypeIPChanged, TypeRiskyService, TypeConflict} {
+		if !kinds[k] {
+			t.Errorf("the unexcluded host raised no %s alert; got %+v", k, got)
+		}
+	}
+	recorded := false
+	for _, ev := range fs.events {
+		if ev.StableID == quiet.StableID && ev.Kind == TypeIPChanged {
+			recorded = true
+		}
+	}
+	if !recorded {
+		t.Error("the no-alert host's address change is missing from the event history")
+	}
+}

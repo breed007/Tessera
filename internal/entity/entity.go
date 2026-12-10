@@ -57,12 +57,20 @@ type Host struct {
 	OSGuessRules     []string `json:"os_guess_rules,omitempty"`
 
 	IsExpected bool      `json:"is_expected"`
-	Ignored    bool      `json:"ignored"`        // operator suppressed this device from review
+	Ignored    bool      `json:"ignored"`        // an exclusion keeps this device out of alerts and review (no-alert or hidden)
 	Tags       []string  `json:"tags,omitempty"` // operator tags (free-form, multiple)
 	Icon       string    `json:"icon,omitempty"` // operator-chosen icon id; empty → auto (§M12)
 	Notes      string    `json:"notes,omitempty"`
 	FirstSeen  time.Time `json:"first_seen"`
 	LastSeen   time.Time `json:"last_seen"`
+
+	// Exclusion is the exclusion in effect for this host, if any. It is not
+	// stored with the entity layer: it is attached when hosts are read, so a
+	// new or deleted exclusion shows at once, without a reconcile.
+	Exclusion *ExclusionMark `json:"exclusion,omitempty"`
+	// Exclusions lists every exclusion in effect for this host, widest reach
+	// first; Exclusion is its head.
+	Exclusions []ExclusionMark `json:"exclusions,omitempty"`
 }
 
 // Interface is one MAC owned by a host (§3.2). A host can own several. Randomized

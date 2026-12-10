@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
 )
@@ -55,6 +58,30 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wrote := false
+	// The 1.x ignored flag is an exclusion now. It goes first, so a request
+	// that cannot be honored changes nothing.
+	if req.Ignored != nil {
+		host := entity.Host{StableID: req.StableID}
+		if snap, err := s.entitiesAll(ctx); err == nil {
+			if h, ok := findHost(snap, req.StableID); ok {
+				host = h
+			}
+		}
+		still, err := s.setIgnored(ctx, who, host, *req.Ignored, false)
+		if errors.Is(err, errBadStableID) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !*req.Ignored && still != nil {
+			writeErr(w, http.StatusConflict, fmt.Sprintf("exclusion %d (%s, %s) also keeps this device out of review, so nothing was changed; an admin can remove it in Settings, or through DELETE /api/v1/exclusions/%d", still.ID, still.Target, still.Reach, still.ID))
+			return
+		}
+		wrote = true
+	}
 	if req.DisplayName != nil {
 		if !rec(observation.AttrDisplayName, *req.DisplayName) {
 			return
@@ -75,12 +102,6 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.IsExpected != nil {
 		if !rec(observation.AttrIsExpected, boolString(*req.IsExpected)) {
-			return
-		}
-		wrote = true
-	}
-	if req.Ignored != nil {
-		if !rec(observation.AttrIgnored, boolString(*req.Ignored)) {
 			return
 		}
 		wrote = true
@@ -180,6 +201,10 @@ func subjectFromStableID(stableID string) (observation.SubjectType, string, erro
 	}
 	switch {
 	case strings.HasPrefix(stableID, "mac:"):
+		mac, err := netid.NormalizeMAC(v)
+		if err != nil || mac != v {
+			return "", "", errBadStableID
+		}
 		return observation.SubjectMAC, v, nil
 	case strings.HasPrefix(stableID, "ip:"):
 		_, version, err := netid.NormalizeIP(v)

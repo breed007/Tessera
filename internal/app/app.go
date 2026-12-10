@@ -28,6 +28,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
 	"github.com/breed007/Tessera/internal/secret"
@@ -55,6 +56,7 @@ type App struct {
 	restart    func()                        // triggers a graceful restart (set by main)
 	rescanMu   sync.Mutex                    // serializes on-demand (UI) rescans
 	alerts     *alert.Engine                 // dispatches notifications on reconcile deltas
+	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
 }
 
 // New builds the App: opens the store, applies DB settings over the file config,
@@ -125,7 +127,16 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		}
 	}
 
-	collectors, err := buildCollectors(cfg, st, log)
+	// Exclusions load before any collector exists, so the first sweep already
+	// honors them. A failure here is fatal: starting the prober without its
+	// exclusions could probe the very address an operator excluded.
+	excl := exclusion.New(st, log)
+	if err := excl.Load(ctx); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("app: load exclusions: %w", err)
+	}
+
+	collectors, err := buildCollectors(cfg, st, excl, log)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -142,7 +153,8 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			FreeAfter:          cfg.Reconcile.FreeAfter,
 			ConfidenceHalfLife: cfg.Reconcile.ConfidenceHalfLife,
 		}),
-		alerts: alert.New(st, alert.Config{
+		exclusions: excl,
+		alerts: alert.New(excludingStore{Store: st, excl: excl}, alert.Config{
 			Enabled: cfg.Alerts.Enabled, Kind: cfg.Alerts.Kind, URL: cfg.Secrets.AlertWebhookURL,
 			NewDevice: cfg.Alerts.NewDevice, Offline: cfg.Alerts.Offline, Online: cfg.Alerts.Online,
 			IPChanged: cfg.Alerts.IPChanged, Conflict: cfg.Alerts.Conflict, RiskyService: cfg.Alerts.RiskyService,
@@ -170,6 +182,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			Settings:        settingsSvc,
 			EffectiveConfig: cfg,
 			Store:           st,
+			Exclusions:      excl,
 			Reconcile:       func(ctx context.Context) error { _, e := a.recon.Rebuild(ctx); return e },
 			Rescan:          a.Rescan,
 			Statuses:        a.Statuses,
@@ -197,7 +210,7 @@ func (a *App) requestRestart() {
 
 // buildCollectors constructs the enabled collectors. Secrets come from
 // cfg.Secrets (env-sourced); they are passed to the collector and never logged.
-func buildCollectors(cfg config.Config, st store.Store, log *slog.Logger) ([]collector.Collector, error) {
+func buildCollectors(cfg config.Config, st store.Store, excl *exclusion.Registry, log *slog.Logger) ([]collector.Collector, error) {
 	var cs []collector.Collector
 	disc := cfg.Discovery.Resolve()
 
@@ -224,7 +237,9 @@ func buildCollectors(cfg config.Config, st store.Store, log *slog.Logger) ([]col
 
 	if cfg.ActiveProbe.Enabled {
 		// config validation already guarantees subnets are explicit (§4.2).
-		p := active.NewProber(activeProbeConfig(cfg), log)
+		pc := activeProbeConfig(cfg)
+		pc.Guard = excl
+		p := active.NewProber(pc, log)
 		cs = append(cs, p)
 		log.Info("collector enabled", "name", p.Name(),
 			"subnets", len(cfg.ActiveProbe.Subnets), "cycle", cfg.ActiveProbe.Rate.CycleInterval)
@@ -373,11 +388,29 @@ func (a *App) Rescan(ctx context.Context, targets []netip.Addr) error {
 	a.rescanMu.Lock()
 	defer a.rescanMu.Unlock()
 
-	p := active.NewProber(activeProbeConfig(a.cfg), a.log)
+	pc := activeProbeConfig(a.cfg)
+	pc.Guard = a.exclusions // the rescan ignores scope, never exclusions
+	p := active.NewProber(pc, a.log)
 	sink := observation.NewSink("active", a.obsBuf)
 	p.ProbeOnce(ctx, targets, sink)
 	_, err := a.recon.Rebuild(ctx)
 	return err
+}
+
+// excludingStore is the store as the alert engine sees it: every host read
+// carries its exclusion, so a no-alert or hidden device never alerts.
+type excludingStore struct {
+	*sqlite.Store
+	excl *exclusion.Registry
+}
+
+func (s excludingStore) LoadEntities(ctx context.Context) (entity.Snapshot, error) {
+	snap, err := s.Store.LoadEntities(ctx)
+	if err != nil {
+		return snap, err
+	}
+	s.excl.Apply(&snap)
+	return snap, nil
 }
 
 // buildEnricher constructs the Fingerbank enricher for the configured mode. The

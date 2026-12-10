@@ -31,7 +31,7 @@ type TopologyView struct {
 // handleTopology builds the device tree from the captured uplink / switch-port
 // edges: each host attaches to the host that owns its parent MAC.
 func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.store.LoadEntities(r.Context())
+	snap, err := s.entities(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

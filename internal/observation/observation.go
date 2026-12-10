@@ -99,7 +99,7 @@ const (
 	// Human-annotation attributes (§3.2). Written only by the manual source via
 	// the API; authoritative in reconciliation.
 	AttrIsExpected  Attribute = "is_expected"  // "true"/"false" — device is known/expected
-	AttrIgnored     Attribute = "ignored"      // "true"/"false" — device suppressed from review
+	AttrIgnored     Attribute = "ignored"      // 1.x review flag; inert since 2.0 (migrated to a no-alert exclusion)
 	AttrTags        Attribute = "tags"         // comma-joined operator tags
 	AttrNotes       Attribute = "notes"        // free-text operator note
 	AttrReservation Attribute = "reservation"  // on an IP: "reserved"

@@ -43,6 +43,11 @@ type Config struct {
 	CycleInterval   time.Duration
 	Interface       string // egress interface override; empty → default-route interface
 
+	// Guard refuses excluded destinations at the point of send (2.0 E2). Nil
+	// excludes nothing. When it also implements Refresher, it is refreshed at
+	// the start of every sweep and rescan.
+	Guard Guard
+
 	// techniquesSet marks that the caller explicitly populated the technique
 	// flags (buildCollectors does). When false, NewProber turns the classic set
 	// on so existing zero-value callers keep working.
@@ -84,6 +89,9 @@ type Prober struct {
 
 	interfaceName string     // egress interface override; empty → default-route
 	sourceIP      netip.Addr // resolved at Run; zero = OS default routing
+
+	guard Guard   // no-probe exclusions; nil excludes nothing
+	send  *sender // the only path to the wire; checks guard on every send
 
 	connectTimeout, bannerTimeout, icmpTimeout, snmpTimeout, udpTimeout, mdnsTimeout time.Duration
 
@@ -128,7 +136,10 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 	if !cfg.techniquesSet {
 		cfg.TCP, cfg.UDP, cfg.Banners, cfg.ReverseDNS, cfg.ARPTable, cfg.SNMP = true, true, true, true, true, true
 	}
+	send := newSender(cfg.Guard)
 	return &Prober{
+		guard:           cfg.Guard,
+		send:            send,
 		subnets:         cfg.Subnets,
 		ports:           cfg.TCPPorts,
 		udpPorts:        cfg.UDPPorts,
@@ -147,9 +158,9 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 		tcpBehavior:     cfg.TCPBehavioral,
 		thoroughWake:    cfg.ThoroughWake,
 		snmpCommunities: cfg.SNMPCommunities,
-		mediaClient:     &http.Client{Timeout: 3 * time.Second, CheckRedirect: noRedirect},
-		pveClient:       newSelfSignedClient(4 * time.Second),
-		esphomeClient:   &http.Client{CheckRedirect: noRedirect},
+		mediaClient:     send.httpClient(3*time.Second, false),
+		pveClient:       send.httpClient(4*time.Second, true),
+		esphomeClient:   send.httpClient(0, false),
 		limiter:         newLimiter(cfg.MaxProbesPerSec),
 		cycleInterval:   cycle,
 		concurrency:     32,
@@ -178,6 +189,7 @@ func (p *Prober) Run(ctx context.Context, sink *observation.Sink) error {
 		p.log.Warn("active prober: could not bind egress interface, using OS default routing", "err", err)
 	} else {
 		p.sourceIP = src
+		p.send.localIP = src
 		p.log.Info("active prober: egress bound", "interface", desc, "source_ip", src.String())
 	}
 
@@ -212,7 +224,9 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	for _, s := range skipped {
 		p.log.Warn("active prober: subnet skipped", "detail", s)
 	}
-	p.log.Info("active sweep starting", "targets", len(targets))
+	p.refreshGuard(ctx)
+	targets, excluded := p.withoutExcluded(targets)
+	p.log.Info("active sweep starting", "targets", len(targets), "excluded", excluded)
 
 	p.probeTargets(ctx, targets, sink)
 
@@ -235,14 +249,43 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 			if p.limiter.wait(ctx) != nil {
 				break
 			}
-			_, _ = p.pinger.ping(ctx, ip, p.icmpTimeout)
+			_, _ = p.pinger.ping(ctx, p.send, ip, p.icmpTimeout)
 		}
 		if p.arpTableOn {
 			p.harvestARP(ctx, targets, sink)
 		}
 	}
 
-	p.log.Info("active sweep complete", "targets", len(targets))
+	p.log.Info("active sweep complete", "targets", len(targets), "refused_mid_sweep", p.send.refused.Swap(0))
+}
+
+// refreshGuard re-resolves MAC and FQDN exclusions before a sweep or rescan.
+// On failure the guard keeps what it had, so this only ever logs.
+func (p *Prober) refreshGuard(ctx context.Context) {
+	r, ok := p.guard.(Refresher)
+	if !ok {
+		return
+	}
+	if err := r.Refresh(ctx, arpTable()); err != nil && ctx.Err() == nil {
+		p.log.Warn("active prober: exclusion refresh failed, using the previous set", "err", err)
+	}
+}
+
+// withoutExcluded drops excluded addresses up front so they cost no goroutine
+// or rate-limit token. This is an optimization, not the safeguard: the sender
+// checks again at every send, which is what catches an exclusion added
+// mid-sweep.
+func (p *Prober) withoutExcluded(targets []netip.Addr) ([]netip.Addr, int) {
+	if p.guard == nil {
+		return targets, 0
+	}
+	out := make([]netip.Addr, 0, len(targets))
+	for _, t := range targets {
+		if !p.guard.Blocked(t) {
+			out = append(out, t)
+		}
+	}
+	return out, len(targets) - len(out)
 }
 
 // probeTargets probes every address with bounded concurrency, then harvests the
@@ -289,6 +332,7 @@ func (p *Prober) ProbeOnce(ctx context.Context, targets []netip.Addr, sink *obse
 		p.log.Warn("rescan: could not bind egress interface, using OS default routing", "err", err)
 	} else {
 		p.sourceIP = src
+		p.send.localIP = src
 		p.log.Info("rescan: egress bound", "interface", desc, "source_ip", src.String())
 	}
 	if p.icmpEnabled {
@@ -297,9 +341,13 @@ func (p *Prober) ProbeOnce(ctx context.Context, targets []netip.Addr, sink *obse
 			defer pinger.Close()
 		}
 	}
-	p.log.Info("rescan starting", "targets", len(targets))
+	// The on-demand path ignores the configured scope (its targets are chosen
+	// by an operator) but never the exclusions.
+	p.refreshGuard(ctx)
+	targets, excluded := p.withoutExcluded(targets)
+	p.log.Info("rescan starting", "targets", len(targets), "excluded", excluded)
 	p.probeTargets(ctx, targets, sink)
-	p.log.Info("rescan complete", "targets", len(targets))
+	p.log.Info("rescan complete", "targets", len(targets), "refused_mid_rescan", p.send.refused.Swap(0))
 }
 
 // EnumerateTargets expands subnet CIDRs into the probeable host addresses, with
@@ -319,7 +367,7 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 		if p.limiter.wait(ctx) != nil {
 			return
 		}
-		if ok, _ := p.pinger.ping(ctx, ip, p.icmpTimeout); ok {
+		if ok, _ := p.pinger.ping(ctx, p.send, ip, p.icmpTimeout); ok {
 			alive = true
 			p.record(ctx, sink, emit{observation.SourceActiveICMP, observation.SubjectIPv4, ipStr, observation.AttrLiveness, "up", confICMPLive})
 		}
@@ -334,7 +382,7 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 			if p.limiter.wait(ctx) != nil {
 				return
 			}
-			res := probeTCP(ctx, ipStr, port, p.connectTimeout, p.bannerTimeout, p.sourceIP)
+			res := probeTCP(ctx, p.send, ipStr, port, p.connectTimeout, p.bannerTimeout)
 			switch {
 			case res.open:
 				alive = true
@@ -362,7 +410,7 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 			if p.limiter.wait(ctx) != nil {
 				return
 			}
-			res := probeUDP(ctx, ipStr, port, p.udpTimeout, p.sourceIP)
+			res := probeUDP(ctx, p.send, ipStr, port, p.udpTimeout)
 			switch {
 			case res.open:
 				alive = true
@@ -384,13 +432,13 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 	// to infer the host's TCP-stack / firewall behavior. A weak, corroborating
 	// signal the inference layer folds into the OS guess.
 	if p.tcpBehavior {
-		if behavior := probeTCPBehavior(ctx, ipStr, p.connectTimeout, p.sourceIP, p.limiter); behavior != "" {
+		if behavior := probeTCPBehavior(ctx, p.send, ipStr, p.connectTimeout, p.limiter); behavior != "" {
 			p.record(ctx, sink, emit{observation.SourceActiveTCPBeh, observation.SubjectIPv4, ipStr, observation.AttrTCPBehavior, behavior, confTCPBehavior})
 		}
 	}
 
 	if p.rdnsOn && p.limiter.wait(ctx) == nil {
-		if name := reverseDNS(ctx, ipStr); name != "" {
+		if name := reverseDNS(ctx, p.send, ipStr); name != "" {
 			p.record(ctx, sink, emit{observation.SourceActiveRDNS, observation.SubjectIPv4, ipStr, observation.AttrHostname, name, confRDNSHost})
 		}
 	}
@@ -406,14 +454,14 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 			if p.limiter.wait(ctx) != nil {
 				break
 			}
-			if name, _ := snmpGet(ctx, ipStr, c, oidSysName, p.snmpTimeout, p.sourceIP); name != "" {
+			if name, _ := snmpGet(ctx, p.send, ipStr, c, oidSysName, p.snmpTimeout); name != "" {
 				community = c
 				p.record(ctx, sink, emit{observation.SourceActiveSNMP, observation.SubjectIPv4, ipStr, observation.AttrHostname, name, confSNMPName})
 				break
 			}
 		}
 		if community != "" && p.limiter.wait(ctx) == nil {
-			if descr, _ := snmpGet(ctx, ipStr, community, oidSysDescr, p.snmpTimeout, p.sourceIP); descr != "" {
+			if descr, _ := snmpGet(ctx, p.send, ipStr, community, oidSysDescr, p.snmpTimeout); descr != "" {
 				p.record(ctx, sink, emit{observation.SourceActiveSNMP, observation.SubjectIPv4, ipStr, observation.AttrOSGuess, descr, confSNMPDescr})
 			}
 		}
@@ -477,7 +525,7 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 // the two are contested separately and the reconciler can attach the version to
 // whichever "Windows" wins.
 func (p *Prober) recordNTLM(ctx context.Context, sink *observation.Sink, ipStr string, smbOpen, rdpOpen bool) {
-	r := probeNTLM(ctx, ipStr, smbOpen, rdpOpen, p.connectTimeout, p.sourceIP)
+	r := probeNTLM(ctx, p.send, ipStr, smbOpen, rdpOpen, p.connectTimeout)
 	if r == nil {
 		return
 	}
@@ -574,7 +622,7 @@ func (p *Prober) recordProxmoxVE(ctx context.Context, sink *observation.Sink, ip
 // and returns the findings (nil if the host answered nothing) so downstream
 // probes can gate on what was advertised.
 func (p *Prober) recordMDNS(ctx context.Context, sink *observation.Sink, ipStr string) *mdnsFindings {
-	f := queryMDNS(ctx, ipStr, p.mdnsTimeout, p.sourceIP)
+	f := queryMDNS(ctx, p.send, ipStr, p.mdnsTimeout)
 	if f == nil {
 		return nil
 	}

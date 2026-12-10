@@ -2,8 +2,6 @@ package active
 
 import (
 	"context"
-	"net"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -84,16 +82,12 @@ func (f *mdnsFindings) hasService(labels ...string) bool {
 // queryMDNS sends one unicast mDNS query (all catalog questions, QU bit set) to
 // ip:5353 and parses whatever answers arrive within the timeout. Returns nil when
 // nothing usable came back. localIP, when valid, pins the source to the mgmt NIC.
-func queryMDNS(ctx context.Context, ip string, timeout time.Duration, localIP netip.Addr) *mdnsFindings {
+func queryMDNS(ctx context.Context, s *sender, ip string, timeout time.Duration) *mdnsFindings {
 	pkt, err := buildMDNSQuery(mdnsServiceCatalog)
 	if err != nil {
 		return nil
 	}
-	d := net.Dialer{Timeout: 2 * time.Second}
-	if localIP.IsValid() {
-		d.LocalAddr = &net.UDPAddr{IP: localIP.AsSlice()}
-	}
-	conn, err := d.DialContext(ctx, "udp", net.JoinHostPort(ip, "5353"))
+	conn, err := s.dial(ctx, "udp", ip, 5353, 2*time.Second)
 	if err != nil {
 		return nil
 	}

@@ -98,7 +98,8 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 # Apply schema migrations and exit.
 ./tessera migrate -config configs/tessera.example.yaml
 
-# Export the inventory (JSON/CSV, or NetBox/phpIPAM import files).
+# Export the inventory (JSON/CSV, or NetBox/phpIPAM import files). Hidden
+# devices are left out unless -include-hidden is given.
 ./tessera export -config configs/tessera.example.yaml -list
 ./tessera export -config configs/tessera.example.yaml -format netbox-ips.csv -out ips.csv
 
@@ -210,6 +211,40 @@ host through (`Host` or `X-Forwarded-Host`) or the UI's own writes will be
 refused too. An optional bearer token
 (`TESSERA_API_TOKEN`, admin-level) authenticates scripts via `Authorization: Bearer …`.
 
+### Excluding devices
+
+An exclusion tells Tessera to leave something alone. The target is an IP
+address, a CIDR range, a MAC address (followed to whatever addresses the device
+holds now) or a host name (resolved at the start of every sweep). Each has a
+reach:
+
+- **no-probe:** the active prober never sends the device a packet, including on
+  an on-demand rescan. Passive and controller data still arrive.
+- **no-alert:** the device is listed, but never alerts or enters review. The 1.x
+  *Ignore* action creates one of these, and upgrading from 1.x turns every
+  ignored device into one.
+- **hidden:** both of the above, and the device is left out of lists and
+  exports unless a request asks for it with `include_hidden=true`
+  (`tessera export -include-hidden` on the command line).
+
+Add them in **Settings → Exclusions** or through the API
+(`GET/POST /api/v1/exclusions`, `DELETE /api/v1/exclusions/{id}`; writes need
+an operator token and are audited). An exclusion can expire, and its reason is
+shown on every device it covers. If a host name stops resolving, Tessera keeps
+excluding the addresses it last resolved to and logs a warning. A range wider
+than a /16 needs `confirm_broad: true`. Accepting a security finding is still
+done separately, on the Security page.
+
+Exclusions govern discovery probes, not integrations: the endpoints you
+configure (the UniFi controller, Proxmox hosts, the DNS server, Fingerbank,
+webhooks) are contacted even if an exclusion covers their address.
+
+**Downgrading.** Version 1.1.2 knows only the *Ignored* flag. Going back to it
+keeps the devices that were ignored before the upgrade, but every exclusion
+made since is lost: `no-probe` and `hidden` devices are probed and listed again,
+and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
+pointing 1.1.2 at a 2.0 database.
+
 ### Enabling the passive sensor
 
 The packaged binaries are pure-Go and have no capture support. To run the passive
@@ -243,6 +278,7 @@ internal/icons/        device → icon auto-mapping (M12)
 internal/api/          read API (provenance) + annotation write path + auth (M6/M8)
 internal/web/          embedded web UI (M6); 2.0 tokens, Atkinson Hyperlegible Next (vendored, OFL)
 internal/export/       JSON/CSV + NetBox/phpIPAM export generators (M7)
+internal/exclusion/    exclusions: target parsing, the prober's guard, applying reach to hosts (2.0 E2)
 deploy/                systemd unit + nfpm maintainer scripts (M8)
 .goreleaser.yaml       multi-arch release: binaries + .deb/.rpm/.apk (M8)
 Dockerfile, Makefile   container build + dev/release tasks (M8)
@@ -272,7 +308,7 @@ Security issues: please report privately — see [SECURITY.md](SECURITY.md).
 MIT. See [LICENSE](LICENSE).
 
 Tessera embeds several third-party data files (device-model and fingerprint
-tables) and links a handful of Go modules. Those are catalogued in
+tables) and links a handful of Go modules. Those are cataloged in
 [NOTICE.md](NOTICE.md) — **including four entries whose redistribution terms are
 not yet confirmed**, which are marked there rather than glossed over. Resolve
 those before repackaging or vendoring the data files; they are separable from

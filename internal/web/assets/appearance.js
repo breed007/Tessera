@@ -91,10 +91,45 @@
       b.addEventListener("click", function () {
         apply({ appearance: c[0] });
         if (onChoose) onChoose(get());
+        else markChosenSignedOut();
       });
       el.appendChild(b);
     });
   }
 
-  window.TesseraAppearance = { get: get, apply: apply, renderSwitch: renderSwitch, defaults: DEFAULTS };
+  // The localStorage copy is whatever the last user of this browser chose, so
+  // it may not belong to the person signing in next. It is carried onto an
+  // account only when it was chosen on the sign-in page in this browser
+  // session, which a sessionStorage flag records; sign-out clears the flag.
+  var CHOSEN = "tessera.chosenSignedOut";
+  function markChosenSignedOut() {
+    try { window.sessionStorage.setItem(CHOSEN, "1"); } catch (e) { /* best effort */ }
+  }
+  function forgetChoice() {
+    try { window.sessionStorage.removeItem(CHOSEN); } catch (e) { /* best effort */ }
+  }
+  function chosenSignedOut() {
+    try { return window.sessionStorage.getItem(CHOSEN) === "1"; } catch (e) { return false; }
+  }
+
+  // reconcile settles the signed-in account's preferences against this
+  // browser's copy and returns the set to save on the account, or null:
+  //   - the account has saved preferences: they win, nothing to save;
+  //   - it has none and a choice was made on the sign-in page this session:
+  //     that choice is saved to the account;
+  //   - it has none otherwise: the defaults apply, and the previous user's
+  //     choice is not written to someone else's account.
+  function reconcile(server) {
+    var carry = chosenSignedOut();
+    forgetChoice();
+    if (server && server.updated_at) { apply(server); return null; }
+    if (carry) return get();
+    apply(DEFAULTS);
+    return null;
+  }
+
+  window.TesseraAppearance = {
+    get: get, apply: apply, renderSwitch: renderSwitch, defaults: DEFAULTS,
+    reconcile: reconcile, forgetChoice: forgetChoice,
+  };
 })();

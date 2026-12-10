@@ -85,13 +85,14 @@ const (
 	confESPHomeName    = 55
 )
 
-// lockdownd on 62078: strong, but held below the first-party self-reports
-// (78–88) on purpose. Those read a device's own statement of what it is; this
-// infers a family from a listening port, and 62078 sits inside the ephemeral
-// range Windows allocates from, so a coincidental listener is possible. High
-// enough to beat a vendor's guess, low enough that an AirPlay /info or an exact
-// mDNS model= still wins.
+// lockdownd on 62078: the verdict rests on the open port alone, with no
+// banner, title or certificate behind it, so it is capped below the confident
+// band (2.0 E3: ports are evidence, not identity). 62078 sits inside the
+// ephemeral range Windows allocates from, so a coincidental listener is
+// possible, and a decoy can open any port it likes. Still above an mDNS
+// service-type hint; below a controller fingerprint and every first-party
+// self-report, which read what a device says about itself.
 const (
-	confLockdownClass = 72
-	confLockdownOS    = 72
+	confLockdownClass = observation.PortOnlyCap
+	confLockdownOS    = observation.PortOnlyCap
 )

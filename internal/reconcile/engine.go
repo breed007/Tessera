@@ -442,11 +442,37 @@ func (e *engine) applyVLAN(h *hostAcc, obs observation.Observation) {
 }
 
 func (e *engine) score(obs observation.Observation) scored {
+	if portOnlyVerdict(obs) && obs.Confidence > observation.PortOnlyCap {
+		obs.Confidence = observation.PortOnlyCap
+	}
 	return scored{
 		obs:  obs,
 		eff:  effective(obs.Confidence, obs.ObservedAt, e.now, e.params.ConfidenceHalfLife),
 		tier: tierFor(obs),
 	}
+}
+
+// portOnlyVerdict reports whether a logged observation is a verdict that
+// rests on an open port alone (2.0 E3). The prober caps these when it emits
+// them, but the log keeps what older builds recorded (lockdownd at 72), and
+// entities are rebuilt from the log, so the cap is applied here too and
+// takes effect on the next reconcile without a migration.
+//
+// From the active_tcp source, the only class or OS verdicts are lockdownd's
+// ("mobile device", "iOS") and the SSH distribution read from a banner, which
+// never says iOS. The collector's verdict audit lists every port-only rule; a
+// new one that reaches the log under an existing source belongs here too.
+func portOnlyVerdict(obs observation.Observation) bool {
+	if obs.Source != observation.SourceActiveTCP {
+		return false
+	}
+	switch obs.Attribute {
+	case observation.AttrDeviceClass:
+		return true
+	case observation.AttrOSGuess:
+		return obs.Value == "iOS"
+	}
+	return false
 }
 
 // ── finalize: build the deterministic snapshot ───────────────────────────────

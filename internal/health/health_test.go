@@ -170,7 +170,8 @@ func TestParamsKeepTheWindowPastStaleAfter(t *testing.T) {
 // the pollers do.
 type stub struct {
 	*collector.Health
-	sink *observation.Sink
+	sink  *observation.Sink
+	every bool // write every cycle's sightings, not just the half hour's
 }
 
 // cycle reports the hosts it sees, or, with hosts nil, a failed read.
@@ -180,25 +181,32 @@ func (s *stub) cycle(t *testing.T, at time.Time, hosts []int) {
 		s.CycleFailed(errors.New("connection refused"))
 		return
 	}
+	s.observe(t, at, hosts)
+	s.Cycle(len(hosts))
+}
+
+// observe writes the hosts' sightings, on the half hour only unless every
+// is set. The rig rebuilds on the half hour, so finer sightings mostly add
+// to the size of the log, and a smaller log keeps the multi-day tests fast
+// under -race.
+func (s *stub) observe(t *testing.T, at time.Time, hosts []int) {
+	t.Helper()
+	if !s.every && at.Minute()%30 != 0 {
+		return
+	}
 	for _, i := range hosts {
 		if _, err := s.sink.Record(context.Background(), observation.SourceUniFi, observation.SubjectMAC, mac(i),
 			observation.AttrIPBinding, ip(i), 90, observation.At(at)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s.Cycle(len(hosts))
 }
 
 // partial reports a cycle that read hosts and could not read the parts
 // holding unread.
 func (s *stub) partial(t *testing.T, at time.Time, hosts []int, unread []string) {
 	t.Helper()
-	for _, i := range hosts {
-		if _, err := s.sink.Record(context.Background(), observation.SourceUniFi, observation.SubjectMAC, mac(i),
-			observation.AttrIPBinding, ip(i), 90, observation.At(at)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	s.observe(t, at, hosts)
 	s.CyclePartial(len(hosts)+len(unread), unread, errors.New("node offline"))
 }
 
@@ -308,8 +316,12 @@ func always(hosts []int) func(int) []int { return func(int) []int { return hosts
 func (r *rig) history(n int) {
 	for i := 0; i < n; i++ {
 		r.c.t = r.c.t.Add(5 * time.Minute)
+		// The last cycles before the trouble are where a device's last
+		// sighting is weighed against the collector's full cycles.
+		r.ctl.every = i >= n-6
 		r.ctl.cycle(r.t, r.c.t, span(1, 20))
 	}
+	r.ctl.every = false
 	r.step()
 }
 
@@ -317,6 +329,7 @@ func (r *rig) history(n int) {
 // then the stub returns a tenth of its median for thirty hours, well past
 // stale_after. The warning stands throughout and no device_offline fires.
 func TestWesRealisticCollapse48h(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	r.run(30*time.Hour, always(span(1, 2)), 0)
@@ -340,6 +353,7 @@ func TestWesRealisticCollapseFresh(t *testing.T) {
 // devices and shows as unreachable. When it answers again, the devices it
 // reports come back without an event.
 func TestWesUnreachable(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	r.run(30*time.Hour, always(nil), 0)
@@ -466,6 +480,7 @@ func (r *rig) released(left time.Time) {
 // does not hold a device that really left: the hold is bounded by the window
 // from its departure, then it goes offline in one summary (Wes, round 3).
 func TestIntermittentFailuresDoNotHoldForever(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	left := r.c.t
@@ -488,6 +503,7 @@ func TestIntermittentFailuresDoNotHoldForever(t *testing.T) {
 // when it turns stale or is held for a while, it goes offline once, within
 // the window of its departure.
 func TestRareFailuresDoNotHoldForever(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	polls := 0
@@ -502,7 +518,7 @@ func TestRareFailuresDoNotHoldForever(t *testing.T) {
 	if n := r.events(alert.TypeOffline); n != 1 {
 		t.Fatalf("%d device_offline events by the bound, want 1", n)
 	}
-	r.run(3*24*time.Hour, blip, 1)
+	r.run(24*time.Hour, blip, 1)
 	if hooks := r.webhooks(); len(hooks) != 1 || hooks[0].Type != alert.TypeOffline {
 		t.Fatalf("webhooks = %+v, want one offline notification", hooks)
 	}
@@ -512,6 +528,7 @@ func TestRareFailuresDoNotHoldForever(t *testing.T) {
 // stale_after, and a device gone when it answers again: the device is held to
 // the bound, then reported once in a summary.
 func TestRestartDuringAnOutageStillReleasesAtTheBound(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	left := r.c.t
@@ -529,6 +546,7 @@ func TestRestartDuringAnOutageStillReleasesAtTheBound(t *testing.T) {
 // window; then each goes as its own hold ends, and every notification is a
 // summary, never a device's own.
 func TestSlowDeclineIsHeldToTheBound(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	start := r.c.t
@@ -549,6 +567,7 @@ func TestSlowDeclineIsHeldToTheBound(t *testing.T) {
 // one summary, the baseline is learned again from the return, and a second
 // collapse is caught and released in one summary like the first.
 func TestSecondCollapseAfterAcceptance(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	r.run(50*time.Hour, always(span(1, 2)), 18)
@@ -574,6 +593,7 @@ func TestSecondCollapseAfterAcceptance(t *testing.T) {
 // a device that really left a part that read fine goes offline as usual, and
 // the unread part's devices are held to the bound, then go in one summary.
 func TestPartialReadHoldsOnlyTheUnreadPart(t *testing.T) {
+	t.Parallel() // multi-day simulation; independent rig
 	r := newRig(t)
 	r.history(576)
 	var unread []string

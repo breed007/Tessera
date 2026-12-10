@@ -63,6 +63,14 @@ const (
 	// Everything else that is a device rather than a computer.
 	IoTDevice  = "IoT device"
 	VoIPDevice = "VoIP device"
+
+	// Decoy is an address that exists to be touched by nothing legitimate: a
+	// gateway honeypot. It clears the bar on the operator's response alone,
+	// which is unlike any other class: never probe it, and treat any device
+	// that talks to it as suspect. Filing it as a server or IoT device because
+	// of the ports it answers on would invite exactly the traffic it exists to
+	// catch.
+	Decoy = "decoy"
 )
 
 // canonical is the complete vocabulary.
@@ -73,6 +81,7 @@ var canonical = map[string]bool{
 	MediaDevice: true, Speaker: true, SmartDisplay: true,
 	MobileDevice: true, Wearable: true,
 	IoTDevice: true, VoIPDevice: true,
+	Decoy: true,
 }
 
 // aliases maps a lower-cased variant to its canonical form.
@@ -122,6 +131,7 @@ var aliases = map[string]string{
 	"media / tv device": MediaDevice,
 	"ip camera":         Camera, "nvr": Camera,
 	"voip phone": VoIPDevice, "voip device": VoIPDevice,
+	"honeypot": Decoy,
 
 	// Dropped: a statement about TCP behavior, not about what a device IS.
 	// Mapping it to nothing is more honest than inventing a class from silence.

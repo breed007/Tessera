@@ -44,7 +44,8 @@ func (s *Store) GetExclusion(ctx context.Context, id int64) (entity.Exclusion, e
 
 // AddExclusion inserts e and returns its id. ID, approval and resolution
 // fields in e are ignored except ApprovedAt/ApprovedBy, which a caller sets
-// only when creating an already-approved suggestion in a test.
+// only when creating an already-approved suggestion: a test, or the decoy
+// heuristic under auto_exclude_suspected_decoys.
 func (s *Store) AddExclusion(ctx context.Context, e entity.Exclusion) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `INSERT INTO exclusions
 		(target, kind, reach, reason, origin, created_at, created_by, expires_at, approved_at, approved_by)

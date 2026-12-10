@@ -46,6 +46,14 @@ type engine struct {
 
 	// first-pass identity resolution
 	ownerCand map[string]*resolver // ip -> candidate ip_binding observations (value = mac)
+	// Controller-declared honeypots (2.0 E3). decoyPolls holds, per address,
+	// the times of the polls that declared it; declared holds the addresses
+	// with a controller-origin exclusion in effect now. Only an address in
+	// both is a current honeypot: the exclusion is the live record (it
+	// survives a controller outage and goes when the controller drops the
+	// honeypot), and the log says the controller showed it as a decoy.
+	decoyPolls map[string]map[int64]bool
+	declared   map[string]bool
 
 	// second-pass accumulation, keyed by canonical host id ("mac:.." / "ip:..")
 	hosts   map[string]*hostAcc
@@ -105,6 +113,8 @@ func newEngine(now time.Time, p Params) *engine {
 		merges:     map[string]string{},
 		precedence: map[string]string{},
 		ownerCand:  map[string]*resolver{},
+		decoyPolls: map[string]map[int64]bool{},
+		declared:   map[string]bool{},
 		hosts:      map[string]*hostAcc{},
 		ifaces:     map[string]*ifaceAcc{},
 		addrs:      map[string]*addrAcc{},
@@ -119,6 +129,15 @@ func newEngine(now time.Time, p Params) *engine {
 // observeBinding records an ip_binding candidate so pass 1 can pick the current
 // owner MAC of each IP by effective confidence.
 func (e *engine) observeBinding(obs observation.Observation) {
+	if controllerDecoy(obs) {
+		if ip, _, err := netid.NormalizeIP(obs.Subject); err == nil {
+			if e.decoyPolls[ip] == nil {
+				e.decoyPolls[ip] = map[int64]bool{}
+			}
+			e.decoyPolls[ip][obs.ObservedAt.UnixNano()] = true
+		}
+		return
+	}
 	if obs.Attribute != observation.AttrIPBinding || obs.SubjectType != observation.SubjectMAC {
 		return
 	}
@@ -139,6 +158,13 @@ func (e *engine) observeBinding(obs observation.Observation) {
 // reassignment (the most recent/strongest binding wins). The owner MAC is the
 // observation's subject (ip_binding is keyed by MAC subject, IP value).
 func (e *engine) currentOwner(ip string) (string, bool) {
+	// A current honeypot address has no owner MAC, whatever answers ARP for
+	// it. The gateway that hosts the honeypot answers for the address itself,
+	// so without this the decoy class would land on the gateway and the
+	// gateway would be shown holding the honeypot's address.
+	if e.isDecoy(ip) {
+		return "", false
+	}
 	r := e.ownerCand[ip]
 	if r == nil {
 		return "", false
@@ -193,6 +219,9 @@ func (e *engine) apply(obs observation.Observation) {
 		return
 	}
 
+	if e.staleDeclaration(obs) {
+		return
+	}
 	hk, ok := e.hostKeyFor(obs)
 	if !ok {
 		return
@@ -216,7 +245,8 @@ func (e *engine) applyMAC(h *hostAcc, obs observation.Observation) {
 	switch obs.Attribute {
 	case observation.AttrIPBinding:
 		ip, ver, err := netid.NormalizeIP(obs.Value)
-		if err != nil {
+		if err != nil || e.isDecoy(ip) {
+			// A honeypot address stays on its own ip-keyed host (currentOwner).
 			return
 		}
 		a := e.addr(ip, ver, h.stableID)
@@ -442,11 +472,72 @@ func (e *engine) applyVLAN(h *hostAcc, obs observation.Observation) {
 }
 
 func (e *engine) score(obs observation.Observation) scored {
+	if portOnlyVerdict(obs) && obs.Confidence > observation.PortOnlyCap {
+		obs.Confidence = observation.PortOnlyCap
+	}
 	return scored{
 		obs:  obs,
 		eff:  effective(obs.Confidence, obs.ObservedAt, e.now, e.params.ConfidenceHalfLife),
 		tier: tierFor(obs),
 	}
+}
+
+// isDecoy reports whether ip is a current controller-declared honeypot: the
+// controller showed it as a decoy and its controller exclusion is in effect.
+// Both inputs come from the database (the log and the exclusions table), so
+// a replay with a pinned clock gives the same answer every time.
+func (e *engine) isDecoy(ip string) bool {
+	return e.declared[ip] && len(e.decoyPolls[ip]) > 0
+}
+
+// staleDeclaration reports whether obs is part of a honeypot declaration
+// (the decoy class or model from a poll that declared the address) that must
+// not be folded: the address is no longer a current honeypot and now belongs
+// to a device. The declaration describes the honeypot, never the device that
+// took the address over. With no owner MAC it still folds into the address's
+// own ip-keyed host, which then ages out like any other.
+func (e *engine) staleDeclaration(obs observation.Observation) bool {
+	if obs.Source != observation.SourceUniFi ||
+		(obs.SubjectType != observation.SubjectIPv4 && obs.SubjectType != observation.SubjectIPv6) {
+		return false
+	}
+	ip, _, err := netid.NormalizeIP(obs.Subject)
+	if err != nil || !e.decoyPolls[ip][obs.ObservedAt.UnixNano()] || e.isDecoy(ip) {
+		return false
+	}
+	_, owned := e.currentOwner(ip)
+	return owned
+}
+
+// controllerDecoy reports whether obs is a controller declaring an address a
+// honeypot: the UniFi poller's decoy class on an IP subject (2.0 E3).
+func controllerDecoy(obs observation.Observation) bool {
+	return obs.Source == observation.SourceUniFi &&
+		(obs.SubjectType == observation.SubjectIPv4 || obs.SubjectType == observation.SubjectIPv6) &&
+		obs.Attribute == observation.AttrDeviceClass && deviceclass.Normalize(obs.Value) == deviceclass.Decoy
+}
+
+// portOnlyVerdict reports whether a logged observation is a verdict that
+// rests on an open port alone (2.0 E3). The prober caps these when it emits
+// them, but the log keeps what older builds recorded (lockdownd at 72), and
+// entities are rebuilt from the log, so the cap is applied here too and
+// takes effect on the next reconcile without a migration.
+//
+// From the active_tcp source, the only class or OS verdicts are lockdownd's
+// ("mobile device", "iOS") and the SSH distribution read from a banner, which
+// never says iOS. The collector's verdict audit lists every port-only rule; a
+// new one that reaches the log under an existing source belongs here too.
+func portOnlyVerdict(obs observation.Observation) bool {
+	if obs.Source != observation.SourceActiveTCP {
+		return false
+	}
+	switch obs.Attribute {
+	case observation.AttrDeviceClass:
+		return true
+	case observation.AttrOSGuess:
+		return obs.Value == "iOS"
+	}
+	return false
 }
 
 // ── finalize: build the deterministic snapshot ───────────────────────────────
@@ -570,7 +661,12 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		// Generic inference (§6): for anything the authoritative collectors left
 		// unclassified, derive a Hardware/Device and OS from the weak signals and
 		// fill only the gaps. Capped low, so a real signal is never overridden.
-		if host.DeviceClass == "" || host.OSGuess == "" {
+		//
+		// Never on a decoy: its open ports are bait, chosen to look like
+		// services, so anything inferred from them describes the bait rather
+		// than the device. The captured gateway honeypot otherwise reads as
+		// "Windows" from a port 445 that never answered.
+		if (host.DeviceClass == "" || host.OSGuess == "") && host.DeviceClass != deviceclass.Decoy {
 			res := infer(inferInput{
 				openPorts:   portsByHost[k],
 				banners:     bannersByHost[k],

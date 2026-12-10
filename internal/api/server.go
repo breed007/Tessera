@@ -48,11 +48,15 @@ type Options struct {
 	Exclusions      *exclusion.Registry // shared with the prober; nil → the server loads its own
 	Reconcile       func(context.Context) error
 	Rescan          func(context.Context, []netip.Addr) error // on-demand active probe of explicit targets
-	Statuses        func() []collector.Status                 // collector connection health (UniFi, Fingerbank)
-	Dropped         func() int64                              // observations dropped under backpressure (SPAN overload)
-	Version         string                                    // marketing version (footer)
-	Build           string                                    // build stamp YYYY.MM.DD.HH.mm (footer)
-	OnRestart       func()                                    // triggers a graceful restart to apply settings
+	// ProbeReady reports whether the controller's honeypot exclusions are in
+	// place (2.0 E3). Nil means always ready. Settings test buttons that send
+	// probes refuse until it is true.
+	ProbeReady func() bool
+	Statuses   func() []collector.Status // collector connection health (UniFi, Fingerbank)
+	Dropped    func() int64              // observations dropped under backpressure (SPAN overload)
+	Version    string                    // marketing version (footer)
+	Build      string                    // build stamp YYYY.MM.DD.HH.mm (footer)
+	OnRestart  func()                    // triggers a graceful restart to apply settings
 
 	Log *slog.Logger
 }
@@ -74,6 +78,7 @@ type Server struct {
 	settings      *settings.Service
 	cfg           config.Config
 	reconcile     func(context.Context) error
+	probeReady    func() bool
 	rescan        func(context.Context, []netip.Addr) error
 	statuses      func() []collector.Status
 	dropped       func() int64
@@ -110,6 +115,7 @@ func New(opts Options) *Server {
 		cfg:           opts.EffectiveConfig,
 		reconcile:     opts.Reconcile,
 		rescan:        opts.Rescan,
+		probeReady:    opts.ProbeReady,
 		statuses:      opts.Statuses,
 		dropped:       opts.Dropped,
 		startedAt:     time.Now(),

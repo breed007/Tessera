@@ -193,6 +193,12 @@ func (s *Server) handleTestSNMP(w http.ResponseWriter, r *http.Request) {
 		testResult(w, "", err)
 		return
 	}
+	// The test is a packet on the wire. Until the controller's honeypot list
+	// has been read, the address could be a honeypot nobody has excluded yet.
+	if s.probeReady != nil && !s.probeReady() {
+		testResult(w, "", errors.New("waiting for the controller's honeypot list before sending probes; try again in a minute"))
+		return
+	}
 	name, err := active.TestSNMP(ctx, s.exclusions, req.IP, req.Community)
 	testResult(w, "sysName: "+name, err)
 }

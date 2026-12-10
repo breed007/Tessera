@@ -114,6 +114,53 @@ func (v voter) winner() (string, int, []string) {
 	return best, voteConfidence(len(v[best].cats), v[best].weight), v[best].rules
 }
 
+// portRule is one open-port vote. Ports are evidence, not identity (2.0 E3):
+// a port rule votes in the port category only, and one category alone never
+// reaches observation.ConfidentBand (see voteConfidence), so an open port can
+// support a verdict but never make one. TestPortOnlyRulesStayBelowTheBand
+// audits every entry.
+type portRule struct {
+	name        string // stable rule id, "port:<name>"
+	ports       []int  // fires when any of these is open
+	alsoNeeds   []int  // and, when set, any of these too
+	class       string
+	classWeight int
+	os          string
+	osWeight    int
+}
+
+// portRules is the open-port rule table. The order is the order the votes
+// were cast in before the table existed, so rule lists read the same.
+var portRules = []portRule{
+	{name: "port:printing", ports: []int{9100, 515, 631}, class: "printer", classWeight: 2},
+	{name: "port:rtsp", ports: []int{554, 8554, 37777}, class: "camera", classWeight: 1},
+	{name: "port:plex", ports: []int{32400}, class: "server", classWeight: 2},
+	{name: "port:smb", ports: []int{445, 139}, class: "computer", classWeight: 1, os: "Windows", osWeight: 2},
+	{name: "port:rdp", ports: []int{3389}, os: "Windows", osWeight: 2},
+	{name: "port:ssh", ports: []int{22}, class: "computer", classWeight: 1, os: "Linux / Unix", osWeight: 1},
+	{name: "port:lockdownd", ports: []int{62078}, class: "mobile device", classWeight: 2, os: "iOS", osWeight: 2},
+	{name: "port:mqtt-coap", ports: []int{1883, 8883, 5683}, class: "IoT device", classWeight: 1},
+	{name: "port:nfs-dsm", ports: []int{2049, 111, 5000, 5001}, class: "NAS", classWeight: 1},
+	{name: "port:sip", ports: []int{5060, 5061}, class: "VoIP device", classWeight: 1},
+	{name: "port:dns-plus-web", ports: []int{53}, alsoNeeds: []int{80, 443}, class: "router / gateway", classWeight: 1},
+}
+
+// votePorts casts the open-port votes. Every one is in the port category, so
+// however many fire, open ports alone are one category of evidence.
+func votePorts(dev, os voter, rules []portRule, has func(...int) bool) {
+	for _, r := range rules {
+		if !has(r.ports...) || (len(r.alsoNeeds) > 0 && !has(r.alsoNeeds...)) {
+			continue
+		}
+		if r.class != "" {
+			dev.add(r.class, catPort, r.name, r.classWeight)
+		}
+		if r.os != "" {
+			os.add(r.os, catPort, r.name, r.osWeight)
+		}
+	}
+}
+
 // infer is the inference layer the fold calls. It is a variable only so a test
 // can plant a rule change and check that `tessera diff` reports exactly the
 // hosts it touches; nothing outside tests assigns it.
@@ -137,42 +184,7 @@ func inferIdentity(in inferInput) inferResult {
 		}
 		return false
 	}
-	if has(9100, 515, 631) {
-		dev.add("printer", catPort, "port:printing", 2)
-	}
-	if has(554, 8554, 37777) {
-		dev.add("camera", catPort, "port:rtsp", 1)
-	}
-	if has(32400) {
-		dev.add("server", catPort, "port:plex", 2)
-	}
-	if has(445, 139) {
-		os.add("Windows", catPort, "port:smb", 2)
-		dev.add("computer", catPort, "port:smb", 1)
-	}
-	if has(3389) {
-		os.add("Windows", catPort, "port:rdp", 2)
-	}
-	if has(22) {
-		os.add("Linux / Unix", catPort, "port:ssh", 1)
-		dev.add("computer", catPort, "port:ssh", 1)
-	}
-	if has(62078) {
-		dev.add("mobile device", catPort, "port:lockdownd", 2)
-		os.add("iOS", catPort, "port:lockdownd", 2)
-	}
-	if has(1883, 8883, 5683) {
-		dev.add("IoT device", catPort, "port:mqtt-coap", 1)
-	}
-	if has(2049, 111, 5000, 5001) {
-		dev.add("NAS", catPort, "port:nfs-dsm", 1)
-	}
-	if has(5060, 5061) {
-		dev.add("VoIP device", catPort, "port:sip", 1)
-	}
-	if has(53) && has(80, 443) {
-		dev.add("router / gateway", catPort, "port:dns-plus-web", 1)
-	}
+	votePorts(dev, os, portRules, has)
 
 	// ── OUI vendor ──────────────────────────────────────────────────────────
 	v := strings.ToLower(in.vendor)
@@ -362,7 +374,14 @@ func classifyDHCPVendor(dev, os voter, vendorClass string) {
 // independent agreement (§6): a single category stays in the LOW/MEDIUM bands; a
 // genuine multi-signal consensus may reach the HIGH band. Inference only fills
 // gaps, so this never overrides an authoritative collector.
-func voteConfidence(categories, weight int) int {
+//
+// A single category never reaches observation.ConfidentBand, which is what
+// keeps open ports (one category) from making a confident verdict alone. It
+// is a variable only so the port audit can plant a mapping that breaks that
+// and check it is caught; nothing outside tests assigns it.
+var voteConfidence = categoryConfidence
+
+func categoryConfidence(categories, weight int) int {
 	switch {
 	case categories >= 3:
 		return 80 // three independent signals agree → high

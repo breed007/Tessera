@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/store"
 )
@@ -149,6 +150,21 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, error) {
 	}
 	for _, p := range prec {
 		eng.precedence[p.Attribute] = p.Source
+	}
+
+	// Controller-declared honeypots in effect now (2.0 E3): the live record
+	// the ownership guard follows, the same one the prober obeys.
+	excl, err := r.store.ListExclusions(ctx)
+	if err != nil {
+		return entity.Snapshot{}, err
+	}
+	for _, x := range excl {
+		if x.Origin != entity.OriginController || x.Kind != entity.TargetIP || !x.InEffect(eng.now) {
+			continue
+		}
+		if ip, _, err := netid.NormalizeIP(x.Target); err == nil {
+			eng.declared[ip] = true
+		}
 	}
 
 	// Pass 1: ip_binding ownership.

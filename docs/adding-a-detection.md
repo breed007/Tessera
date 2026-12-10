@@ -112,6 +112,17 @@ worked example: a Debian release *stated* in the banner is 80; an Ubuntu release
 *inferred* from the OpenSSH version is 62. Same field, same probe, different
 strength, because one is read and one is deduced.
 
+### An open port alone never reaches 70
+
+Ports are evidence, not identity: a honeypot opens ports precisely to look like
+the services behind them. A verdict that rests only on a port accepting a
+connection, with no banner, title, certificate or protocol answer behind it, is
+capped at `observation.PortOnlyCap` (65), below the confident band that starts
+at 70. Register every class, OS, version or model your probe emits in
+`verdictRules` (`collector/active/verdicts.go`) with what it rests on;
+`TestProberVerdictAudit` fails on an unregistered verdict and on a port-only one
+above the cap.
+
 ### Inference is capped by where it runs, not by its numbers
 
 `inference.go` may reach 80 — higher than several probes — and that is safe only
@@ -247,6 +258,7 @@ the ESPHome lines is the fastest path through it.
 - [ ] Parse split from the request, so it is testable without a network
 - [ ] Tests for what the code **refuses** to answer
 - [ ] Confidence justified against the bands in §3 — say why in the comment
+- [ ] The verdict is registered in `verdictRules` with its evidence; port-only stays at or below 65
 - [ ] Any port the probe needs is in `config.Default()` **and** in the gating test
 - [ ] `device_class` is in the vocabulary; specificity went in the model
 - [ ] `os_guess` and `os_version` emitted separately, from the same source

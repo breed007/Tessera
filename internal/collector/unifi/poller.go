@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/breed007/Tessera/internal/collector"
@@ -11,14 +12,19 @@ import (
 )
 
 // Poller is the long-running UniFi collector. On each cycle it fetches clients,
-// devices, and configured networks, maps them to observations, and writes them
-// through the standard Sink. It implements collector.Collector and reports its
-// connection health via the embedded *collector.Health (collector.Reporter).
+// devices, configured networks and the honeypot configuration, maps them to
+// observations, and writes them through the standard Sink. It implements
+// collector.Collector and reports its connection health via the embedded
+// *collector.Health (collector.Reporter).
 type Poller struct {
 	client   *Client
 	interval time.Duration
 	log      *slog.Logger
 	*collector.Health
+
+	honeypots HoneypotSync // nil: honeypots are shown but not excluded
+	firstPoll chan struct{}
+	firstOnce sync.Once
 }
 
 // NewPoller builds a UniFi poller from a connection config and poll interval.
@@ -33,8 +39,18 @@ func NewPoller(cfg Config, interval time.Duration, log *slog.Logger) (*Poller, e
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Poller{client: cl, interval: interval, log: log, Health: collector.NewHealth("unifi", "not polled yet")}, nil
+	return &Poller{client: cl, interval: interval, log: log, Health: collector.NewHealth("unifi", "not polled yet"),
+		firstPoll: make(chan struct{})}, nil
 }
+
+// SetHoneypotSync wires the receiver of the controller's honeypot list (2.0
+// E3). Call before Run.
+func (p *Poller) SetHoneypotSync(s HoneypotSync) { p.honeypots = s }
+
+// FirstPoll is closed when the first poll's honeypot step has finished,
+// successfully or not (or when Run returns). The prober waits on it, with a bound, so a
+// controller-declared honeypot is excluded before the first sweep starts.
+func (p *Poller) FirstPoll() <-chan struct{} { return p.firstPoll }
 
 // Name identifies the collector (basis of its collector_id).
 func (p *Poller) Name() string { return "unifi" }
@@ -44,6 +60,10 @@ func (p *Poller) Name() string { return "unifi" }
 // collector (and never panics across the goroutine boundary; the app's runner
 // also recovers).
 func (p *Poller) Run(ctx context.Context, sink *observation.Sink) error {
+	// Whatever happens, the first-poll signal fires, so nothing waits on a
+	// poller that has returned.
+	defer p.firstOnce.Do(func() { close(p.firstPoll) })
+
 	// Poll once immediately so the inventory populates without waiting a cycle.
 	if err := p.pollOnce(ctx, sink); err != nil && ctx.Err() == nil {
 		p.log.Warn("unifi initial poll failed", "err", err)
@@ -70,6 +90,25 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	now := time.Now()
 	var emits []emit
 	var firstErr error
+
+	// Honeypots first: the exclusions are in place before anything else this
+	// poll writes, and before the first sweep (which waits for this poll).
+	if hps, found, err := p.client.fetchHoneypots(ctx); err != nil {
+		firstErr = errOnce(firstErr, err)
+		p.log.Warn("unifi: could not read the honeypot configuration; keeping the last-known honeypot exclusions", "err", err)
+	} else if !found {
+		p.log.Warn("unifi: the controller returned no threat-management settings; keeping the last-known honeypot exclusions")
+	} else {
+		if p.honeypots != nil {
+			if err := p.honeypots.SyncHoneypots(ctx, hps); err != nil {
+				firstErr = errOnce(firstErr, err)
+			}
+		}
+		emits = append(emits, mapHoneypots(hps)...)
+	}
+	// The prober needs only the honeypot step; it does not wait for the
+	// client, device and network reads.
+	p.firstOnce.Do(func() { close(p.firstPoll) })
 
 	if clients, err := p.client.fetchClients(ctx); err != nil {
 		firstErr = errOnce(firstErr, err)

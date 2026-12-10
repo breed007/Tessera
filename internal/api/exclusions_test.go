@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +43,8 @@ type exclusionHarness struct {
 
 	mu      sync.Mutex
 	rescans [][]netip.Addr
+
+	notReady atomic.Bool // the controller's first honeypot sync has not happened
 }
 
 func newExclusionHarness(t *testing.T) *exclusionHarness {
@@ -78,6 +81,7 @@ func newExclusionHarness(t *testing.T) *exclusionHarness {
 			h.mu.Unlock()
 			return nil
 		},
+		ProbeReady: func() bool { return !h.notReady.Load() },
 	})
 	ts := httptest.NewServer(srv.routes())
 	t.Cleanup(ts.Close)
@@ -421,6 +425,17 @@ func TestSNMPTestRefusesExcludedAddress(t *testing.T) {
 	_, out := h.do(testToken, "POST", "/api/v1/test/snmp", map[string]any{"ip": exIPa, "community": "public"})
 	if !strings.Contains(out, "excluded") {
 		t.Errorf("SNMP test against an excluded address: %s", out)
+	}
+}
+
+// Before the controller's honeypot list has been read, the SNMP test sends
+// nothing: the address could be a honeypot that is not excluded yet.
+func TestSNMPTestWaitsForTheHoneypotSync(t *testing.T) {
+	h := newExclusionHarness(t)
+	h.notReady.Store(true)
+	_, out := h.do(testToken, "POST", "/api/v1/test/snmp", map[string]any{"ip": exIPb, "community": "public"})
+	if !strings.Contains(out, "honeypot list") {
+		t.Errorf("SNMP test before the first honeypot sync: %s", out)
 	}
 }
 

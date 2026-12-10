@@ -16,6 +16,7 @@ package naming
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Vendor returns a company name with its trailing legal-form suffixes
@@ -23,29 +24,52 @@ import (
 // "Example Electronics Co.,Ltd" becomes "Example Electronics". Suffixes are
 // removed only from the end, one at a time, so "Co., Ltd." goes in two steps,
 // and never down to nothing: a name that is only a suffix is returned as
-// given. Punctuation left dangling by a removal (a trailing comma or period)
-// goes with it. Anything that is not a suffix, including a parenthesized
-// jurisdiction such as "(Example Region)", is kept.
+// given. Separators and connectors left dangling by a removal (a trailing
+// comma, "&" or "-") go with it, so the German "Example GmbH & Co. KG" loses
+// "KG", "Co." and the "&" between them as a unit, and then "GmbH". Anything
+// that is not a suffix, including a parenthesized jurisdiction such as
+// "(Example Region)" or an "&" inside a name ("Example & Example"), is kept.
+// Any Unicode space, including a non-breaking one, separates words.
 func Vendor(name string) string {
-	s := strings.TrimSpace(name)
+	s := strings.TrimFunc(name, unicode.IsSpace)
 	if onlySuffixes(s) {
 		return s
 	}
-	s = strings.TrimRight(s, " \t,")
+	s = trimDangling(s)
 	for {
 		head, tail := lastWord(s)
 		if head == "" || !legalSuffix[suffixKey(tail)] {
 			return s
 		}
-		s = strings.TrimRight(head, " \t,")
+		s = trimDangling(head)
 	}
 }
 
-// onlySuffixes reports whether every word of s is a legal suffix (or s has no
-// words), in which case there is no name left to show without them.
+// isSep reports whether r separates words in a company name.
+func isSep(r rune) bool { return unicode.IsSpace(r) || r == ',' }
+
+// connector is a word that joins a name to a legal form ("GmbH & Co. KG") and
+// means nothing once the form is gone.
+func connector(w string) bool { return w == "&" || w == "-" }
+
+// trimDangling removes trailing separators and connector words.
+func trimDangling(s string) string {
+	for {
+		s = strings.TrimRightFunc(s, isSep)
+		head, tail := lastWord(s)
+		if head == "" || !connector(tail) {
+			return s
+		}
+		s = head
+	}
+}
+
+// onlySuffixes reports whether every word of s is a legal suffix or a
+// connector (or s has no words), in which case there is no name left to show
+// without them.
 func onlySuffixes(s string) bool {
-	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' || r == ',' }) {
-		if !legalSuffix[suffixKey(w)] {
+	for _, w := range strings.FieldsFunc(s, isSep) {
+		if !legalSuffix[suffixKey(w)] && !connector(w) {
 			return false
 		}
 	}
@@ -55,11 +79,12 @@ func onlySuffixes(s string) bool {
 // lastWord splits s before its final word, where words are separated by
 // spaces or commas. "Example Co.,Ltd" splits as ("Example Co.,", "Ltd").
 func lastWord(s string) (head, tail string) {
-	i := strings.LastIndexAny(s, " \t,")
+	i := strings.LastIndexFunc(s, isSep)
 	if i < 0 {
 		return "", s
 	}
-	return s[:i+1], s[i+1:]
+	_, size := utf8.DecodeRuneInString(s[i:])
+	return s[:i+size], s[i+size:]
 }
 
 // suffixKey folds a word for the suffix lookup: lower case, periods dropped.

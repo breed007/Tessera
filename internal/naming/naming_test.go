@@ -22,6 +22,19 @@ func TestVendor(t *testing.T) {
 		{"  Example AB  ", "Example"},
 		{"Example Holdings S.A.", "Example Holdings"},
 		{"Example A/S", "Example"},
+		// A legal form joined by "&" goes as a unit; no connector is left
+		// dangling.
+		{"Example GmbH & Co. KG", "Example"},
+		{"Example & Co.", "Example"},
+		{"Example & Co. Ltd", "Example"},
+		{"Example Group - Ltd", "Example Group"},
+		{"Example & Example", "Example & Example"},
+		{"Example & Example Inc.", "Example & Example"},
+		{"& Co.", "& Co."},
+		// Non-breaking and other Unicode spaces separate words.
+		{"Example Networks, Inc.", "Example Networks"},
+		{"Example GmbH", "Example"},
+		{"Example Electronics Co., Ltd. ", "Example Electronics"},
 		// Not suffixes: kept.
 		{"Example Corporate", "Example Corporate"},
 		{"Example Solutions", "Example Solutions"},
@@ -63,6 +76,14 @@ func TestIsComponent(t *testing.T) {
 		"EspressoMaker 3000",        // a maker's name must match as a whole word
 		"Qualcomm Reference Phone",  // only "Qualcomm Atheros" is listed
 		"Generic WiFi Device",
+		// Left out of the table on purpose: makers that also sell finished
+		// devices under their own name, and names that are ordinary words or
+		// another company's.
+		"Sierra Wireless AirLink Router",
+		"Texas Instruments TI-84 Plus",
+		"Microchip Implant Reader",
+		"Murata Printer",
+		"Lite-On Keyboard",
 	} {
 		if IsComponent(m) {
 			t.Errorf("IsComponent(%q) = true, want false", m)

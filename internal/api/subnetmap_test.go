@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	mapNet   = "192.0.2.0/24"
-	mapDecoy = "192.0.2.77"
+	mapNet    = "192.0.2.0/24"
+	mapDecoy  = "192.0.2.77"
+	mapOldMAC = "00:00:5e:00:53:30"
+	mapOldIP  = "192.0.2.30"
 )
 
 // newMapHarness is the exclusion harness (two hosts on 192.0.2.0/24, an
@@ -39,6 +41,12 @@ func newMapHarness(t *testing.T) *exclusionHarness {
 	rec(observation.SourceUniFi, observation.SubjectIPv4, mapDecoy, observation.AttrDeviceClass, deviceclass.Decoy, 95)
 	rec(observation.SourceUniFi, observation.SubjectIPv4, mapDecoy, observation.AttrModel, "Gateway honeypot", 90)
 	rec(observation.SourceUniFi, observation.SubjectIPv4, mapDecoy, observation.AttrLiveness, "up", 90)
+	// A device that has been on the network for a month, never marked
+	// expected: in use, but not new.
+	rec(observation.SourcePassiveARP, observation.SubjectMAC, mapOldMAC, observation.AttrIPBinding, mapOldIP, 95)
+	if _, err := sink.Record(ctx, observation.SourcePassiveARP, observation.SubjectMAC, mapOldMAC, observation.AttrIPBinding, mapOldIP, 95, observation.At(t0.Add(-30*24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.st.AddExclusion(ctx, entity.Exclusion{Target: mapDecoy, Kind: entity.TargetIP,
 		Reach: entity.ReachNoProbe, Origin: entity.OriginController, CreatedAt: t0, CreatedBy: "controller:unifi"}); err != nil {
 		t.Fatal(err)
@@ -134,6 +142,9 @@ func TestSubnetMapOneBed(t *testing.T) {
 	if b := entryAt(m, exIPb); b.Family != "unknown" || slices.Contains(b.Flags, "conflict") {
 		t.Errorf("host b = %+v", b)
 	}
+	if old := entryAt(m, mapOldIP); old.State != "active" || slices.Contains(old.Flags, "new") {
+		t.Errorf("a device first seen a month ago = %+v, want in use and not new", old)
+	}
 
 	d := entryAt(m, mapDecoy)
 	if d.Family != "decoy" || !slices.Equal(d.Flags, []string{"no-probe", "decoy"}) {
@@ -149,7 +160,7 @@ func TestSubnetMapOneBed(t *testing.T) {
 	}
 
 	c := m.Counts
-	if c.Usable != 254 || c.InUse != 3 || c.Free != 251 || c.Conflicts != 1 || c.KeptOut != 1 {
+	if c.Usable != 254 || c.InUse != 4 || c.Free != 250 || c.Conflicts != 1 || c.KeptOut != 1 || c.New != 2 {
 		t.Errorf("counts = %+v", c)
 	}
 }

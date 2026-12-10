@@ -2402,7 +2402,7 @@ function selectionNotes(e) {
   else if (f.has("no-probe")) notes.push(`<p class="note">Kept out of probing: Tessera sends nothing to this address.</p>`);
   if (f.has("no-alert") && !f.has("decoy")) notes.push(`<p class="note">No alerts: Tessera records this device but never alerts on it.</p>`);
   if (f.has("hidden")) notes.push(`<p class="note">Hidden from lists and exports.</p>`);
-  if (f.has("new")) notes.push(`<p class="note">New: not yet marked as expected.</p>`);
+  if (f.has("new")) notes.push(`<p class="note">New: first seen in the last seven days and not yet marked as expected.</p>`);
   return notes;
 }
 
@@ -2419,7 +2419,7 @@ function renderSelection() {
     : !e.family ? "Hidden device"
     : e.name || (e.family === "unknown" ? "Not yet identified" : "Unnamed device");
   const what = inUse && e.family
-    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span>${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class ? ", " + esc(e.device_class) : ""}</p>`
+    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span>${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class && e.device_class.toLowerCase() !== MOS.FAMILY_LABEL[e.family].toLowerCase() ? ", " + esc(e.device_class) : ""}</p>`
     : "";
   const row = (k, v) => (v ? `<tr><th scope="row">${k}</th><td><span class="val">${esc(v)}</span></td></tr>` : "");
   const claims = inUse && e.family

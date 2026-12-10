@@ -28,6 +28,12 @@ const (
 	mapFlagConflict = "conflict"
 	mapFlagNew      = "new"
 	mapFlagDecoy    = "decoy"
+
+	// mapNewWithin is how recently a device must have first appeared to be
+	// marked new. "Not yet marked expected" alone marks nearly every device
+	// on an install whose operator never reviews, and a mark on every tile
+	// says nothing (design §3: a white rim means new).
+	mapNewWithin = 7 * 24 * time.Hour
 )
 
 // MapEntry is one address. Free addresses carry only ip, state and, if an
@@ -165,6 +171,7 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	now := time.Now()
 	size := 1 << (32 - prefix.Bits())
 	first := prefix.Addr()
 	last := addrAdd(first, size-1)
@@ -227,7 +234,7 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		// A decoy is never "new": it is not a device anyone reviews.
 		if e.Family == string(deviceclass.FamilyDecoy) {
 			e.Flags = append(e.Flags, mapFlagDecoy)
-		} else if h != nil && !h.IsExpected && !h.Ignored {
+		} else if h != nil && !h.IsExpected && !h.Ignored && now.Sub(h.FirstSeen) < mapNewWithin {
 			e.Flags = append(e.Flags, mapFlagNew)
 		}
 		return e

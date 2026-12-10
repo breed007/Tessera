@@ -63,12 +63,15 @@ func parseHoneypots(sections []settingIPSDTO) ([]Honeypot, bool) {
 	found := false
 	seen := map[netip.Addr]bool{}
 	for _, s := range sections {
-		if s.Key != "ips" {
+		// Only an explicit list counts as an answer. An ips section without
+		// the honeypot key, or with null, says nothing about honeypots, and
+		// reading it as "none" would lift every controller exclusion.
+		if s.Key != "ips" || s.Honeypot == nil {
 			continue
 		}
 		found = true
 		enabled := s.HoneypotEnabled == nil || *s.HoneypotEnabled
-		for _, h := range s.Honeypot {
+		for _, h := range *s.Honeypot {
 			a, err := netip.ParseAddr(strings.TrimSpace(h.IPAddress))
 			if err != nil {
 				continue

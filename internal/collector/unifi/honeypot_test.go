@@ -36,20 +36,39 @@ func TestParseHoneypots(t *testing.T) {
 		t.Fatalf("got %+v", hps)
 	}
 
-	// No ips section at all is "unknown", not "none".
-	if _, found := parseHoneypots([]settingIPSDTO{{Key: "mgmt"}}); found {
-		t.Error("a response without the ips section read as an empty honeypot list")
+}
+
+// Only an explicit list is an answer. A missing ips section, or an ips
+// section whose honeypot key is missing or null, is "unknown" and must keep
+// the stored exclusions; only an explicit empty list means "none".
+func TestOnlyAnExplicitListIsAnAnswer(t *testing.T) {
+	cases := map[string]struct {
+		body  string
+		found bool
+	}{
+		"no ips section":       {`{"data":[{"key":"mgmt"}]}`, false},
+		"honeypot key missing": {`{"data":[{"key":"ips","honeypot_enabled":true}]}`, false},
+		"honeypot null":        {`{"data":[{"key":"ips","honeypot_enabled":true,"honeypot":null}]}`, false},
+		"explicit empty list":  {`{"data":[{"key":"ips","honeypot_enabled":true,"honeypot":[]}]}`, true},
 	}
-	// An ips section with no entries is a real "none".
-	if hps, found := parseHoneypots([]settingIPSDTO{{Key: "ips"}}); !found || len(hps) != 0 {
-		t.Errorf("an empty honeypot list: found=%v hps=%v", found, hps)
+	for name, tc := range cases {
+		var sections []settingIPSDTO
+		if err := decodeData([]byte(tc.body), &sections); err != nil {
+			t.Fatal(err)
+		}
+		hps, found := parseHoneypots(sections)
+		if found != tc.found || len(hps) != 0 {
+			t.Errorf("%s: found=%v hps=%v, want found=%v", name, found, hps, tc.found)
+		}
 	}
 }
 
 func TestDisabledHoneypotIsExcludedButNotShown(t *testing.T) {
-	off := false
-	hps, _ := parseHoneypots([]settingIPSDTO{{Key: "ips", HoneypotEnabled: &off,
-		Honeypot: []honeypotDTO{{IPAddress: "192.0.2.78"}}}})
+	var sections []settingIPSDTO
+	if err := decodeData([]byte(`{"data":[{"key":"ips","honeypot_enabled":false,"honeypot":[{"ip_address":"192.0.2.78"}]}]}`), &sections); err != nil {
+		t.Fatal(err)
+	}
+	hps, _ := parseHoneypots(sections)
 	if len(hps) != 1 || hps[0].Enabled {
 		t.Fatalf("a disabled honeypot must still be returned for exclusion: %+v", hps)
 	}

@@ -100,9 +100,11 @@ type uplinkDTO struct {
 // network_id is the _id of a rest/networkconf object, and the address lies
 // inside that network's ip_subnet. The honeypot address is not in stat/sta.
 type settingIPSDTO struct {
-	Key             string        `json:"key"`
-	HoneypotEnabled *bool         `json:"honeypot_enabled"`
-	Honeypot        []honeypotDTO `json:"honeypot"`
+	Key             string `json:"key"`
+	HoneypotEnabled *bool  `json:"honeypot_enabled"`
+	// A pointer so a missing or null key (unknown) is told apart from an
+	// explicit empty list (no honeypots).
+	Honeypot *[]honeypotDTO `json:"honeypot"`
 }
 
 type honeypotDTO struct {

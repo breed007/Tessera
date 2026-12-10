@@ -63,4 +63,35 @@ func TestDeviceIDValidation(t *testing.T) {
 	if host.Validate() == nil {
 		t.Error("a host subject that names no identifier entered the log")
 	}
+	mark := base
+	mark.Source, mark.SubjectType, mark.Subject = SourceReconcile, SubjectHost, base.Value
+	mark.Attribute, mark.Value = AttrDeviceIDShared, "true"
+	if err := mark.Validate(); err != nil {
+		t.Errorf("the reconciler's shared mark refused: %v", err)
+	}
+	forged := mark
+	forged.Source = SourceManual
+	if forged.Validate() == nil {
+		t.Error("a shared mark from another source entered the log")
+	}
+}
+
+// The nil UUID and other placeholders name no device: firmware that ships
+// one gives every unit the same value.
+func TestPlaceholderUDNsRefused(t *testing.T) {
+	for _, in := range []string{
+		"uuid:00000000-0000-0000-0000-000000000000",
+		"uuid:ffffffff-ffff-ffff-ffff-ffffffffffff",
+		"uuid:11111111-1111-1111-1111-111111111111",
+	} {
+		if got, ok := UDNID(in); ok {
+			t.Errorf("UDNID(%q) = %q, want refused", in, got)
+		}
+	}
+	if _, err := NormalizeDeviceID("udn:00000000-0000-0000-0000-000000000000"); err == nil {
+		t.Error("the nil UUID normalized as a device id")
+	}
+	if _, ok := HAPID("00:00:00:00:00:00"); ok {
+		t.Error("an all-zero HomeKit id accepted")
+	}
 }

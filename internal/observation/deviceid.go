@@ -176,6 +176,7 @@ func TLSFingerprintID(der []byte) string {
 // normalizeUUID accepts the RFC 4122 textual form (8-4-4-4-12 hex digits) in
 // either case and returns it in lowercase. UPnP Device Architecture 1.1
 // requires this form; a device that publishes something else gets no udn: key.
+// A placeholder (see placeholder) is refused too.
 func normalizeUUID(v string) (string, bool) {
 	v = strings.ToLower(v)
 	if len(v) != 36 {
@@ -193,7 +194,28 @@ func normalizeUUID(v string) (string, bool) {
 			}
 		}
 	}
+	if placeholder(v) {
+		return "", false
+	}
 	return v, true
+}
+
+// placeholder reports whether every hex digit of v is the same, as in the nil
+// UUID (RFC 4122 §4.1.7), all ones, or an all-zero id. Firmware that ships
+// such a value gives every unit the same one, so it names no device.
+func placeholder(v string) bool {
+	var first rune
+	for _, c := range v {
+		if !isHex(c) {
+			continue
+		}
+		if first == 0 {
+			first = c
+		} else if c != first {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeHAPID accepts the HAP Device ID format, six colon-separated pairs
@@ -211,6 +233,9 @@ func normalizeHAPID(v string) (string, bool) {
 		} else if !isHex(c) {
 			return "", false
 		}
+	}
+	if placeholder(v) {
+		return "", false
 	}
 	return v, true
 }

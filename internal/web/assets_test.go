@@ -112,6 +112,11 @@ func TestStateMarksDoNotDependOnColor(t *testing.T) {
 		{".tile.excluded", "var(--mortar)", "kept out is a mortar stripe through the tile"},
 		{".tile.reserved", "transparent", "reserved is an outline with no fill"},
 		{".tile.new", "var(--fresh-keyline)", "new is a double rim"},
+		{".tile.free.excluded", "var(--ink-3)", "a free address kept out is a line through the bare bed"},
+		{".tile.decoy", "var(--ink-3)", "a decoy has an outlined edge and no glaze"},
+		{".tile.decoy::after", "border-radius: 50%", "a decoy carries a ring at its center"},
+		{".tile.netedge::after", "content: none", "network and broadcast are empty sockets, not free pin-pricks"},
+		{".tile:focus-visible", "outline-offset: 4px", "focus sits outside the selection ring, so a tile can show both"},
 	} {
 		if !strings.Contains(cssRule(t, css, c.sel), c.want) {
 			t.Errorf("%s no longer contains %s: %s", c.sel, c.want, c.why)
@@ -136,20 +141,32 @@ func TestFocusIsNeverHidden(t *testing.T) {
 }
 
 // TestCinnabarOnlyMarksConflictsAndFindings pins design-2.0 §4 and §8 for the
-// 2.0 components: cinnabar appears in the conflict chip and the finding
-// marker and nowhere else. (style.css still uses it for 1.x errors and
-// destructive actions; those are listed as U1 deferrals and go with U2/U7.)
+// 2.0 components and the shell: cinnabar appears in the conflict chip and the
+// finding marker and nowhere else. (style.css still uses it for 1.x errors,
+// destructive actions and severity; those are U1 deferrals that go with the
+// screens U5-U7 redesign. U2 took the "new" pill off it.)
 func TestCinnabarOnlyMarksConflictsAndFindings(t *testing.T) {
-	b, err := assets.ReadFile("assets/components.css")
+	allowed := map[string]bool{".tile.conflict::before": true, ".finding": true}
+	for _, path := range []string{"assets/components.css", "assets/shell.css"} {
+		b, err := assets.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		css := cssComment.ReplaceAllString(string(b), "")
+		for _, blk := range cssBlock.FindAllStringSubmatch(css, -1) {
+			sel := strings.Join(strings.Fields(blk[1]), " ")
+			if strings.Contains(blk[2], "var(--risk") && !allowed[sel] {
+				t.Errorf("%s: %s uses cinnabar; it is reserved for conflicts and findings", path, sel)
+			}
+		}
+	}
+	// The 1.x "new" pill sits beside every device in All devices; it was
+	// the deferral U2 owns.
+	b, err := assets.ReadFile("assets/style.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{".tile.conflict::before": true, ".finding": true}
-	css := cssComment.ReplaceAllString(string(b), "")
-	for _, blk := range cssBlock.FindAllStringSubmatch(css, -1) {
-		sel := strings.Join(strings.Fields(blk[1]), " ")
-		if strings.Contains(blk[2], "var(--risk") && !allowed[sel] {
-			t.Errorf("%s uses cinnabar; it is reserved for conflicts and findings", sel)
-		}
+	if strings.Contains(cssRule(t, string(b), ".pill.no"), "var(--risk") {
+		t.Error(".pill.no (the new pill) uses cinnabar")
 	}
 }

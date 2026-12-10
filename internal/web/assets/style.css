@@ -44,7 +44,7 @@ tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .mono { font-size: var(--fs-small); color: var(--ink); }
 .pill { display: inline-block; padding: 0 8px; border-radius: 3px; font-size: var(--fs-small); border: 1px solid var(--rule); }
 .pill.yes { color: var(--ink); border-color: var(--ink-3); }
-.pill.no { color: var(--risk-text); border-color: var(--risk); }
+.pill.no { color: var(--ink); border: 2px solid var(--ink); font-weight: var(--w-strong); } /* "new": a heavier ink edge, not cinnabar (design §4) */
 .pill.excl { color: var(--ink-2); border-color: var(--t-unknown); margin-left: 6px; cursor: help; } /* stone: unglazed, left alone */
 .conf { color: var(--ink-2); }
 

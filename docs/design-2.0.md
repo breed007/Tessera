@@ -71,6 +71,20 @@ is not part of 2.0 (plan §8).
   "Not yet marked expected" alone put the rim on nearly every tile of a
   network whose operator has never reviewed it, and a mark on every tile says
   nothing.
+- **The chip** means sources disagree about what the device is: its class,
+  model or vendor, or its operating system when both sides identify it
+  directly. An operating system guessed from an open port, a TCP fingerprint
+  or inference does not chip a tile when a stronger source says otherwise, and
+  neither does a disagreement about the name. On a real network names
+  disagreed on nearly every device, and a chip on every tile says nothing.
+  Every open disagreement still shows in the device page, the rail's "Sources
+  disagree" count and the list's filter. There is no numeric threshold.
+- **Phone width:** tiles stay at the 24 px touch target rather than shrinking,
+  so a row of sixteen is wider than the screen. The bed scrolls sideways under
+  row labels that stay in place, with a line of text saying so, and moving
+  focus scrolls it too. Splitting the /24 into eight columns of thirty-two
+  rows was the other choice; it was rejected because it breaks the one fact
+  the floor teaches, that a row is sixteen addresses from .x0 to .xF.
 - **Decoy:** a bare tile with an outlined edge and a ring at its center, plus
   the cut, since a decoy is always kept out of probing. It is not glazed: a
   honeypot is not a device of any family.
@@ -206,8 +220,8 @@ at sunset.
 - **Center: the floor.** The selected network as a mosaic, with list and changes
   as alternate views of the same network. Left-aligned throughout.
 - **Right: the ledger.** The selected device. Under 1100 px it moves below the
-  floor; at phone width the rail becomes a row of thumbnails and tiles shrink to
-  17 px.
+  floor; at phone width the rail becomes a row of thumbnails and the bed
+  scrolls sideways at the 24 px touch target (see "As built in U2" above).
 - **Until U3 builds the ledger,** the right column describes the selected
   address and opens the 1.x device page. Until U5 and U6 build their screens,
   the rail also links the 1.x screens (All devices, topology, switch ports,

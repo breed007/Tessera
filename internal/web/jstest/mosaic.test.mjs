@@ -13,7 +13,7 @@ vm.runInNewContext(SRC, ctx);
 const M = ctx.TesseraMosaic;
 
 const bed = () => Array.from({ length: 256 }, (_, i) => ({ ip: `192.0.2.${i}`, state: i === 0 ? "network" : i === 255 ? "broadcast" : "free" }));
-const nas = { ip: "192.0.2.12", state: "active", family: "compute", name: "Basement NAS", device_class: "NAS", flags: ["conflict"], mac: "00:00:5e:00:53:12" };
+const nas = { ip: "192.0.2.12", state: "active", family: "compute", name: "Basement NAS", device_class: "NAS", flags: ["conflict", "identity-conflict"], mac: "00:00:5e:00:53:12" };
 
 test("every state has its own tile class", () => {
   assert.equal(M.tileClass({ ip: "192.0.2.0", state: "network" }), "tile free netedge");
@@ -22,13 +22,17 @@ test("every state has its own tile class", () => {
   assert.equal(M.tileClass({ ip: "192.0.2.9", state: "stale", family: "media", flags: ["new"] }), "tile f-media stale new");
   assert.equal(M.tileClass({ ip: "192.0.2.9", state: "reserved" }), "tile f-unknown reserved");
   assert.equal(M.tileClass(nas), "tile f-compute conflict");
+  // Sources that disagree only about the name do not chip the tile.
+  assert.equal(M.tileClass({ ip: "192.0.2.13", state: "active", family: "compute", flags: ["conflict"] }), "tile f-compute");
   assert.equal(M.tileClass({ ip: "192.0.2.77", state: "active", family: "decoy", flags: ["no-probe", "decoy"] }), "tile f-decoy decoy excluded");
   // A hidden device: no family comes back, so it is an unglazed cut tile.
   assert.equal(M.tileClass({ ip: "192.0.2.20", state: "active", flags: ["hidden", "no-probe", "no-alert"] }), "tile f-unknown excluded");
 });
 
 test("a tile's label says address, name, family, state and marks", () => {
-  assert.equal(M.tileLabel(nas), "192.0.2.12, Basement NAS, servers, VMs and storage, in use, sources disagree");
+  assert.equal(M.tileLabel(nas), "192.0.2.12, Basement NAS, servers, VMs and storage, in use, sources disagree about what it is");
+  assert.equal(M.tileLabel({ ip: "192.0.2.13", state: "active", family: "compute", name: "Spare", flags: ["conflict"] }),
+    "192.0.2.13, Spare, servers, VMs and storage, in use, sources disagree");
   assert.equal(M.tileLabel({ ip: "192.0.2.9", state: "free" }), "192.0.2.9, free");
   assert.equal(M.tileLabel({ ip: "192.0.2.9", state: "free", flags: ["no-probe"] }), "192.0.2.9, free, kept out of probing");
   assert.equal(M.tileLabel({ ip: "192.0.2.0", state: "network" }), "192.0.2.0, network address");
@@ -109,6 +113,19 @@ test("the list filters by show, family and words, and sorts with empties last", 
   assert.deepEqual(ips(M.sortEntries(used, "ip", -1)), ["192.0.2.77", "192.0.2.30", "192.0.2.12"]);
   assert.deepEqual(ips(M.sortEntries(used, "state", 1)), ["192.0.2.12", "192.0.2.77", "192.0.2.30"]);
   assert.ok(M.ipNum("192.0.2.10") < M.ipNum("192.0.2.9") === false, "addresses sort as numbers");
+});
+
+test("sorting by family puts infrastructure first ascending and last descending", () => {
+  const xs = [
+    { ip: "192.0.2.3", state: "active", family: "compute" },
+    { ip: "192.0.2.4", state: "active", flags: ["hidden", "no-probe", "no-alert"] },
+    { ip: "192.0.2.1", state: "active", family: "infra" },
+    { ip: "192.0.2.5", state: "active", family: "unknown" },
+  ];
+  const ips = (ys) => ys.map((e) => e.ip);
+  assert.deepEqual(ips(M.sortEntries(xs, "family", 1)), ["192.0.2.1", "192.0.2.3", "192.0.2.5", "192.0.2.4"]);
+  assert.deepEqual(ips(M.sortEntries(xs, "family", -1)), ["192.0.2.5", "192.0.2.3", "192.0.2.1", "192.0.2.4"],
+    "a hidden device has no family and stays last");
 });
 
 test("a rail thumbnail draws a /24's tiles and a wider network's beds", () => {

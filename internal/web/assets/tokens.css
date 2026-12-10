@@ -179,7 +179,7 @@
   --stack: 8px;
 }
 @media (max-width: 720px) {
-  :root { --tile: 17px; --joint: 2px; }
+  :root { --tile: 24px; --joint: 2px; } /* 24 px is the touch target; the bed scrolls (shell.css) */
 }
 
 /* ── base ──────────────────────────────────────────────────────────────────── */

@@ -39,11 +39,12 @@
     decoy: "decoy",
     "no-probe": "kept out of probing",
     conflict: "sources disagree",
+    "identity-conflict": "sources disagree about what it is",
     new: "new",
     "no-alert": "no alerts",
     hidden: "hidden device",
   };
-  const FLAG_ORDER = ["decoy", "no-probe", "conflict", "new", "no-alert", "hidden"];
+  const FLAG_ORDER = ["decoy", "no-probe", "identity-conflict", "conflict", "new", "no-alert", "hidden"];
 
   const has = (e, f) => (e.flags || []).includes(f);
   const inUse = (e) => e.state === "active" || e.state === "stale" || e.state === "reserved";
@@ -60,13 +61,17 @@
     if (e.state === "stale") c.push("stale");
     if (e.state === "reserved") c.push("reserved");
     if (has(e, "no-probe")) c.push("excluded");
-    if (has(e, "conflict")) c.push("conflict");
+    // The chipped corner is for disagreements about what the device is; a
+    // disagreement about its name is in the list and the selection only.
+    if (has(e, "identity-conflict")) c.push("conflict");
     if (has(e, "new")) c.push("new");
     return c.join(" ");
   }
 
   function flagWords(e) {
-    return FLAG_ORDER.filter((f) => has(e, f)).map((f) => FLAG_LABEL[f]);
+    return FLAG_ORDER.filter((f) => has(e, f))
+      .filter((f) => !(f === "conflict" && has(e, "identity-conflict")))
+      .map((f) => FLAG_LABEL[f]);
   }
 
   // tileLabel is what a screen reader hears on a tile: address, name, family,
@@ -205,18 +210,21 @@
     ip: (e) => ipNum(e.ip),
     name: (e) => (e.name || "").toLowerCase(),
     kind: (e) => (e.device_class || "").toLowerCase(),
-    family: (e) => FAMILIES.findIndex(([k]) => k === e.family),
+    family: (e) => {
+      const i = FAMILIES.findIndex(([k]) => k === e.family);
+      return i < 0 ? null : i;
+    },
     state: (e) => STATE_RANK[e.state] ?? 9,
     vendor: (e) => (e.vendor || "").toLowerCase(),
     mac: (e) => (e.mac || "").toLowerCase(),
-    seen: (e) => (e.last_seen ? Date.parse(e.last_seen) : 0),
+    seen: (e) => (e.last_seen ? Date.parse(e.last_seen) : null),
   };
 
   // sortEntries orders by one column. Empty values go last in either
   // direction, and the address breaks ties, so the order is stable.
   function sortEntries(entries, key, dir) {
     const k = SORT_KEY[key] || SORT_KEY.ip;
-    const empty = (v) => v === "" || v === 0 || v === -1;
+    const empty = (v) => v === "" || v === null;
     return entries.slice().sort((a, b) => {
       const va = k(a), vb = k(b);
       if (key !== "ip" && key !== "state") {

@@ -16,7 +16,7 @@
 </head>
 <body>
   <header class="top">
-    <h1 class="mark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><rect class="m-infra" x="1" y="1" width="11" height="11" rx="2"/><rect class="m-compute" x="14" y="1" width="11" height="11" rx="2"/><rect class="m-personal" x="1" y="14" width="11" height="11" rx="2"/><rect class="m-empty" x="15" y="15" width="9" height="9" rx="1"/></svg>Tessera</h1>
+    <p class="mark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><rect class="m-infra" x="1" y="1" width="11" height="11" rx="2"/><rect class="m-compute" x="14" y="1" width="11" height="11" rx="2"/><rect class="m-personal" x="1" y="14" width="11" height="11" rx="2"/><rect class="m-empty" x="15" y="15" width="9" height="9" rx="1"/></svg>Tessera</p>
     <button type="button" id="nav-search" class="top-search" aria-keyshortcuts="Meta+K Control+K /"></button>
     <div id="appearance-switch"></div>
     <div id="userbar" class="userbar"></div>
@@ -90,7 +90,7 @@
       </div>
     </div>
 
-    <div id="view-devices" class="view hidden">
+    <div id="view-devices" class="view hidden"><h1 class="sr-only">Devices</h1>
       <section id="trends-section" class="panel hidden">
         <h2>Trends</h2>
         <div id="trends-body"></div>
@@ -126,9 +126,9 @@
       </section>
     </div>
 
-    <div id="view-topology" class="view hidden"><section class="panel"><div id="topology-body"></div></section></div>
+    <div id="view-topology" class="view hidden"><h1 class="sr-only">Topology</h1><section class="panel"><div id="topology-body"></div></section></div>
 
-    <div id="view-observations" class="view hidden">
+    <div id="view-observations" class="view hidden"><h1 class="sr-only">Observations</h1>
       <section class="panel">
         <h2>Observations <span id="obs-total" class="badge"></span></h2>
         <div class="obs-filters">
@@ -144,15 +144,15 @@
       </section>
     </div>
 
-    <div id="view-ports" class="view hidden"><section class="panel"><div id="ports-body"></div></section></div>
+    <div id="view-ports" class="view hidden"><h1 class="sr-only">Switch ports</h1><section class="panel"><div id="ports-body"></div></section></div>
 
-    <div id="view-security" class="view hidden"><section class="panel"><div id="security-body"></div></section></div>
+    <div id="view-security" class="view hidden"><h1 class="sr-only">Security</h1><section class="panel"><div id="security-body"></div></section></div>
 
-    <div id="view-activity" class="view hidden"><section class="panel"><div id="activity-body"></div></section></div>
+    <div id="view-activity" class="view hidden"><h1 class="sr-only">Activity</h1><section class="panel"><div id="activity-body"></div></section></div>
 
-    <div id="view-system" class="view hidden"><section class="panel"><div id="system-body"></div></section></div>
+    <div id="view-system" class="view hidden"><h1 class="sr-only">System</h1><section class="panel"><div id="system-body"></div></section></div>
 
-    <div id="view-settings" class="view hidden"><section class="panel"><div id="settings-body"></div></section></div>
+    <div id="view-settings" class="view hidden"><h1 class="sr-only">Settings</h1><section class="panel"><div id="settings-body"></div></section></div>
 
     <div id="view-design" class="view hidden"></div>
   </main>
@@ -160,8 +160,8 @@
 
   <footer id="footer"></footer>
 
-  <aside id="detail" class="detail hidden">
-    <button id="detail-close" class="close">&times;</button>
+  <aside id="detail" class="detail hidden" role="dialog" aria-modal="true" aria-label="Details">
+    <button id="detail-close" class="close" type="button" aria-label="Close">&times;</button>
     <div id="detail-body"></div>
   </aside>
   <div id="overlay" class="overlay hidden"></div>

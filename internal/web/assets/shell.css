@@ -171,4 +171,11 @@ header.top .userbar .role { color: var(--ink-2); }
   .thumb { width: 32px; height: 32px; gap: 0; }
   .shell > main { padding: 16px; }
   .floor-head h1 { font-size: var(--fs-title); }
+  /* Tiles keep the 24 px touch target (tokens.css), so a row of 16 runs past
+     the screen: the bed scrolls sideways under row labels that stay put, and
+     the tile cut off at the edge plus the hint say there is more. */
+  .board { width: auto; }
+  .bed-labels { position: sticky; left: 0; z-index: 1; background: var(--bed); padding-right: 6px; }
+  .floor .scroll-hint { display: block; }
 }
+.scroll-hint { display: none; margin: 6px 0 0; font-size: var(--fs-small); color: var(--ink-2); }

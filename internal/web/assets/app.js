@@ -132,7 +132,9 @@ async function refresh() {
   }
   renderRailCounts(summary); renderHosts(hosts); renderDevices(hosts, summary.open_conflicts);
   renderTrends();
+  // The rail lists networks on every screen, not only the network floor.
   if (currentView === "network") refreshNetwork();
+  else loadRail().catch(() => { if (!net.subnets.length) renderRail(); });
   paletteSubnets = null; // re-fetch subnets/services on next palette open
 }
 
@@ -2212,7 +2214,10 @@ function renderMosaic() {
   if (net.focus < 0 || net.focus >= entries.length) {
     net.focus = sel >= 0 ? sel : Math.max(0, entries.findIndex((e) => MOS.inUse(e)));
   }
-  $("floor-body").innerHTML = MOS.bedHTML(entries, { focus: net.focus, selected: net.selected, multiBed: m.beds > 1, label: gridLabel(m) });
+  // At phone width a full row of touch-sized tiles is wider than the screen;
+  // the hint shows only there (shell.css), and focus scrolls the bed itself.
+  $("floor-body").innerHTML = MOS.bedHTML(entries, { focus: net.focus, selected: net.selected, multiBed: m.beds > 1, label: gridLabel(m) }) +
+    `<p class="scroll-hint" aria-hidden="true">Scroll sideways for the rest of each row.</p>`;
   const grid = $("floor-body").querySelector(".bed");
   const cols = Math.min(16, entries.length || 16);
   grid.addEventListener("keydown", (ev) => {
@@ -2299,8 +2304,11 @@ const LEGEND_STATES = [
   ["tile f-compute stale", "Not seen lately"],
   ["tile f-compute reserved", "Reserved"],
   ["tile free", "Free"],
+  ["tile free excluded", "Free, kept out of probing"],
+  ["tile free netedge", "Network and broadcast"],
   ["tile f-things excluded", "Kept out of probing"],
-  ["tile f-infra conflict", "Sources disagree"],
+  ["tile f-unknown excluded", "Hidden device"],
+  ["tile f-infra conflict", "Sources disagree about what it is"],
   ["tile f-personal new", "New"],
   ["tile f-decoy decoy excluded", "Decoy"],
 ];
@@ -2397,7 +2405,8 @@ function selectionNotes(e) {
     return notes;
   }
   const f = new Set(e.flags || []);
-  if (f.has("conflict")) notes.push(`<p class="finding"><b>Sources disagree</b>Two sources give different answers about this device. Open it to see both.</p>`);
+  if (f.has("identity-conflict")) notes.push(`<p class="finding"><b>Sources disagree about what it is</b>Two sources give different answers about its kind, model, vendor or operating system. Open it to see both.</p>`);
+  else if (f.has("conflict")) notes.push(`<p class="note">Sources disagree about a detail of this device, such as its name. Open it to see both answers.</p>`);
   if (f.has("decoy")) notes.push(`<p class="note">A decoy: nothing legitimate connects to it, so Tessera never probes it.</p>`);
   else if (f.has("no-probe")) notes.push(`<p class="note">Kept out of probing: Tessera sends nothing to this address.</p>`);
   if (f.has("no-alert") && !f.has("decoy")) notes.push(`<p class="note">No alerts: Tessera records this device but never alerts on it.</p>`);
@@ -2433,8 +2442,39 @@ function renderSelection() {
 
 // ── panels / chrome ──────────────────────────────────────────────────────────
 
-function openPanel(id) { $(id).classList.remove("hidden"); $("overlay").classList.remove("hidden"); }
-function closePanels() { $("detail").classList.add("hidden"); $("overlay").classList.add("hidden"); }
+// The detail panel is a modal dialog: opening it moves focus in, Tab stays
+// inside, Escape closes it, and closing returns focus to whatever opened it
+// (a tile, a list row, a button), found again by id if a refresh redrew it.
+let panelOpener = null;
+const panelOpen = () => !$("detail").classList.contains("hidden");
+function openPanel(id) {
+  const p = $(id);
+  const wasOpen = panelOpen();
+  if (!wasOpen) {
+    const a = document.activeElement;
+    panelOpener = a && a !== document.body ? { el: a, id: a.id } : null;
+  }
+  p.classList.remove("hidden"); $("overlay").classList.remove("hidden");
+  if (!wasOpen || !p.contains(document.activeElement)) $("detail-close").focus();
+}
+function closePanels() {
+  const wasOpen = panelOpen();
+  $("detail").classList.add("hidden"); $("overlay").classList.add("hidden");
+  if (!wasOpen || !panelOpener) return;
+  const o = panelOpener; panelOpener = null;
+  const back = o.el.isConnected ? o.el : o.id ? document.getElementById(o.id) : null;
+  if (back && back.offsetParent !== null) back.focus();
+}
+$("detail").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePanels(); return; }
+  if (e.key !== "Tab") return;
+  const f = [...$("detail").querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter((x) => !x.disabled && x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !$("detail").contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
 
 $("detail-close").onclick = closePanels;

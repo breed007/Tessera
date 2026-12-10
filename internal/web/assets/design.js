@@ -40,7 +40,7 @@
     out.push(figure("f-things excluded", "Kept out of probing"));
     out.push(figure("free excluded", "Free, kept out of probing"));
     out.push(figure("f-decoy decoy excluded", "Decoy"));
-    out.push(figure("f-infra conflict", "Sources disagree"));
+    out.push(figure("f-infra conflict", "Sources disagree about what it is"));
     out.push(figure("f-personal new", "New"));
     out.push(figure("f-compute selected", "Selected"));
     return '<div class="sheet-states">' + out.join("") + "</div>";

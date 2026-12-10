@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -238,6 +239,44 @@ func TestMDNSHAPDeviceID(t *testing.T) {
 	if f.hapID != "hap:00:00:5e:00:53:a2" {
 		t.Errorf("hapID = %q", f.hapID)
 	}
+}
+
+// The identity toggle turns off the HomeKit id too: it keys hosts like the
+// identity probes do, even though it costs no packet.
+func TestHAPDeviceIDFollowsIdentityToggle(t *testing.T) {
+	f := &mdnsFindings{hapID: "hap:00:00:5e:00:53:a4"}
+	for _, on := range []bool{true, false} {
+		log := &attrLog{}
+		p := NewProber(Config{Identity: on, MaxProbesPerSec: 20}.WithTechniques(), nil)
+		p.recordMDNSFindings(context.Background(), observation.NewSink("active", log), "192.0.2.80", f)
+		if got := log.count(observation.AttrDeviceID); (got == 1) != on {
+			t.Errorf("identity %v: %d device_id observations", on, got)
+		}
+	}
+}
+
+type attrLog struct {
+	mu   sync.Mutex
+	rows []observation.Observation
+}
+
+func (l *attrLog) Append(_ context.Context, o observation.Observation) (int64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rows = append(l.rows, o)
+	return int64(len(l.rows)), nil
+}
+
+func (l *attrLog) count(a observation.Attribute) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, o := range l.rows {
+		if o.Attribute == a {
+			n++
+		}
+	}
+	return n
 }
 
 func dnsmessageName(s string) (dnsmessage.Name, error) { return dnsmessage.NewName(s) }

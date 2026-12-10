@@ -36,6 +36,7 @@ func WriteText(w io.Writer, r Report) error {
 	}
 	if r.Empty() {
 		b.WriteString("no differences\n")
+		writeShared(&b, r.SharedDeviceIDs)
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -73,12 +74,7 @@ func WriteText(w io.Writer, r Report) error {
 				s.OldKey, strings.Join(s.NewKeys, ", "), strings.Join(s.Match, ", "), splitBy(s.Identity))
 		}
 	}
-	if len(r.SharedDeviceIDs) > 0 && (len(r.Joined) > 0 || len(r.Split) > 0 || len(r.Rekeyed) > 0) {
-		fmt.Fprintf(&b, "\n== shared device identifiers in this build (%d): seen on two devices, key nothing ==\n", len(r.SharedDeviceIDs))
-		for _, id := range r.SharedDeviceIDs {
-			fmt.Fprintf(&b, "  %s\n", id)
-		}
-	}
+	writeShared(&b, r.SharedDeviceIDs)
 	if len(r.Appeared) > 0 {
 		fmt.Fprintf(&b, "\n== appeared (%d) ==\n", len(r.Appeared))
 		for _, h := range r.Appeared {
@@ -136,6 +132,19 @@ func side(v, by string, rules []string) string {
 }
 
 func seconds(n int64) string { return (time.Duration(n) * time.Second).String() }
+
+// writeShared lists the identifiers this build found shared. They change no
+// host by themselves, so they are listed whether or not anything else
+// differs: a reviewer checks them against the devices they know.
+func writeShared(b *strings.Builder, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n== shared device identifiers in this build (%d): seen on two devices, key nothing ==\n", len(ids))
+	for _, id := range ids {
+		fmt.Fprintf(b, "  %s\n", id)
+	}
+}
 
 // keyedBy names the identifier a new key is, for a re-key or a join that
 // identity without a MAC (2.0 E4) caused.

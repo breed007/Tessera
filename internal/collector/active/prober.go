@@ -692,6 +692,12 @@ func (p *Prober) recordMDNS(ctx context.Context, sink *observation.Sink, ipStr s
 	if f == nil {
 		return nil
 	}
+	p.recordMDNSFindings(ctx, sink, ipStr, f)
+	return f
+}
+
+// recordMDNSFindings records what one unicast mDNS answer showed.
+func (p *Prober) recordMDNSFindings(ctx context.Context, sink *observation.Sink, ipStr string, f *mdnsFindings) {
 	src := observation.SourceActiveMDNS
 	// Service types → device class / OS (e.g. _airplay → media / TV device).
 	for _, svc := range f.services {
@@ -722,12 +728,11 @@ func (p *Prober) recordMDNS(ctx context.Context, sink *observation.Sink, ipStr s
 	if f.name != "" {
 		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrHostname, f.name, confMDNSHost})
 	}
-	// Read from the answer the query already drew, so it costs no packet and
-	// is not gated on the identity-probe toggle.
-	if f.hapID != "" {
+	// Read from the answer the query already drew, so it costs no packet, but
+	// it keys hosts like the identity probes do, so the same toggle turns it off.
+	if f.hapID != "" && p.identityOn {
 		p.record(ctx, sink, emit{src, observation.SubjectIPv4, ipStr, observation.AttrDeviceID, f.hapID, observation.ConfDeviceIDHigh})
 	}
-	return f
 }
 
 // recordMedia runs the media HTTP identity probes that the host's mDNS

@@ -9,13 +9,13 @@ func TestNormalizeDeviceID(t *testing.T) {
 		in, want string
 	}{
 		{"udn:2FAC1234-31F8-11B4-A222-08002B34C003", "udn:2fac1234-31f8-11b4-a222-08002b34c003"},
-		{"hap:AA:BB:CC:00:11:22", "hap:aa:bb:cc:00:11:22"},
+		{"hap:00:00:5E:00:53:A3", "hap:00:00:5e:00:53:a3"},
 		{ssh, ssh},
 		{tls, tls},
 		// Refused, never repaired: each of these would be a wrong key.
 		{"udn:uuid:2fac1234-31f8-11b4-a222-08002b34c003", ""}, // the uuid: prefix is stripped by UDNID, not here
 		{"udn:not-a-uuid", ""},
-		{"hap:aa:bb:cc:00:11", ""},
+		{"hap:00:00:5e:00:53", ""},
 		{"sshfp:MD5:aa:bb", ""},
 		{"sshfp:SHA256:short", ""},
 		{"tlsfp:xyz", ""},

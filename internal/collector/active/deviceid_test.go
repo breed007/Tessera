@@ -230,12 +230,12 @@ func TestMDNSHAPDeviceID(t *testing.T) {
 	svcSet := map[string]bool{}
 	hapName, _ := dnsmessageName("Bridge._hap._tcp.local.")
 	other, _ := dnsmessageName("Speaker._airplay._tcp.local.")
-	foldMDNSResource(txtResource(other, "id=AA:BB:CC:00:00:01"), f, svcSet)
+	foldMDNSResource(txtResource(other, "id=00:00:5E:00:53:A1"), f, svcSet)
 	if f.hapID != "" {
 		t.Fatalf("id= outside a _hap record was read: %q", f.hapID)
 	}
-	foldMDNSResource(txtResource(hapName, "c#=2", "id=AA:BB:CC:00:00:02", "md=Bridge"), f, svcSet)
-	if f.hapID != "hap:aa:bb:cc:00:00:02" {
+	foldMDNSResource(txtResource(hapName, "c#=2", "id=00:00:5E:00:53:A2", "md=Bridge"), f, svcSet)
+	if f.hapID != "hap:00:00:5e:00:53:a2" {
 		t.Errorf("hapID = %q", f.hapID)
 	}
 }

@@ -803,7 +803,12 @@ func (a *App) pruneDormant(ctx context.Context, days int) {
 		if !seenOnNetwork || !newest.Before(cutoff) {
 			continue // never observed by a collector, or seen recently
 		}
-		if _, err := a.store.ForgetSubjects(ctx, h.StableID, subjects); err != nil {
+		all, err := store.ForgetSubjectsFor(ctx, a.store, snap, h.ID)
+		if err != nil {
+			a.log.Error("auto-prune: forget failed", "stable_id", h.StableID, "err", err)
+			continue
+		}
+		if _, err := a.store.ForgetSubjects(ctx, h.StableID, all); err != nil {
 			a.log.Error("auto-prune: forget failed", "stable_id", h.StableID, "err", err)
 			continue
 		}

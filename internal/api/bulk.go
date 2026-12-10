@@ -9,6 +9,7 @@ import (
 	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/store"
 )
 
 // bulkRequest applies one action to many devices at once (operator; the forget
@@ -102,7 +103,11 @@ func (s *Server) handleBulk(w http.ResponseWriter, r *http.Request) {
 				affected++
 			}
 		case "forget":
-			if _, err := s.store.ForgetSubjects(ctx, sid, snap.SubjectsForHost(h.ID)); err == nil {
+			subjects, err := store.ForgetSubjectsFor(ctx, s.store, snap, h.ID)
+			if err != nil {
+				continue
+			}
+			if _, err := s.store.ForgetSubjects(ctx, sid, subjects); err == nil {
 				affected++
 			}
 		}

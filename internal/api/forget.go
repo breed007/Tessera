@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/breed007/Tessera/internal/store"
 )
 
 // forgetRequest deletes all stored history for one device so it can be
@@ -41,7 +43,10 @@ func (s *Server) handleForgetHost(w http.ResponseWriter, r *http.Request) {
 	found := false
 	for _, h := range snap.Hosts {
 		if h.StableID == req.StableID {
-			subjects = snap.SubjectsForHost(h.ID)
+			if subjects, err = store.ForgetSubjectsFor(ctx, s.store, snap, h.ID); err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 			found = true
 			break
 		}

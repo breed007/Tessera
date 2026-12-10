@@ -65,12 +65,9 @@ async function savePrefs(prefs) {
 }
 
 function syncPrefs() {
-  const A = window.TesseraAppearance, server = me.preferences;
-  if (server && server.updated_at) A.apply(server);
-  else {
-    const local = A.get(), d = A.defaults;
-    if (local.appearance !== d.appearance || local.text_size !== d.text_size || local.density !== d.density) savePrefs(local);
-  }
+  const A = window.TesseraAppearance;
+  const carry = A.reconcile(me.preferences);
+  if (carry) savePrefs(carry);
   A.renderSwitch($("appearance-switch"), savePrefs);
 }
 
@@ -121,7 +118,7 @@ function renderUserbar() {
     `<b>${esc(me.username)}</b><span class="role">${esc(me.role)}</span><a id="nav-logout">Logout</a>`;
   for (const a of document.querySelectorAll("#userbar .nav-link")) a.onclick = () => showView(a.dataset.view);
   $("nav-search").onclick = () => openPalette();
-  $("nav-logout").onclick = async () => { await post("/api/logout"); location.reload(); };
+  $("nav-logout").onclick = async () => { await post("/api/logout"); window.TesseraAppearance.forgetChoice(); location.reload(); };
 }
 
 // ── inventory (unchanged behavior, admin-gated annotation) ───────────────────
@@ -142,7 +139,7 @@ async function refresh() {
 // ── trend charts (hand-rolled SVG, no deps) ──────────────────────────────────
 // sparkLine draws a filled line chart from [{t,v}] points into a viewBox.
 function sparkLine(points, opts) {
-  const o = Object.assign({ w: 300, h: 90, pad: 6, color: "var(--accent)", fmt: (v) => v }, opts || {});
+  const o = Object.assign({ w: 300, h: 90, pad: 6, color: "var(--ink)", fmt: (v) => v }, opts || {});
   if (!points || points.length === 0) return `<div class="chart-empty">no data yet</div>`;
   const xs = points.map((p) => new Date(p.t).getTime());
   const ys = points.map((p) => p.v);
@@ -278,7 +275,7 @@ async function renderTrends() {
   if (growth.length === 0 && avail.length === 0 && subnets.length === 0) { sec.classList.add("hidden"); return; }
   sec.classList.remove("hidden");
   $("trends-body").innerHTML = `<div class="charts">
-    <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--accent)" })}</div>
+    <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--ink)" })}</div>
     <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "var(--ink-2)" })}</div>
     <div class="chart-card"><h3>Subnet utilization</h3>${utilBars(subnets)}</div>
   </div>`;
@@ -530,7 +527,7 @@ async function renderTopology(preserveView) {
     const tog = n._hasKids ? `<button class="tnode-tog" data-tid="${esc(n.stable_id)}" title="${n._collapsed ? "Expand" : "Collapse"}">${n._collapsed ? "+" : "–"}</button>` : "";
     return `<foreignObject x="${n._x}" y="${n._y}" width="${NODE_W}" height="${NODE_H}">
       <div class="tnode" data-id="${esc(n.stable_id)}" xmlns="http://www.w3.org/1999/xhtml">
-        <span class="dev-icon" style="${iconStyle(n.icon_url, "var(--accent)")}"></span>
+        <span class="dev-icon" style="${iconStyle(n.icon_url, "var(--ink)")}"></span>
         <span class="tnode-text"><span class="tnode-name">${esc(n.name)}</span>${n.sub ? `<span class="tnode-sub">${esc(n.sub)}</span>` : ""}</span>
         ${tog}
       </div></foreignObject>`;
@@ -544,7 +541,7 @@ async function renderTopology(preserveView) {
       <span class="muted-note">Drag to pan · scroll or +/− to zoom · click a device to open · the ± on a node expands/collapses its branch</span>
     </div>
     <div class="topo-canvas" id="topo-canvas"><svg id="topo-svg"><g id="topo-g"><g class="topo-edges">${edgeSVG}</g>${nodeSVG}</g></svg></div>
-    ${unplaced.length ? `<details class="topo-unplaced"><summary>Unplaced devices <span class="badge">${unplaced.length}</span></summary>${unplaced.map((u) => `<div class="topo-row" data-id="${esc(u.stable_id)}"><span class="dev-icon" style="${iconStyle(u.icon_url, "var(--accent)")}"></span>${esc(u.name)}${u.sub ? ` <span class="topo-sub">${esc(u.sub)}</span>` : ""}</div>`).join("")}</details>` : ""}`;
+    ${unplaced.length ? `<details class="topo-unplaced"><summary>Unplaced devices <span class="badge">${unplaced.length}</span></summary>${unplaced.map((u) => `<div class="topo-row" data-id="${esc(u.stable_id)}"><span class="dev-icon" style="${iconStyle(u.icon_url, "var(--ink)")}"></span>${esc(u.name)}${u.sub ? ` <span class="topo-sub">${esc(u.sub)}</span>` : ""}</div>`).join("")}</details>` : ""}`;
 
   initTopoPan();
   const canvas = $("topo-canvas"), svg = $("topo-svg");
@@ -689,7 +686,7 @@ async function renderPortmap() {
         <span class="port-num">${p.port}</span>${p.device ? `<span class="port-dev">${esc(p.device)}</span>` : ""}</div>`;
     }).join("");
     return `<div class="faceplate">
-      <div class="faceplate-head"><span class="dev-icon" style="${iconStyle(sw.icon_url, "var(--accent)")}"></span>
+      <div class="faceplate-head"><span class="dev-icon" style="${iconStyle(sw.icon_url, "var(--ink)")}"></span>
         <b>${esc(sw.name)}</b>${sw.model ? ` <span class="topo-sub">${esc(sw.model)}</span>` : ""}
         <span class="topo-link">${sw.used}/${sw.total} ports</span></div>
       <div class="ports">${cells}</div></div>`;
@@ -885,7 +882,7 @@ function renderHosts(hosts) {
     <tr data-id="${esc(h.stable_id)}">
       <td class="sel-col">${isAdmin ? `<input type="checkbox" class="row-sel" data-id="${esc(h.stable_id)}" ${selectedHosts.has(h.stable_id) ? "checked" : ""}>` : ""}</td>
       <td>${statusPill(h.online)}</td>
-      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--accent)")}"></span>${esc(h.display_name || "(unnamed)")}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
+      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
       <td>${esc(h.model || h.device_class || "—")}</td>
       <td class="mono">${primaryIPCell(h)}</td>
       <td>${esc(h.vendor || "")}</td>
@@ -1088,7 +1085,7 @@ function renderDevices(hosts, openCount) {
   };
   $("device-list").innerHTML = list.length ? list.map((h) => `
     <div class="card" data-id="${esc(h.stable_id)}">
-      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--accent)")}"></span>${esc(h.display_name || "(unnamed)")}</div>
+      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}</div>
       <div class="meta mono">${(h.ips || []).map(esc).join(", ") || (h.macs || []).map(esc).join(", ")}</div>
       <div class="meta">${esc(h.model || h.device_class || "unclassified")} · first seen ${fmtTime(h.first_seen)}</div>
       ${actions(h)}
@@ -1326,7 +1323,7 @@ async function openHost(id) {
     <h3>Icon</h3>
     <div class="icon-picker" id="icon-picker">
       <button class="icon-tile ${h.icon ? "" : "sel"}" data-icon="" title="Auto">A</button>
-      ${(await loadIcons()).map((i) => `<button class="icon-tile ${h.icon === i.id ? "sel" : ""}" data-icon="${esc(i.id)}" title="${esc(i.id)}"><span class="ic" style="${iconStyle(i.url, "var(--text)")}"></span></button>`).join("")}
+      ${(await loadIcons()).map((i) => `<button class="icon-tile ${h.icon === i.id ? "sel" : ""}" data-icon="${esc(i.id)}" title="${esc(i.id)}"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span></button>`).join("")}
     </div>` : "";
   const annotate = me.can_edit ? `
     <h3>Annotate</h3>
@@ -1374,7 +1371,7 @@ async function openHost(id) {
     (h.model && h.device_class && h.model !== h.device_class ? ` <span class="topo-sub">${esc(h.device_class)}</span>` : "");
 
   $("detail-body").innerHTML = `
-    <h2><span class="dev-icon-lg" style="${iconStyle(d.icon_url, "var(--accent)")}"></span>${esc(h.display_name || "(unnamed)")}</h2>
+    <h2><span class="dev-icon-lg" style="${iconStyle(d.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}</h2>
     <div class="detail-sub">
       <span class="pill ${online ? "yes" : "no"}">${online ? "online" : "offline"}</span>
       ${primaryIP ? `<span class="mono">${esc(primaryIP)}</span>` : ""}
@@ -1696,7 +1693,7 @@ async function openSettings() {
 
     <div class="settings-section"><h3>Device icons</h3>
       <p class="muted-note">${allIcons.length} icons available (${customIcons.length} custom). Icons auto-assign by vendor/OS/type; override per device on its detail page.</p>
-      <div class="icon-grid">${allIcons.map((i) => `<div class="icon-cell" title="${esc(i.id)} (${i.source})"><span class="ic" style="${iconStyle(i.url, "var(--text)")}"></span>${i.source === "custom" ? `<button class="icon-del" data-icon="${esc(i.id)}">×</button>` : ""}<span class="lbl">${esc(i.id)}</span></div>`).join("")}</div>
+      <div class="icon-grid">${allIcons.map((i) => `<div class="icon-cell" title="${esc(i.id)} (${i.source})"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span>${i.source === "custom" ? `<button class="icon-del" data-icon="${esc(i.id)}">×</button>` : ""}<span class="lbl">${esc(i.id)}</span></div>`).join("")}</div>
       <div class="field row" style="margin-top:10px">
         <input type="text" id="ic-id" placeholder="icon id (e.g. plex)" style="width:160px">
         <input type="text" id="ic-svg" placeholder="paste SVG markup" style="flex:1">

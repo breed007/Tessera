@@ -53,8 +53,16 @@
 button.tile:hover:not(.free) { transform: translateY(-1px); }
 @media (prefers-reduced-motion: reduce) { button.tile:hover:not(.free) { transform: none; } }
 
-/* Not seen lately: the glaze fades into the mortar; the edge stays. */
-.tile.stale { background-color: color-mix(in srgb, var(--glaze, var(--t-unknown)) var(--stale), var(--mortar)); }
+/* Not seen lately: the glaze fades into the mortar and the edge turns dashed.
+   The fade alone left a stale tile indistinguishable from an unglazed one in
+   grayscale; the dashes carry the state without color. The border is the same
+   --tile-edge composite, painted over the faded fill, that contrast_test.go
+   checks as "stale tile edge". */
+.tile.stale {
+  background-color: color-mix(in srgb, var(--glaze, var(--t-unknown)) var(--stale), var(--mortar));
+  border: 2px dashed var(--tile-edge);
+  box-shadow: none;
+}
 
 /* Reserved but empty: an outline in the family's glaze, darkened by the edge. */
 .tile.reserved {
@@ -78,12 +86,16 @@ button.tile:hover:not(.free) { transform: translateY(-1px); }
     var(--tile-edge) 56%, var(--tile-edge) 60%, transparent 60%);
 }
 
-/* Sources disagree: a chipped corner in cinnabar. */
+/* Sources disagree: a chipped corner. The corner is cut back to the mortar,
+   so the tile's outline changes shape, which reads without color. The cut is
+   lined in cinnabar and then ink: the mortar notch stands out from the darker
+   glazes and the ink line from the paler ones, so one of the two meets 3:1
+   against every glaze (contrast_test.go checks it). */
 .tile.conflict::before {
   content: ""; position: absolute; top: 0; right: 0;
-  border-style: solid; border-width: 0 11px 11px 0;
-  border-color: transparent var(--risk) transparent transparent;
-  border-top-right-radius: var(--r-tile);
+  width: 48%; height: 48%;
+  background: linear-gradient(225deg,
+    var(--mortar) 0 26%, var(--risk) 26% 34%, var(--ink) 34% 42%, transparent 42%);
 }
 
 /* New: a fresh rim with a keyline inside it, so it reads on every glaze. */
@@ -106,8 +118,10 @@ button.tile:hover:not(.free) { transform: translateY(-1px); }
 .button.primary:hover { background: var(--ink-2); border-color: var(--ink-2); }
 .button.quiet { background: none; border-color: transparent; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .button.quiet:hover { background: var(--raised); }
-.button.danger { color: var(--risk-text); border-color: var(--risk); }
-.button.danger:hover { background: color-mix(in srgb, var(--risk) 10%, var(--bed)); }
+/* Destructive: the verb says what happens; no cinnabar, which design §8 keeps
+   for conflicts and findings. A heavier ink edge sets it apart. */
+.button.danger { border: 2px solid var(--ink); }
+.button.danger:hover { background: var(--bed); }
 .button:disabled, .button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 
 /* ── segmented choice (appearance, view switch) ────────────────────────────── */
@@ -126,7 +140,7 @@ button.tile:hover:not(.free) { transform: translateY(-1px); }
 .control { display: flex; flex-direction: column; gap: 4px; margin: 0 0 var(--stack); }
 .control > label, .control > .label { font-size: var(--fs-small); color: var(--ink-2); }
 .control .hint { font-size: var(--fs-small); color: var(--ink-2); margin: 0; }
-.control .error { font-size: var(--fs-small); color: var(--risk-text); margin: 0; }
+.control .error { font-size: var(--fs-small); font-weight: var(--w-strong); color: var(--ink); margin: 0; }
 .input, .select {
   min-height: 34px; padding: 6px 10px; width: 100%;
   background: var(--mortar); color: var(--ink);
@@ -134,7 +148,7 @@ button.tile:hover:not(.free) { transform: translateY(-1px); }
 }
 .input::placeholder { color: var(--ink-2); }
 .input:focus-visible, .select:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.input[aria-invalid="true"] { border-color: var(--risk); }
+.input[aria-invalid="true"] { border: 2px solid var(--ink); }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
 

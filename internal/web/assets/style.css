@@ -32,7 +32,6 @@ main { padding: 24px; display: flex; flex-direction: column; gap: 18px; max-widt
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: var(--row-pad) 10px; border-bottom: 1px solid var(--rule); }
 .search { width: 100%; box-sizing: border-box; margin: 4px 0 12px; padding: 8px 12px; background: var(--mortar); border: 1px solid var(--rule); border-radius: 5px; color: var(--ink); font-size: var(--fs-small); }
-.search:focus { outline: none; border-color: var(--ink); }
 #hosts thead th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
 #hosts thead th[data-sort]:hover { color: var(--ink); }
 #hosts thead th[data-sort]::after { content: " ↕"; opacity: 0.25; font-size: var(--fs-small); }
@@ -82,7 +81,8 @@ tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .palette { position: fixed; inset: 0; background: rgb(0 0 0 / 0.5); z-index: 60; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
 .palette.hidden { display: none; }
 .palette-box { width: min(640px, 92vw); background: var(--bed); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 0.5); overflow: hidden; }
-#palette-input { width: 100%; box-sizing: border-box; background: transparent; border: 0; border-bottom: 1px solid var(--rule); color: var(--ink); font-size: var(--fs-body); padding: 14px 16px; outline: none; }
+#palette-input { width: 100%; box-sizing: border-box; background: transparent; border: 0; border-bottom: 1px solid var(--rule); color: var(--ink); font-size: var(--fs-body); padding: 14px 16px; }
+#palette-input:focus-visible { outline-offset: -3px; } /* the box clips anything outside it */
 .palette-results { max-height: 52vh; overflow-y: auto; }
 .pal-empty { color: var(--ink-2); font-size: var(--fs-small); padding: 16px; }
 .pal-row { display: flex; align-items: baseline; gap: 10px; padding: 9px 14px; cursor: pointer; font-size: var(--fs-small); }
@@ -121,7 +121,6 @@ tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 .prec-add-row select, .prec-src-input { background: var(--mortar); border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); font-size: var(--fs-small); padding: 5px 7px; }
 .prec-src-input { width: 130px; }
 .cf-note { width: 100%; margin-top: 8px; padding: 6px 8px; background: var(--mortar); border: 1px solid var(--rule); border-radius: 3px; color: var(--ink); font-size: var(--fs-small); }
-.cf-note:focus { outline: none; border-color: var(--ink); }
 .cf-note-text { color: var(--ink-2); margin-top: 4px; }
 
 .overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); z-index: 5; }
@@ -143,7 +142,6 @@ tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
 form.annotate { background: var(--raised); border: 1px solid var(--rule); border-radius: 5px; padding: 12px; margin-top: 8px; }
 form.annotate label { display: block; font-size: var(--fs-small); color: var(--ink-2); margin: 8px 0 2px; }
 form.annotate input[type=text] { width: 100%; padding: 6px 8px; background: var(--mortar); border: 1px solid var(--rule); border-radius: 3px; color: var(--ink); font-size: var(--fs-small); }
-form.annotate input[type=text]:focus { outline: none; border-color: var(--ink); }
 form.annotate .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 button.primary { background: var(--ink); color: var(--bed); border: none; border-radius: 4px; padding: 7px 16px; font-weight: var(--w-strong); cursor: pointer; margin-top: 12px; }
 button.primary:hover { filter: brightness(1.12); }
@@ -181,7 +179,6 @@ td button.rescan-subnet { padding: 3px 9px; }
 .login-card h2 { text-align: center; margin: 0 0 16px; font-size: var(--fs-heading); }
 .login-card label { font-size: var(--fs-small); color: var(--ink-2); margin: 8px 0 3px; }
 .login-card input { padding: 8px 10px; background: var(--mortar); border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); }
-.login-card input:focus { outline: none; border-color: var(--ink); }
 .login-card button { margin-top: 16px; }
 .login-error { color: var(--risk-text); font-size: var(--fs-small); min-height: 16px; margin-top: 8px; }
 
@@ -194,7 +191,6 @@ td button.rescan-subnet { padding: 3px 9px; }
 .field { margin: 10px 0; }
 .field label { display: block; font-size: var(--fs-small); color: var(--ink-2); margin-bottom: 3px; }
 .field input[type=text], .field input[type=password], .field select { width: 100%; padding: 6px 9px; background: var(--mortar); border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); font-size: var(--fs-small); }
-.field input:focus, .field select:focus { outline: none; border-color: var(--ink); }
 .field.row { display: flex; align-items: center; gap: 8px; }
 .field.row label { margin: 0; }
 .btn { background: var(--raised); color: var(--ink); border: 1px solid var(--rule); border-radius: 4px; padding: 6px 12px; font-size: var(--fs-small); cursor: pointer; }

@@ -117,6 +117,29 @@
   color-scheme: dark;
 }
 
+/* ── legacy 1.x names ─────────────────────────────────────────────────────────
+   Aliases for the 1.x palette names, kept only until U2–U7 retire the screens
+   and branches that still use them. Do not use them in new code. They are set
+   on every themed element, not just :root, so each resolves against its own
+   subtree's theme (see the note at the top). assets_test.go fails if one is
+   removed while still referenced. */
+:root,
+[data-theme] {
+  --accent: var(--ink);
+  --accent-dim: var(--ink-3);
+  --text: var(--ink);
+  --bg: var(--mortar);
+  --surface: var(--bed);
+  --surface-raised: var(--raised);
+  --hairline: var(--rule);
+  --muted: var(--ink-2);
+  --faint: var(--ink-2);
+  --absent: var(--risk-text);
+  --warning: var(--risk-text);
+  --error: var(--risk-text);
+  --mono: var(--font);
+}
+
 /* ── type, shape, size and density (theme-independent) ─────────────────────── */
 :root {
   --font: "Atkinson Hyperlegible Next", system-ui, sans-serif;

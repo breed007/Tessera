@@ -182,7 +182,6 @@ func TestTokenContrast(t *testing.T) {
 		check("mark", "--ink-3 vs --mortar (pin-prick, outline)", ratio(col("--ink-3"), mortar), 3)
 		check("mark", "--ink-3 vs --bed (control edge)", ratio(col("--ink-3"), col("--bed")), 3)
 		check("mark", "--ink vs --mortar (focus, selected)", ratio(col("--ink"), mortar), 3)
-		check("mark", "--risk vs --mortar (conflict chip)", ratio(col("--risk"), mortar), 3)
 
 		m := cssRGBA.FindStringSubmatch(theme.v["--tile-edge"])
 		if m == nil {
@@ -204,6 +203,12 @@ func TestTokenContrast(t *testing.T) {
 			// the two must stand out from the glaze it sits on.
 			rim := math.Max(ratio(fresh, glaze), ratio(key, glaze))
 			check("mark", fmt.Sprintf("%s new rim vs glaze", g.name), rim, 3)
+			// The conflict chip is the corner cut back to the mortar and lined
+			// in ink (components.css). It is judged against the glaze it sits
+			// on, not the mortar around the tile: the old cinnabar triangle
+			// passed against the mortar and fell to 1.1:1 against the glazes.
+			chip := math.Max(ratio(mortar, glaze), ratio(col("--ink"), glaze))
+			check("mark", fmt.Sprintf("%s conflict chip vs glaze", g.name), chip, 3)
 		}
 	}
 }

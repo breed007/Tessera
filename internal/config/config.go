@@ -79,6 +79,11 @@ type ActiveProbe struct {
 	// low-sensitivity and operators want to see/manage them.
 	SNMPCommunities []string  `yaml:"snmp_communities"`
 	Rate            ProbeRate `yaml:"rate"`
+	// AutoExcludeSuspectedDecoys applies the decoy heuristic's suggestions
+	// without waiting for an operator (2.0 E3), each for decoy.AutoExpiry.
+	// Off by default: a suggestion stays pending until approved.
+	// Controller-declared honeypots are excluded either way.
+	AutoExcludeSuspectedDecoys bool `yaml:"auto_exclude_suspected_decoys"`
 }
 
 type ProbeRate struct {
@@ -305,7 +310,7 @@ func Default() Config {
 			//	7000   AirPlay   ┐ /info → exact Apple model + OS build. A MAC
 			//	49152  AirPlay   │ ANSWERS ON 7000, an iOS device on 49152 —
 			//	5000   RAOP      ┘ 5000 is the classic AirTunes port, and DSM's
-			//	62078  lockdownd — iOS Wi-Fi sync; listening proves iOS family
+			//	62078  lockdownd — iOS Wi-Fi sync; listening suggests the iOS family (port only, capped below high)
 			//
 			// An identity probe never opens a port the scan did not find, so a
 			// port missing from this list silently disables the probe behind it.

@@ -1,0 +1,234 @@
+{
+  "name": "decoy-gateway-honeypot",
+  "description": "Captured from a live install: decoy · Gateway honeypot",
+  "redacted": true,
+  "captured_at": "2026-12-10",
+  "note": "A gateway honeypot, captured once by the prober with the default port list. TCP 22, 80 and 445 accept and never answer; every other port is silently dropped. Earlier sweeps of the same address saw the same. No OS is expected: one inferred from bait ports would describe the bait. The two silent_service rows come from the same single capture: its trace recorded zero bytes read on 22 within the banner window and zero bytes after the HEAD on 80. The build that took the capture did not yet emit silent_service, so they were added from that trace rather than probed again. Their times are approximate: the trace gave no per-port timestamps, so both carry the time of the last open_port row of that run (tcp/445), seconds after the real reads.",
+  "observations": [
+    {
+      "offset_seconds": 0,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/22",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 0,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "liveness",
+      "value": "up",
+      "confidence": 80
+    },
+    {
+      "offset_seconds": 1,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/80",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 5,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/445",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 21,
+      "source": "active_rdns",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "hostname",
+      "value": "host-1",
+      "confidence": 70
+    },
+    {
+      "offset_seconds": 24321,
+      "source": "active_tcp_behavior",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "tcp_behavior",
+      "value": "silent_drop",
+      "confidence": 30
+    },
+    {
+      "offset_seconds": 3370690,
+      "source": "active_tcp_behavior",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "tcp_behavior",
+      "value": "silent_drop",
+      "confidence": 30
+    },
+    {
+      "offset_seconds": 3402169,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/22",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 3402170,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/80",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 3402174,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "liveness",
+      "value": "up",
+      "confidence": 80
+    },
+    {
+      "offset_seconds": 3402174,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/445",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 3402190,
+      "source": "active_rdns",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "hostname",
+      "value": "host-1",
+      "confidence": 70
+    },
+    {
+      "offset_seconds": 3610031,
+      "source": "unifi",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "device_class",
+      "value": "decoy",
+      "confidence": 95
+    },
+    {
+      "offset_seconds": 3610031,
+      "source": "unifi",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "model",
+      "value": "Gateway honeypot",
+      "confidence": 90
+    },
+    {
+      "offset_seconds": 3610145,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/22",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 3610145,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "liveness",
+      "value": "up",
+      "confidence": 80
+    },
+    {
+      "offset_seconds": 3610147,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/80",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 3610147,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "liveness",
+      "value": "up",
+      "confidence": 80
+    },
+    {
+      "offset_seconds": 3610150,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "open_port",
+      "value": "tcp/445",
+      "confidence": 85
+    },
+    {
+      "offset_seconds": 3610150,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "liveness",
+      "value": "up",
+      "confidence": 80
+    },
+    {
+      "offset_seconds": 3610150,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "silent_service",
+      "value": "tcp/22",
+      "confidence": 75
+    },
+    {
+      "offset_seconds": 3610150,
+      "source": "active_tcp",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "silent_service",
+      "value": "tcp/80",
+      "confidence": 75
+    },
+    {
+      "offset_seconds": 3610166,
+      "source": "active_tcp_behavior",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "tcp_behavior",
+      "value": "silent_drop",
+      "confidence": 30
+    },
+    {
+      "offset_seconds": 3610166,
+      "source": "active_rdns",
+      "subject_type": "ipv4",
+      "subject": "10.10.0.1",
+      "attribute": "hostname",
+      "value": "host-1",
+      "confidence": 70
+    }
+  ],
+  "expect": {
+    "hosts": [
+      {
+        "device_class": "decoy",
+        "model": "Gateway honeypot",
+        "stable_id": "ip:10.10.0.1"
+      }
+    ]
+  }
+}

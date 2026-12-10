@@ -85,11 +85,16 @@ const (
 	// meant the weaker, more numerous bare guesses kept beating the versioned
 	// ones. Values are BARE ("26.6", "13", "11 24H2 (build 26100)"); the caller
 	// composes "os_guess + os_version" for display.
-	AttrOSVersion      Attribute = "os_version"
-	AttrFirmware       Attribute = "firmware" // device firmware/version (e.g. UniFi gear)
-	AttrModel          Attribute = "model"    // precise hardware model (mDNS self-report > UniFi)
-	AttrOpenPort       Attribute = "open_port"
-	AttrServiceBanner  Attribute = "service_banner"
+	AttrOSVersion     Attribute = "os_version"
+	AttrFirmware      Attribute = "firmware" // device firmware/version (e.g. UniFi gear)
+	AttrModel         Attribute = "model"    // precise hardware model (mDNS self-report > UniFi)
+	AttrOpenPort      Attribute = "open_port"
+	AttrServiceBanner Attribute = "service_banner"
+	// AttrSilentService: a banner grab ran on an open port where a real service
+	// must answer (SSH speaks first; HTTP answers the HEAD Tessera sends) and
+	// got zero bytes. Positive evidence of silence, distinct from "no banner
+	// recorded", which also covers banners turned off. Value "tcp/<port>".
+	AttrSilentService  Attribute = "silent_service"
 	AttrTCPBehavior    Attribute = "tcp_behavior" // closed-port behavior: rst_immediate|silent_drop|icmp_unreachable
 	AttrSwitchPort     Attribute = "switch_port"
 	AttrVLANMembership Attribute = "vlan_membership"
@@ -112,8 +117,8 @@ var validAttributes = map[Attribute]bool{
 	AttrIPBinding: true, AttrLiveness: true, AttrHostname: true, AttrOUIVendor: true,
 	AttrDHCPFingerprint: true, AttrDHCPVendor: true, AttrUserAgent: true,
 	AttrDeviceClass: true, AttrOSGuess: true, AttrOSVersion: true, AttrFirmware: true, AttrModel: true, AttrOpenPort: true, AttrServiceBanner: true,
-	AttrTCPBehavior: true,
-	AttrSwitchPort:  true, AttrVLANMembership: true, AttrSubnetHint: true,
+	AttrTCPBehavior: true, AttrSilentService: true,
+	AttrSwitchPort: true, AttrVLANMembership: true, AttrSubnetHint: true,
 	AttrFirstSeen: true, AttrLastSeen: true,
 	AttrIsExpected: true, AttrIgnored: true, AttrTags: true, AttrNotes: true, AttrReservation: true, AttrDisplayName: true, AttrIcon: true,
 	AttrDHCPLease: true,

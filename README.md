@@ -239,6 +239,23 @@ Exclusions govern discovery probes, not integrations: the endpoints you
 configure (the UniFi controller, Proxmox hosts, the DNS server, Fingerbank,
 webhooks) are contacted even if an exclusion covers their address.
 
+**Honeypots.** A UniFi gateway can run a honeypot at an address you choose, and
+it reports anything that connects to it as a security detection. With the UniFi
+integration on, Tessera reads that address from the controller and excludes it
+from probing before its first sweep, so Tessera never shows up as the suspect.
+These exclusions carry the origin `controller`, follow the controller's setting,
+and can't be deleted in Tessera; change the honeypot on the controller instead.
+The honeypot itself appears as a device of class `decoy`. If the controller is
+unreachable when Tessera starts, the first sweep waits up to 90 seconds and then
+runs with the honeypot exclusions it already had.
+
+Tessera also looks for decoys no controller reports: a device that accepts
+connections on SSH and at least two other ports but never answers on any of
+them. It suggests an exclusion and leaves it pending until you approve it in
+**Settings → Exclusions**. Set `active_probe.auto_exclude_suspected_decoys: true`
+to apply these suggestions without waiting. Deleting a suggestion declines it,
+and Tessera won't suggest that address again.
+
 **Downgrading.** Version 1.1.2 knows only the *Ignored* flag. Going back to it
 keeps the devices that were ignored before the upgrade, but every exclusion
 made since is lost: `no-probe` and `hidden` devices are probed and listed again,
@@ -279,6 +296,7 @@ internal/api/          read API (provenance) + annotation write path + auth (M6/
 internal/web/          embedded web UI (M6); 2.0 tokens, Atkinson Hyperlegible Next (vendored, OFL)
 internal/export/       JSON/CSV + NetBox/phpIPAM export generators (M7)
 internal/exclusion/    exclusions: target parsing, the prober's guard, applying reach to hosts (2.0 E2)
+internal/decoy/        the suspected-decoy heuristic and its suggestions (2.0 E3)
 deploy/                systemd unit + nfpm maintainer scripts (M8)
 .goreleaser.yaml       multi-arch release: binaries + .deb/.rpm/.apk (M8)
 Dockerfile, Makefile   container build + dev/release tasks (M8)

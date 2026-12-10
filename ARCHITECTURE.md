@@ -216,6 +216,25 @@ directly.
 Credentials come from the environment or the encrypted settings store. Local
 authentication methods only.
 
+**Honeypots (2.0 E3).** A UniFi gateway can place a honeypot at an
+operator-chosen address, and it logs any connection to that address as a
+security detection against the connecting client. The address is not in the
+client list. The poller reads it on every poll, first, before anything else it
+writes. Measured on Network application 11.1.65 (UniFi OS 6.1.7): `GET
+<prefix>/api/s/<site>/rest/setting`, the section whose `key` is `ips`, fields
+`honeypot_enabled` and `honeypot[]` (`ip_address`, `network_id`, `version`).
+Each address becomes a `controller`-origin `no-probe` exclusion, kept in step
+with the controller (added when declared, removed when no longer declared),
+and an enabled honeypot is shown as a host of class `decoy`. A disabled one is
+still excluded: nothing answers there, so excluding it costs nothing.
+
+The order at startup is what makes this hold. The prober's first sweep, and any
+rescan, waits for the poller's first honeypot step, bounded at 90 seconds. A
+controller that cannot be read, or that returns no `ips` section, never
+triggers a sync, so the exclusions stored from earlier polls keep applying
+through an outage or a restart. Exclusions never lapse because the controller
+went quiet.
+
 ### 4.4 Exclusions
 
 One model covers everything Tessera is told to leave alone (2.0 E2). An
@@ -265,10 +284,24 @@ seam test scans every collector package and exempts only those clients, by
 package, with the reason written next to the list.
 
 **Origins.** `operator` exclusions come from the API and UI. `controller`
-exclusions (a declared honeypot, E3) cannot be deleted through the API, since
+exclusions (a declared honeypot, §4.3) cannot be deleted through the API, since
 the controller would re-declare them. `suggested` exclusions take no effect until
 an operator approves them. Expiry is checked at the moment of use, so an expired
 exclusion stops applying without a reload.
+
+**Suspected decoys** (`internal/decoy`). For a decoy no controller reports, a
+heuristic proposes a `suggested` `no-probe` exclusion after each reconcile. It
+comes from one capture of a gateway honeypot by Tessera's own prober (fixture
+`decoy-gateway-honeypot`): TCP 22, 80 and 445 accepted a connection and never
+sent a byte, and every other port was silently dropped. An SSH server sends its
+identification string first (RFC 4253 §4.2), so the rule is a silent port 22
+plus at least two more open ports, none of which has ever produced a banner. A
+silent HTTP port is not counted, because Tessera records an HTTP banner only from
+the `Server` header and an ordinary server without one looks the same. The
+heuristic never fires on a host a controller, vendor fingerprint or operator has
+described, proposes each address once (deleting a suggestion declines it for
+good), and applies nothing by itself unless `active_probe.auto_exclude_suspected_decoys`
+is set.
 
 Security-finding suppressions stay separate: accepting a risk on a device is a
 different decision from not looking at it.
@@ -346,6 +379,8 @@ the next reconcile, with no migration.
 model says Raspberry Pi. The class is for grouping and the model is for detail,
 and the bar for adding a class is that it must change what an operator would DO
 with the device — `printer` and `camera` clear it, `smart light` does not.
+`decoy` (2.0 E3) clears it on the response alone: never probe it, and treat any
+device that talks to it as suspect.
 
 ### Attributes that carry identity
 
@@ -375,7 +410,7 @@ Roughly, strongest first:
 | 82 / 78 | Media probe model / device class |
 | 80 / 62 | Debian release **stated** in an SSH banner / Ubuntu release **inferred** |
 | 75 | Controller client fingerprint |
-| 72 | lockdownd listening → iOS family |
+| 65 | lockdownd listening → iOS family (port only: capped, see below) |
 | 55–70 | mDNS service types, SSDP, SNMP `sysDescr` |
 | 30–80 | Generic inference (below) |
 | 30 | TCP behavioral fingerprint — deliberately weak |
@@ -383,6 +418,18 @@ Roughly, strongest first:
 **The intent worth preserving:** a device's *self-report* outranks a *vendor's
 guess about it*. That is why a laptop shows its real model rather than a
 controller's stale fingerprint.
+
+**Ports are evidence, not identity (2.0 E3).** The confident band starts at 70
+(`observation.ConfidentBand`, the interface's "high"). A verdict that rests on an
+open port alone, with no banner, title, certificate or protocol answer behind
+it, is capped at 65 (`observation.PortOnlyCap`): a decoy opens ports precisely
+to look like the services behind them. The cap applies when the prober emits a
+verdict and again at the fold, so what older builds logged is capped on the next
+reconcile. Two audits enforce it. Every prober verdict is registered with what it
+rests on (`collector/active/verdicts.go`), and a source scan fails on an
+unregistered one. The inference port votes are a table (`portRules`) that a test
+runs one rule at a time and all at once against the band. A decoy also gets no
+class or OS inferred from its ports at all.
 
 ### The generic inference layer
 
@@ -497,6 +544,7 @@ floor plan of somebody's home.
 | `internal/reconcile/inference.go` | the voting classifier |
 | `internal/collector/active/` | the prober and the identity probes |
 | `internal/exclusion/` | exclusions: target parsing, the prober's guard, reach applied to hosts |
+| `internal/decoy/` | the suspected-decoy heuristic and its suggestions |
 | `internal/collector/passive/` | packet parsers |
 | `internal/store/sqlite/` | storage and migrations |
 

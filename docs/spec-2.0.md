@@ -102,8 +102,12 @@ appear in the controller's client list. Tessera reads the honeypot configuration
 from the controller and creates a `controller`-origin `no-probe` exclusion for
 each address before the first sweep, so it is never touched.
 
-- Where the controller exposes this setting is to be confirmed against the QA
-  controller in this milestone; the field is recorded with the measurement.
+- Confirmed against the QA controller (Network application 11.1.65): `GET
+  rest/setting`, section `ips`, fields `honeypot_enabled` and
+  `honeypot[].ip_address`. Recorded with the measurement in
+  `collector/unifi/types.go` and `ARCHITECTURE.md` §4.3. The prober's first
+  sweep waits, bounded, for the first honeypot sync; an unreachable controller
+  keeps the stored exclusions.
 - A honeypot is shown as a device of class `decoy`, a new vocabulary class. It
   meets the vocabulary's bar: the operator's response is different from any
   other class (leave it alone, and treat any device that talks to it as

@@ -55,7 +55,7 @@ active_probe:
   #   7000        AirPlay /info on a MAC — Macs answer here, not on 49152
   #   49152       AirPlay /info on an iOS device
   #   5000        classic AirTunes/RAOP, and Synology DSM
-  #   62078       iOS Wi-Fi sync (lockdownd) — listening proves the iOS family
+  #   62078       iOS Wi-Fi sync (lockdownd) — listening suggests the iOS family
   # A probe whose port is not listed here loses its head start, and the ones
   # gated on a port (Windows, Proxmox, lockdownd) do not run at all.
   # To scan no TCP ports, set discovery.active_tcp to false — an empty list here

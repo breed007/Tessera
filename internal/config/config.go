@@ -310,7 +310,7 @@ func Default() Config {
 			//	7000   AirPlay   ┐ /info → exact Apple model + OS build. A MAC
 			//	49152  AirPlay   │ ANSWERS ON 7000, an iOS device on 49152 —
 			//	5000   RAOP      ┘ 5000 is the classic AirTunes port, and DSM's
-			//	62078  lockdownd — iOS Wi-Fi sync; listening proves iOS family
+			//	62078  lockdownd — iOS Wi-Fi sync; listening suggests the iOS family (port only, capped below high)
 			//
 			// An identity probe never opens a port the scan did not find, so a
 			// port missing from this list silently disables the probe behind it.

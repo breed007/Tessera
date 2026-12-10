@@ -297,13 +297,19 @@ now keys it on an identifier the device publishes itself, strongest first:
 
 The SSH and TLS probes run only on ports the scan found open, send no user
 name or credentials, and respect `no-probe` exclusions like every other probe.
-Turn them off with `discovery.active_identity: false` or in **Settings →
-Discovery**. A MAC always wins: when one appears for the device, the host is
-re-keyed to it, and its annotations and merges move with it.
+`discovery.active_identity: false` (or **Settings → Discovery**) turns off all
+four identifiers, the HomeKit id included. A MAC always wins: when one appears
+for the device, the host is re-keyed to it, and its annotations and merges move
+with it. When another device starts answering on an address the old one left,
+the address goes to the new device.
 
 An identifier seen on two devices at once identifies nothing. A host key
 copied into every VM built from one template is marked shared and links none
-of them, and any host it had already linked comes apart again.
+of them, and any host it had already linked comes apart again. Clones that
+are never running at the same time look like one device that moved, until a
+sweep finds both. With a probe cycle of ten minutes or less, a device that
+moves also looks like two devices at once, so identifiers stop following
+moves; the default cycle is 15 minutes.
 
 ### Enabling the passive sensor
 

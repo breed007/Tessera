@@ -133,6 +133,14 @@ func (r *resolver) bestFromSource(src string) (scored, bool) {
 // generation)". The step repeats, taking the best-ranked of the more specific
 // candidates each time, until none is left; each step adds words, so it ends.
 //
+// Only a candidate that is still live evidence can take over: its effective
+// (decayed) confidence must be at least conflictFloor, the same bar a value
+// must clear to be worth a conflict. Without it, one weak report from months
+// ago that happens to be longer would hold the model forever against any
+// number of fresh reports, because the log keeps every value's first row.
+// When the guard does override the ranked winner, the reconciler opens a
+// model conflict between the two, so the choice is visible and correctable.
+//
 // A manual value is returned as it is. An operator who shortens a model has
 // corrected it, and the guard is about collectors, not about overruling the
 // person running Tessera.
@@ -144,6 +152,9 @@ func (r *resolver) mostSpecific(w scored) scored {
 		var next scored
 		var have bool
 		for _, c := range r.cands {
+			if c.eff < conflictFloor {
+				continue
+			}
 			if naming.LessSpecific(w.obs.Value, c.obs.Value) && (!have || better(c, next)) {
 				next, have = c, true
 			}

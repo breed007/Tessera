@@ -911,15 +911,24 @@ func (e *engine) collectConflicts(subject string, r *resolver) []conflictRec {
 	if !ok {
 		return nil
 	}
-	// The model is shown after the specificity guard, so its conflict is
-	// stated against the value shown, and a vaguer form of that value is not
-	// a disagreement with it.
-	var agree func(a, b string) bool
+	// The model is shown after the specificity guard. When the guard
+	// overrode the ranked winner, that is the conflict: the value shown
+	// against the value the ranking chose, whatever their sources, so an
+	// operator can see the override and correct it if the longer value is
+	// wrong. Otherwise a vaguer form of the shown value agrees with it and is
+	// no disagreement.
+	var alt scored
 	if w.obs.Attribute == observation.AttrModel {
-		w = r.mostSpecific(w)
-		agree = specificityRelated
+		ranked := w
+		w = r.mostSpecific(ranked)
+		if w.obs.Value != ranked.obs.Value {
+			alt, ok = ranked, true
+		} else {
+			alt, ok = r.conflict(w, specificityRelated)
+		}
+	} else {
+		alt, ok = r.conflict(w, nil)
 	}
-	alt, ok := r.conflict(w, agree)
 	if !ok {
 		return nil
 	}

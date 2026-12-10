@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/observation"
@@ -52,33 +53,72 @@ func TestSpecificityGuardOverridesPrecedence(t *testing.T) {
 	}
 }
 
-// A less specific form agrees with the value shown and opens no conflict; a
-// genuinely different model still does, stated against the value shown.
-func TestSpecificityGuardConflicts(t *testing.T) {
+// modelConflicts returns the model conflicts in a snapshot as "A | B".
+func modelConflicts(snap entity.Snapshot) []string {
+	var out []string
+	for _, c := range snap.Conflicts {
+		if c.Attribute == "model" {
+			out = append(out, c.ValueA+" | "+c.ValueB)
+		}
+	}
+	return out
+}
+
+// When the guard overrides the ranked winner, a conflict says so: the value
+// shown against the value the ranking chose. An operator can then see the
+// override and correct it.
+func TestSpecificityOverrideOpensConflict(t *testing.T) {
 	st := newStore(t)
 	recordModel(t, st, observation.SourceUniFi, "Widget 4K", 90)
 	recordModel(t, st, observation.SourceActiveMDNS, "Widget 4K (3rd generation)", 60)
 	snap := rebuildSnap(t, st)
-	for _, c := range snap.Conflicts {
-		if c.Attribute == "model" {
-			t.Fatalf("conflict between a model and its less specific form: %q vs %q", c.ValueA, c.ValueB)
-		}
+	got := modelConflicts(snap)
+	if len(got) != 1 || got[0] != "Widget 4K (3rd generation) | Widget 4K" {
+		t.Errorf("model conflicts = %q, want the shown value against the ranked one", got)
+	}
+}
+
+// When the more specific value wins on rank, a vaguer form agrees with it and
+// opens no conflict; a genuinely different model still does, stated against
+// the value shown.
+func TestSpecificityGuardConflicts(t *testing.T) {
+	st := newStore(t)
+	recordModel(t, st, observation.SourceActiveMDNS, "Widget 4K (3rd generation)", 90)
+	recordModel(t, st, observation.SourceUniFi, "Widget 4K", 60)
+	if got := modelConflicts(rebuildSnap(t, st)); len(got) != 0 {
+		t.Fatalf("conflict between a model and its less specific form: %q", got)
 	}
 
 	recordModel(t, st, observation.SourceFingerbank, "Widget HD", 70)
-	snap = rebuildSnap(t, st)
-	var found bool
-	for _, c := range snap.Conflicts {
-		if c.Attribute != "model" {
-			continue
-		}
-		found = true
-		if c.ValueA != "Widget 4K (3rd generation)" || c.ValueB != "Widget HD" {
-			t.Errorf("conflict = %q vs %q, want the shown model against the different one", c.ValueA, c.ValueB)
+	got := modelConflicts(rebuildSnap(t, st))
+	if len(got) != 1 || got[0] != "Widget 4K (3rd generation) | Widget HD" {
+		t.Errorf("model conflicts = %q, want the shown model against the different one", got)
+	}
+}
+
+// A weak, old, longer report must not hold the model against fresh ones. The
+// log keeps a value's first row forever, so without a floor on the guard's
+// candidates this value would win for the life of the database.
+func TestStaleLongerModelDoesNotLockIn(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	sink := observation.NewSink("seed", st)
+	rec := func(src observation.Source, v string, conf int, at time.Time) {
+		if _, err := sink.Record(ctx, src, observation.SubjectMAC, namingMAC,
+			observation.AttrModel, v, conf, observation.At(at)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if !found {
-		t.Error("a different model opened no conflict")
+	rec(observation.SourceFingerbank, "Widget X Pro Max", 20, testT0.Add(-300*24*time.Hour))
+	for i := range 5 {
+		rec(observation.SourceActiveMDNS, "Widget X", 90, testT0.Add(-time.Duration(i)*time.Minute))
+	}
+	snap := rebuildSnap(t, st)
+	if got := snap.Hosts[0].Model; got != "Widget X" {
+		t.Errorf("model = %q, want the fresh value: a stale longer one must not lock in", got)
+	}
+	if got := modelConflicts(snap); len(got) != 0 {
+		t.Errorf("model conflicts = %q, want none: the stale value is below the conflict floor", got)
 	}
 }
 

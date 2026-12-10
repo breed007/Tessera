@@ -76,10 +76,10 @@ test("a bed has one tab stop and a labeled cell per address", () => {
 });
 
 test("a stacked bed labels rows with the last two octets and marks each bed's start", () => {
-  const entries = Array.from({ length: 1024 }, (_, i) => ({ ip: `198.51.${100 + (i >> 8)}.${i & 255}`, state: "free" }));
+  const entries = Array.from({ length: 1024 }, (_, i) => ({ ip: `198.18.${4 + (i >> 8)}.${i & 255}`, state: "free" }));
   const html = M.bedHTML(entries, { focus: 0, multiBed: true });
   assert.equal((html.match(/class="bed-row bed-start"/g) || []).length, 3);
-  assert.match(html, /<span class="bed-label bed-start">101\.0<\/span>/);
+  assert.match(html, /<span class="bed-label bed-start">5\.0<\/span>/);
 });
 
 test("names are escaped wherever they reach markup", () => {

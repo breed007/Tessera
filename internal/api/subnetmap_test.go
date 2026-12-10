@@ -208,15 +208,17 @@ func TestSubnetMapHidden(t *testing.T) {
 }
 
 // A /22 is four beds stacked in one response; a /20 opens one bed at a time
-// with a summary of all sixteen.
+// with a summary of all sixteen. RFC 5737's documentation ranges are single
+// /24s, so the wider networks come from the RFC 2544 benchmarking range,
+// 198.18.0.0/15.
 func TestSubnetMapLargerPrefixes(t *testing.T) {
 	h := newMapHarness(t)
-	for _, c := range []string{"198.51.100.0/22", "203.0.112.0/20"} {
+	for _, c := range []string{"198.18.4.0/22", "198.18.16.0/20"} {
 		if code, out := h.do(h.operator, "POST", "/api/v1/subnet/create", map[string]any{"cidr": c}); code != 200 {
 			t.Fatalf("create %s → %d %s", c, code, out)
 		}
 	}
-	code, m, _ := h.subnetMap(h.viewer, "/api/v1/subnet/198.51.100.0/22/map")
+	code, m, _ := h.subnetMap(h.viewer, "/api/v1/subnet/198.18.4.0/22/map")
 	if code != 200 || m.Beds != 4 || m.BedCount != 4 || len(m.Entries) != 1024 || len(m.Summary) != 4 {
 		t.Fatalf("/22: %d beds=%d count=%d entries=%d summary=%d", code, m.Beds, m.BedCount, len(m.Entries), len(m.Summary))
 	}
@@ -227,15 +229,15 @@ func TestSubnetMapLargerPrefixes(t *testing.T) {
 		t.Errorf("/22 usable %d", m.Counts.Usable)
 	}
 
-	code, m, _ = h.subnetMap(h.viewer, "/api/v1/subnet/203.0.112.0/20/map")
+	code, m, _ = h.subnetMap(h.viewer, "/api/v1/subnet/198.18.16.0/20/map")
 	if code != 200 || m.Beds != 16 || m.BedCount != 1 || len(m.Entries) != 256 || len(m.Summary) != 16 {
 		t.Fatalf("/20: %d beds=%d count=%d entries=%d", code, m.Beds, m.BedCount, len(m.Entries))
 	}
-	code, m, _ = h.subnetMap(h.viewer, "/api/v1/subnet/203.0.112.0/20/map?bed=15&beds=4")
-	if code != 200 || m.BedFirst != 15 || m.BedCount != 1 || m.Entries[0].IP != "203.0.127.0" || m.Entries[255].State != "broadcast" {
+	code, m, _ = h.subnetMap(h.viewer, "/api/v1/subnet/198.18.16.0/20/map?bed=15&beds=4")
+	if code != 200 || m.BedFirst != 15 || m.BedCount != 1 || m.Entries[0].IP != "198.18.31.0" || m.Entries[255].State != "broadcast" {
 		t.Errorf("/20 bed 15: %d first=%d count=%d %s", code, m.BedFirst, m.BedCount, m.Entries[0].IP)
 	}
-	if m.Summary[15].CIDR != "203.0.127.0/24" {
+	if m.Summary[15].CIDR != "198.18.31.0/24" {
 		t.Errorf("summary 15 = %+v", m.Summary[15])
 	}
 }
@@ -247,7 +249,7 @@ func TestSubnetMapRefusals(t *testing.T) {
 		"/api/v1/subnet/192.0.2.0%2F24/map?beds=9": 400,
 		"/api/v1/subnet/not-a-cidr/map":            400,
 		"/api/v1/subnet/2001:db8::%2F64/map":       400,
-		"/api/v1/subnet/10.0.0.0%2F8/map":          400,
+		"/api/v1/subnet/198.18.0.0%2F15/map":       400,
 		"/api/v1/subnet/198.51.100.0%2F24/map":     404,
 	} {
 		if code, _ := h.do(h.viewer, "GET", path, nil); code != want {

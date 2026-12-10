@@ -129,6 +129,33 @@ func TestHoneypotNeverAttachesToTheGateway(t *testing.T) {
 	l.assertHoneypotStandsAlone(l.fold(hpT0.Add(time.Minute)))
 }
 
+// A honeypot that presents the gateway's own SSH host key must not be keyed
+// on it (2.0 E4): the key is anchored to the gateway's MAC, so it would pull
+// the decoy onto the gateway the way ARP would. A UDN only the honeypot
+// shows does not key it either.
+func TestHoneypotIsNotKeyedOnIdentifiers(t *testing.T) {
+	l := newHoneypotLog(t)
+	key := observation.SSHFingerprintID([]byte("decoy test gateway host key"))
+	l.exclude()
+	l.gatewayARP(hpT0)
+	l.declare(hpT0)
+	l.rec(hpT0, observation.SourceActiveSSH, observation.SubjectIPv4, gwIP, observation.AttrDeviceID, key, observation.ConfDeviceIDMedium)
+	later := hpT0.Add(time.Hour)
+	l.rec(later, observation.SourceActiveTCP, observation.SubjectIPv4, honeypot, observation.AttrOpenPort, "tcp/22", 85)
+	l.rec(later, observation.SourceActiveSSH, observation.SubjectIPv4, honeypot, observation.AttrDeviceID, key, observation.ConfDeviceIDMedium)
+	l.rec(later, observation.SourceActiveSSDP, observation.SubjectIPv4, honeypot, observation.AttrDeviceID,
+		"udn:00000000-0000-4000-8000-000000000077", observation.ConfDeviceIDHigh)
+	now := later.Add(time.Minute)
+	l.assertHoneypotStandsAlone(l.fold(now))
+	snap, err := New(l.st, nil, Params{Now: func() time.Time { return now }}).Replay(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.SharedDeviceIDs) != 0 {
+		t.Errorf("bait from the honeypot made %v shared", snap.SharedDeviceIDs)
+	}
+}
+
 // A controller outage: no polls for a month, the exclusion persists, and so
 // does the guard. Fresh ARP from the gateway still cannot claim the address.
 func TestHoneypotGuardHoldsThroughAControllerOutage(t *testing.T) {

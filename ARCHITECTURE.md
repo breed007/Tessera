@@ -205,6 +205,10 @@ the fold, from the log alone:
   shared. That fails safe (no link, never a wrong one), but it means
   identifiers do not follow moves at that cadence; the default cycle is 15
   minutes.
+- **Honeypots.** A current controller-declared honeypot (2.0 E3) keeps its own
+  `ip:` host. Its identifier sightings are dropped before any rule runs: a
+  honeypot can present the gateway's host key, which is anchored to the
+  gateway's MAC and would otherwise pull the decoy onto the gateway.
 - **Same device.** Identifiers seen together on one address are one device, so
   a pass that misses one probe does not re-key the host. A medium identifier
   never joins two groups that each hold a different high one.

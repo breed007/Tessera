@@ -159,6 +159,20 @@ func (e *engine) resolveIdentities() {
 	ids := e.ids
 	gap := e.params.StaleAfter
 
+	// 0. A current honeypot (2.0 E3) keeps its own ip-keyed host. What it
+	// presents is bait, often the gateway's own host key or certificate, so
+	// its sightings neither key it, link it, nor make an identifier shared.
+	for id, byIP := range ids.sightings {
+		for ip := range byIP {
+			if e.isDecoy(ip) {
+				delete(byIP, ip)
+			}
+		}
+		if len(byIP) == 0 {
+			delete(ids.sightings, id)
+		}
+	}
+
 	// 1. Episodes.
 	for _, id := range sortedKeys(ids.sightings) {
 		byIP := ids.sightings[id]

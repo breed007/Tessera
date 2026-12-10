@@ -286,8 +286,20 @@ func TestSweepSendsNothingToExcludedTargets(t *testing.T) {
 	p.pinger = w.pinger()
 	defer p.pinger.Close()
 
+	// A completed sweep is one cycle for the collapse warning (2.0 E6).
+	cycles := 0
+	p.SetCycleObserver(func(name string, _ int) {
+		if name != "active" {
+			t.Errorf("sweep reported as %q", name)
+		}
+		cycles++
+	})
+
 	p.sweep(context.Background(), discardSink())
 
+	if cycles != 1 {
+		t.Errorf("a completed sweep reported %d cycles, want 1", cycles)
+	}
 	for _, ip := range []string{"192.0.2.1", "192.0.2.4", "192.0.2.5", "192.0.2.6", "192.0.2.7", "192.0.2.9", "192.0.2.11"} {
 		if n := w.count(a(ip)); n != 0 {
 			t.Errorf("%s is excluded but received %d send(s)", ip, n)

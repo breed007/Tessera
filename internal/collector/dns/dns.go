@@ -136,6 +136,9 @@ func (c *Collector) runOnce(ctx context.Context, sink *observation.Sink) {
 		return
 	}
 	c.Success(fmt.Sprintf("%d DNS record(s)", written))
+	if firstErr == nil {
+		c.Cycle(written)
+	}
 }
 
 // ── local files ──────────────────────────────────────────────────────────────

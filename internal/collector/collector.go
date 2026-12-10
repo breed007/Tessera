@@ -39,12 +39,40 @@ type Status struct {
 // Reporter is implemented by collectors that publish a Status (UniFi, Fingerbank).
 type Reporter interface{ Status() Status }
 
+// CycleObserver receives a collector's completed cycles: how many devices
+// each one returned (2.0 E6, the collapse warning).
+type CycleObserver func(collector string, devices int)
+
+// CycleReporter is implemented by collectors that run in cycles and report
+// their result counts.
+type CycleReporter interface{ SetCycleObserver(CycleObserver) }
+
 // Health is a concurrency-safe last-run tracker a collector embeds and exposes
-// via Status(). It satisfies Reporter.
+// via Status(). It satisfies Reporter and CycleReporter.
 type Health struct {
-	name string
-	mu   sync.Mutex
-	st   Status
+	name  string
+	mu    sync.Mutex
+	st    Status
+	cycle CycleObserver
+}
+
+// SetCycleObserver installs the receiver of Cycle reports. Call before Run.
+func (h *Health) SetCycleObserver(fn CycleObserver) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cycle = fn
+}
+
+// Cycle reports a completed cycle that returned devices devices. Report only
+// cycles whose device reads succeeded: a failed read is an unreachable
+// collector, not a small result.
+func (h *Health) Cycle(devices int) {
+	h.mu.Lock()
+	fn := h.cycle
+	h.mu.Unlock()
+	if fn != nil {
+		fn(h.name, devices)
+	}
 }
 
 // NewHealth returns a tracker in the "idle" state with an optional detail.

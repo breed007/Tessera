@@ -90,6 +90,7 @@ func (c *Collector) runOnce(ctx context.Context, sink *observation.Sink) {
 		}
 	}
 	c.Success(fmt.Sprintf("read %d lease(s) from %d file(s)", leases, len(c.cfg.Files)))
+	c.Cycle(leases)
 }
 
 // emitLease records the binding, hostname, and (dynamic) lease class for a lease.

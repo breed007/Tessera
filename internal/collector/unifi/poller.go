@@ -110,14 +110,21 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	// client, device and network reads.
 	p.firstOnce.Do(func() { close(p.firstPoll) })
 
+	// The cycle's device count (clients plus the controller's own devices)
+	// feeds the collapse warning, and only when both reads succeeded.
+	devicesSeen, readsOK := 0, true
 	if clients, err := p.client.fetchClients(ctx); err != nil {
 		firstErr = errOnce(firstErr, err)
+		readsOK = false
 	} else {
+		devicesSeen += len(clients)
 		emits = append(emits, mapClients(clients)...)
 	}
 	if devices, err := p.client.fetchDevices(ctx); err != nil {
 		firstErr = errOnce(firstErr, err)
+		readsOK = false
 	} else {
+		devicesSeen += len(devices)
 		for _, d := range devices {
 			// Surfaces the exact model code the controller reports — handy when a
 			// code isn't in the bundled name table (run with -debug).
@@ -146,6 +153,9 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 		written++
 	}
 	p.log.Info("unifi poll complete", "observations", written)
+	if readsOK {
+		p.Cycle(devicesSeen)
+	}
 	if firstErr != nil {
 		p.Failure(firstErr)
 	} else {

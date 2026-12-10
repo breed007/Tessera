@@ -65,6 +65,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	}
 	var emits []emit
 	var firstErr error
+	guestCount := 0
 	for _, n := range nodes {
 		for _, kind := range []string{"qemu", "lxc"} {
 			guests, err := p.client.fetchGuests(ctx, n.Node, kind)
@@ -81,6 +82,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 					firstErr = errOnce(firstErr, err)
 					continue
 				}
+				guestCount++
 				emits = append(emits, mapGuest(kind, g.Name, cfg)...)
 			}
 		}
@@ -102,6 +104,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 		p.Failure(firstErr)
 	} else {
 		p.Success(fmt.Sprintf("polled — %d guest observations", written))
+		p.Cycle(guestCount)
 	}
 	return firstErr
 }

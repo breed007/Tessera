@@ -108,6 +108,12 @@ func (c Config) Validate() error {
 			return fmt.Errorf("config: sensor source kind %q must be 'interface' or 'span'", s.Kind)
 		}
 	}
+	if f := c.Health.CollapseFraction; f < 0 || f > 1 {
+		return fmt.Errorf("config: health.collapse_fraction %v must be between 0 and 1", f)
+	}
+	if c.Health.CollapseWindow < 0 || c.Health.CollapseMinCycles < 0 {
+		return fmt.Errorf("config: health.collapse_window and health.collapse_min_cycles must not be negative")
+	}
 	if c.DNS.Enabled {
 		switch c.DNS.ServerType {
 		case "", "adguard", "pihole", "technitium":

@@ -97,7 +97,16 @@ type Engine struct {
 	cfg   Config
 	log   *slog.Logger
 	httpc *http.Client
+	hold  AbsenceHold
 }
+
+// AbsenceHold reports whether a host that has just gone offline must not be
+// reported as offline yet, because the only collectors that would have seen it
+// are in collapse (2.0 E6). The host keeps its last state until the hold ends.
+type AbsenceHold func(ctx context.Context, snap entity.Snapshot, h entity.Host) bool
+
+// SetAbsenceHold installs the collapse guard. Nil holds nothing.
+func (e *Engine) SetAbsenceHold(h AbsenceHold) { e.hold = h }
 
 func New(store Store, cfg Config, log *slog.Logger) *Engine {
 	if log == nil {
@@ -176,6 +185,7 @@ func (e *Engine) Process(ctx context.Context) error {
 	}
 	quiet := quietSubjects(snap)
 	var events []Event
+	held := 0
 	for _, host := range snap.Hosts {
 		a := byHost[host.ID]
 		hs := hostState{}
@@ -197,7 +207,15 @@ func (e *Engine) Process(ctx context.Context) error {
 				events = append(events, Event{TypeNewDevice, "New device", fmt.Sprintf("🆕 New device: %s%s%s", name, ipSuffix(hs.IP), descSuffix(host)), host.StableID, host.FirstSeen, "", ""})
 			}
 		default:
-			if old.Online && !hs.Online {
+			if old.Online && !hs.Online && e.hold != nil && e.hold(ctx, snap, host) {
+				// Absence during a collector collapse is not a departure: no
+				// event, no alert, and the host stays online in the state so
+				// the offline is reported if the hold ends and it is still
+				// gone, and no spurious "back online" if it returns.
+				hs = old
+				cur.Hosts[host.StableID] = hs
+				held++
+			} else if old.Online && !hs.Online {
 				events = append(events, Event{TypeOffline, "Device offline", fmt.Sprintf("🔴 Offline: %s%s", name, ipSuffix(old.IP)), host.StableID, time.Now(), "online", "offline"})
 			} else if !old.Online && hs.Online {
 				events = append(events, Event{TypeOnline, "Device online", fmt.Sprintf("🟢 Back online: %s%s", name, ipSuffix(hs.IP)), host.StableID, time.Now(), "offline", "online"})
@@ -247,6 +265,9 @@ func (e *Engine) Process(ctx context.Context) error {
 		}
 	}
 
+	if held > 0 {
+		e.log.Info("offline held: the collectors that saw these devices are in collapse", "hosts", held)
+	}
 	if !firstRun && len(events) > 0 {
 		// Deterministic order so a burst reads sensibly.
 		sort.SliceStable(events, func(i, j int) bool { return events[i].Type < events[j].Type })

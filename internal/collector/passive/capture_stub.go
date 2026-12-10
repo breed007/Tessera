@@ -8,3 +8,7 @@ package passive
 func openCapture(_ CaptureConfig) (captureHandle, error) {
 	return nil, ErrNoPcap
 }
+
+// CaptureBuilt reports whether this binary can capture packets. The released
+// binaries cannot (2.0 E6 lists that among what the install cannot see).
+const CaptureBuilt = false

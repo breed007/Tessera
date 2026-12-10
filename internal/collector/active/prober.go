@@ -8,8 +8,10 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/collector/passive"
 	"github.com/breed007/Tessera/internal/observation"
 )
@@ -112,7 +114,34 @@ type Prober struct {
 
 	pinger      *icmpPinger
 	icmpLogOnce sync.Once // which ICMP mode is in use is logged once per prober
+
+	cycle    collector.CycleObserver // receives each sweep's live-host count (2.0 E6)
+	icmpMode atomic.Value            // an ICMP* mode string; see ICMP
 }
+
+// ICMP modes, as ICMP reports them.
+const (
+	ICMPOff         = "off"         // turned off in discovery settings
+	ICMPNotStarted  = "not_started" // the prober has not opened its socket yet
+	ICMPDatagram    = "datagram"    // unprivileged datagram ICMP
+	ICMPRaw         = "raw"         // raw socket fallback under CAP_NET_RAW
+	ICMPUnavailable = "unavailable" // neither socket could be opened
+)
+
+// ICMP reports which ICMP mode the scheduled sweep uses.
+func (p *Prober) ICMP() string {
+	if !p.icmpEnabled {
+		return ICMPOff
+	}
+	if m, _ := p.icmpMode.Load().(string); m != "" {
+		return m
+	}
+	return ICMPNotStarted
+}
+
+// SetCycleObserver installs the receiver of each completed sweep's live-host
+// count (collector.CycleReporter). Call before Run.
+func (p *Prober) SetCycleObserver(fn collector.CycleObserver) { p.cycle = fn }
 
 // openPinger opens the ICMP socket and logs, once, which kind is in use or that
 // none is. Later failures go to debug so a long-running daemon does not repeat
@@ -216,6 +245,13 @@ func (p *Prober) Run(ctx context.Context, sink *observation.Sink) error {
 		if pinger := p.openPinger("active prober"); pinger != nil {
 			p.pinger = pinger
 			defer pinger.Close()
+			if pinger.mode == icmpRaw {
+				p.icmpMode.Store(ICMPRaw)
+			} else {
+				p.icmpMode.Store(ICMPDatagram)
+			}
+		} else {
+			p.icmpMode.Store(ICMPUnavailable)
 		}
 	}
 
@@ -280,7 +316,7 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	targets, excluded := p.withoutExcluded(targets)
 	p.log.Info("active sweep starting", "targets", len(targets), "excluded", excluded)
 
-	p.probeTargets(ctx, targets, sink)
+	live := p.probeTargets(ctx, targets, sink)
 
 	// Thorough Wake (opt-in, default ON): aggressively power-saving devices
 	// (wired cameras, thermostats, smart plugs, TVs, sleeping phones) often miss
@@ -308,7 +344,12 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 		}
 	}
 
-	p.log.Info("active sweep complete", "targets", len(targets), "refused_mid_sweep", p.send.refused.Swap(0))
+	p.log.Info("active sweep complete", "targets", len(targets), "live", live, "refused_mid_sweep", p.send.refused.Swap(0))
+	// Only a sweep that ran to the end is a cycle; one cut short by shutdown
+	// would read as a collapse on the next start.
+	if p.cycle != nil && ctx.Err() == nil {
+		p.cycle(p.Name(), live)
+	}
 }
 
 // refreshGuard re-resolves MAC and FQDN exclusions before a sweep or rescan.
@@ -342,10 +383,12 @@ func (p *Prober) withoutExcluded(targets []netip.Addr) ([]netip.Addr, int) {
 
 // probeTargets probes every address with bounded concurrency, then harvests the
 // kernel ARP cache for the L2 bindings the probing populated. Shared by the
-// scheduled sweep and the on-demand ProbeOnce.
-func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *observation.Sink) {
+// scheduled sweep and the on-demand ProbeOnce. It returns how many targets
+// answered.
+func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *observation.Sink) int {
 	sem := make(chan struct{}, p.concurrency)
 	var wg sync.WaitGroup
+	var live atomic.Int64
 	for _, ip := range targets {
 		if ctx.Err() != nil {
 			break
@@ -360,7 +403,9 @@ func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *o
 					p.log.Error("active probe panicked (recovered)", "ip", ip.String(), "panic", r)
 				}
 			}()
-			p.probeHost(ctx, ip, sink)
+			if p.probeHost(ctx, ip, sink) {
+				live.Add(1)
+			}
 		}(ip)
 	}
 	wg.Wait()
@@ -368,6 +413,7 @@ func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *o
 	if p.arpTableOn {
 		p.harvestARP(ctx, targets, sink)
 	}
+	return int(live.Load())
 }
 
 // ProbeOnce probes an explicit set of addresses a single time — the engine
@@ -411,9 +457,10 @@ func EnumerateTargets(cidrs []string) (targets []netip.Addr, skipped []string, e
 
 // probeHost runs the probe sequence for one address, emitting only positive
 // findings — a host that doesn't answer yields nothing (absence is not a fact).
-func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation.Sink) {
+// It reports whether the host answered, which the sweep counts for the
+// collapse warning (2.0 E6).
+func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation.Sink) (alive bool) {
 	ipStr := ip.String()
-	alive := false
 
 	if p.pinger != nil {
 		if p.limiter.wait(ctx) != nil {
@@ -584,6 +631,7 @@ func (p *Prober) probeHost(ctx context.Context, ip netip.Addr, sink *observation
 	if p.identityOn {
 		p.recordDeviceIDs(ctx, sink, ipStr, open)
 	}
+	return alive
 }
 
 // recordNTLM runs the Windows identity probe and emits what the CHALLENGE

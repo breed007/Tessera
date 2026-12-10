@@ -191,6 +191,15 @@ reconcile:
   forget_dormant_enabled: false  # auto-forget devices not seen for N days (deletes history + annotations)
   forget_dormant_days: 30        # the dormancy window when the above is enabled
 
+health:
+  # Collapse warning: a collector whose cycle returns fewer than this fraction
+  # of its median count over the window raises a warning, and devices only it
+  # reported are not marked offline while the warning lasts. A network that
+  # really shrinks re-baselines after about half the window.
+  collapse_fraction: 0.5
+  collapse_window: 48h
+  collapse_min_cycles: 6         # cycles recorded before the warning arms
+
 api:
   enabled: true
   # Serves the read API + minimal web UI. Binds ALL interfaces by default so it's

@@ -61,6 +61,32 @@ left to right and top to bottom like the addresses themselves.
 Larger prefixes (/23, /22) show as stacked /24 beds. IPv6 does not fit a grid and
 is not part of 2.0 (plan §8).
 
+**As built in U2.** These choices fill in what the paragraphs above leave open:
+
+- **Wider than /22:** the floor shows one /24 bed at a time, with a row of
+  every bed and its count above it (a list for more than sixteen). The rail
+  thumbnail of such a network draws one cell per bed, darker the fuller it is.
+  Networks wider than /16 are not mapped.
+- **New** means first seen in the last seven days and not yet marked expected.
+  "Not yet marked expected" alone put the rim on nearly every tile of a
+  network whose operator has never reviewed it, and a mark on every tile says
+  nothing.
+- **Decoy:** a bare tile with an outlined edge and a ring at its center, plus
+  the cut, since a decoy is always kept out of probing. It is not glazed: a
+  honeypot is not a device of any family.
+- **Free but kept out:** a no-probe range shows its cut as a line through the
+  bare bed, so the exclusion is visible where it takes effect before anything
+  is there.
+- **Hidden devices** keep their address in use and show as unglazed cut
+  tiles named only "hidden device".
+- **The network and broadcast addresses** are empty sockets, without the
+  free pin-prick.
+- **Keyboard:** the bed is one grid with one tab stop. Arrow keys move across
+  it (left and right run on across row ends, as addresses do), Home and End
+  go to the row's ends (with Ctrl, the bed's), Page Up and Page Down move four
+  rows, and Enter or Space selects. Enter on the selected tile opens the
+  device. Each tile is labeled with its address, name, family, state and marks.
+
 ---
 
 ## 4. Tokens
@@ -182,6 +208,10 @@ at sunset.
 - **Right: the ledger.** The selected device. Under 1100 px it moves below the
   floor; at phone width the rail becomes a row of thumbnails and tiles shrink to
   17 px.
+- **Until U3 builds the ledger,** the right column describes the selected
+  address and opens the 1.x device page. Until U5 and U6 build their screens,
+  the rail also links the 1.x screens (All devices, topology, switch ports,
+  findings, observations, activity), with each count beside its link.
 - **The top bar carries one sentence of change**, not summary cards. "Since you
   last looked: 3 devices appeared, 1 left, 2 were reclassified", each phrase a
   link into the changes view.

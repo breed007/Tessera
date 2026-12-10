@@ -46,6 +46,7 @@ type engine struct {
 
 	// first-pass identity resolution
 	ownerCand map[string]*resolver // ip -> candidate ip_binding observations (value = mac)
+	decoyIPs  map[string]bool      // addresses a controller declared as honeypots
 
 	// second-pass accumulation, keyed by canonical host id ("mac:.." / "ip:..")
 	hosts   map[string]*hostAcc
@@ -105,6 +106,7 @@ func newEngine(now time.Time, p Params) *engine {
 		merges:     map[string]string{},
 		precedence: map[string]string{},
 		ownerCand:  map[string]*resolver{},
+		decoyIPs:   map[string]bool{},
 		hosts:      map[string]*hostAcc{},
 		ifaces:     map[string]*ifaceAcc{},
 		addrs:      map[string]*addrAcc{},
@@ -119,6 +121,12 @@ func newEngine(now time.Time, p Params) *engine {
 // observeBinding records an ip_binding candidate so pass 1 can pick the current
 // owner MAC of each IP by effective confidence.
 func (e *engine) observeBinding(obs observation.Observation) {
+	if controllerDecoy(obs) {
+		if ip, _, err := netid.NormalizeIP(obs.Subject); err == nil {
+			e.decoyIPs[ip] = true
+		}
+		return
+	}
 	if obs.Attribute != observation.AttrIPBinding || obs.SubjectType != observation.SubjectMAC {
 		return
 	}
@@ -139,6 +147,13 @@ func (e *engine) observeBinding(obs observation.Observation) {
 // reassignment (the most recent/strongest binding wins). The owner MAC is the
 // observation's subject (ip_binding is keyed by MAC subject, IP value).
 func (e *engine) currentOwner(ip string) (string, bool) {
+	// A controller-declared honeypot address has no owner MAC, whatever
+	// answers ARP for it. The gateway that hosts the honeypot answers for the
+	// address itself, so without this the decoy class would land on the
+	// gateway and the gateway would be shown holding the honeypot's address.
+	if e.decoyIPs[ip] {
+		return "", false
+	}
 	r := e.ownerCand[ip]
 	if r == nil {
 		return "", false
@@ -216,7 +231,8 @@ func (e *engine) applyMAC(h *hostAcc, obs observation.Observation) {
 	switch obs.Attribute {
 	case observation.AttrIPBinding:
 		ip, ver, err := netid.NormalizeIP(obs.Value)
-		if err != nil {
+		if err != nil || e.decoyIPs[ip] {
+			// A honeypot address stays on its own ip-keyed host (currentOwner).
 			return
 		}
 		a := e.addr(ip, ver, h.stableID)
@@ -450,6 +466,14 @@ func (e *engine) score(obs observation.Observation) scored {
 		eff:  effective(obs.Confidence, obs.ObservedAt, e.now, e.params.ConfidenceHalfLife),
 		tier: tierFor(obs),
 	}
+}
+
+// controllerDecoy reports whether obs is a controller declaring an address a
+// honeypot: the UniFi poller's decoy class on an IP subject (2.0 E3).
+func controllerDecoy(obs observation.Observation) bool {
+	return obs.Source == observation.SourceUniFi &&
+		(obs.SubjectType == observation.SubjectIPv4 || obs.SubjectType == observation.SubjectIPv6) &&
+		obs.Attribute == observation.AttrDeviceClass && deviceclass.Normalize(obs.Value) == deviceclass.Decoy
 }
 
 // portOnlyVerdict reports whether a logged observation is a verdict that

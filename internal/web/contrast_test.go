@@ -182,6 +182,11 @@ func TestTokenContrast(t *testing.T) {
 		check("mark", "--ink-3 vs --mortar (pin-prick, outline)", ratio(col("--ink-3"), mortar), 3)
 		check("mark", "--ink-3 vs --bed (control edge)", ratio(col("--ink-3"), col("--bed")), 3)
 		check("mark", "--ink vs --mortar (focus, selected)", ratio(col("--ink"), mortar), 3)
+		// The decoy: a bed-colored tile with an --ink-3 edge against the
+		// mortar and an --ink ring on the bed (components.css). The free
+		// cut is an --ink-3 line on the mortar, the pin-prick pair above.
+		check("mark", "--ink-3 vs --mortar (decoy edge)", ratio(col("--ink-3"), mortar), 3)
+		check("mark", "--ink vs --bed (decoy ring)", ratio(col("--ink"), col("--bed")), 3)
 
 		m := cssRGBA.FindStringSubmatch(theme.v["--tile-edge"])
 		if m == nil {

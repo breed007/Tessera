@@ -117,8 +117,10 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 
 With the daemon running, the inventory UI + read API are at **http://<host>:10404**
 (it binds all interfaces by default; set `api.listen_addr: 127.0.0.1:10404` for
-localhost-only). The UI shows the inventory,
-per-host detail with full observation-history provenance, conflicts, new/unexpected
+localhost-only). The UI opens on the network floor: each IPv4 network as a
+mosaic of its address space, one tile per address, colored by device family and
+marked by state, with a sortable list of the same addresses. It also shows the
+full inventory, per-host detail with full observation-history provenance, conflicts, new/unexpected
 devices, and lets you annotate hosts (name, device class, "expected", notes) — those
 annotations are authoritative and survive future discovery.
 

@@ -1,0 +1,181 @@
+/* The 2.0 shell (docs/design-2.0.md §5): the top bar, the network rail, the
+   floor with its mosaic and list, and the selection beside it. Built from the
+   tokens in tokens.css and the tiles in components.css; no color literals. */
+
+/* Read by screen readers, not drawn. */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.table-scroll { overflow-x: auto; }
+
+/* ── top bar ───────────────────────────────────────────────────────────────── */
+header.top {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 10px 20px;
+  background: var(--bed);
+  border-bottom: 1px solid var(--rule);
+}
+header.top .mark { margin: 0; }
+.top-search {
+  flex: 1 1 260px; max-width: 460px;
+  display: flex; align-items: center; gap: 8px;
+  min-height: 34px; padding: 6px 12px;
+  background: var(--mortar); color: var(--ink-2);
+  border: 1px solid var(--ink-3); border-radius: var(--r-control);
+  cursor: pointer; text-align: left; font-size: var(--fs-small);
+}
+.top-search:hover { color: var(--ink); }
+.top-search span { flex: 1; }
+.top-search kbd { font: inherit; font-size: var(--fs-small); color: var(--ink-2); }
+header.top .userbar { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: var(--fs-small); }
+header.top .userbar .role { color: var(--ink-2); }
+.signout { background: none; border: 0; padding: 2px 4px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* ── frame ─────────────────────────────────────────────────────────────────── */
+.shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: calc(100vh - 56px); }
+.shell > main { padding: 22px 28px 40px; max-width: none; min-width: 0; }
+
+/* ── network rail ──────────────────────────────────────────────────────────── */
+.rail { padding: 18px 12px; display: flex; flex-direction: column; gap: 20px; border-right: 1px solid var(--rule); }
+.rail h2 { font-size: var(--fs-small); font-weight: var(--w-strong); color: var(--ink-2); margin: 0 0 6px 8px; }
+.rail ul { list-style: none; margin: 0; padding: 0; }
+.net {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; align-items: center;
+  width: 100%; text-align: left; cursor: pointer;
+  background: none; border: 1px solid transparent; border-radius: var(--r-panel); padding: 6px;
+}
+.net:hover { border-color: var(--rule); background: var(--bed); }
+.net[aria-current="true"] { background: var(--bed); border-color: var(--ink-3); }
+.net b { display: block; font-weight: var(--w-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net small { display: block; font-size: var(--fs-small); color: var(--ink-2); }
+.thumb {
+  width: 48px; height: 48px; display: grid;
+  grid-template-columns: repeat(16, 1fr); grid-template-rows: repeat(16, 1fr); gap: 0;
+  padding: 2px; background: var(--mortar); border-radius: var(--r-tile); box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+.thumb i { border-radius: 1px; background: var(--glaze, transparent); }
+.thumb i.stale { background: color-mix(in srgb, var(--glaze) var(--stale), var(--mortar)); }
+.thumb.beds { grid-template-columns: repeat(var(--side), 1fr); grid-template-rows: repeat(var(--side), 1fr); gap: 2px; }
+.thumb .bed-cell { background: transparent; box-shadow: inset 0 0 0 1px var(--rule); }
+.thumb .bed-cell.l1 { background: color-mix(in srgb, var(--ink-3) 35%, var(--mortar)); }
+.thumb .bed-cell.l2 { background: color-mix(in srgb, var(--ink-3) 70%, var(--mortar)); }
+.thumb .bed-cell.l3 { background: var(--ink-2); }
+.rail-link {
+  display: flex; align-items: baseline; gap: 6px; width: 100%;
+  padding: 5px 8px; border: 0; border-radius: var(--r-control);
+  background: none; color: var(--ink); text-align: left; text-decoration: none; cursor: pointer;
+}
+.rail-link:hover { background: var(--bed); }
+.rail-link[aria-current="page"] { background: var(--bed); font-weight: var(--w-strong); box-shadow: inset 2px 0 0 var(--ink); }
+.rail-link small { color: var(--ink-2); font-size: var(--fs-small); }
+.rail .rail-empty { color: var(--ink-2); font-size: var(--fs-small); margin: 0 8px; }
+
+/* ── the floor ─────────────────────────────────────────────────────────────── */
+.network { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+.floor { min-width: 0; }
+.floor-head { display: flex; align-items: baseline; gap: 6px 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.floor-head h1 { font-size: var(--fs-display); font-weight: var(--w-display); letter-spacing: -0.02em; line-height: 1.15; margin: 0; }
+.floor-head p { margin: 0; color: var(--ink-2); flex: 1 1 260px; }
+.floor-head .segmented { margin-left: auto; }
+
+.board { display: grid; grid-template-columns: auto auto; gap: 0 10px; width: max-content; max-width: 100%; overflow-x: auto; padding: 6px 6px 6px 0; }
+.bed-labels { display: grid; grid-auto-rows: var(--tile); row-gap: var(--joint); padding-top: var(--joint); }
+.bed-label { font-size: var(--fs-small); color: var(--ink-2); text-align: right; line-height: var(--tile); white-space: nowrap; }
+.bed {
+  display: flex; flex-direction: column; gap: var(--joint);
+  padding: var(--joint);
+  background: var(--mortar);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+.bed-row { display: flex; gap: var(--joint); }
+.bed-row.bed-start, .bed-label.bed-start { margin-top: 14px; }
+.bed .tile { flex: 0 0 auto; cursor: pointer; }
+.bed .tile.free { cursor: default; }
+
+.bed-index { margin: 0 0 14px; }
+.bed-index p { margin: 0 0 6px; color: var(--ink-2); font-size: var(--fs-small); }
+.bed-index ol { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.bed-index button {
+  min-width: 64px; padding: 4px 8px; text-align: left;
+  border: 1px solid var(--ink-3); border-radius: var(--r-control); background: var(--raised); cursor: pointer;
+  font-size: var(--fs-small);
+}
+.bed-index button small { display: block; color: var(--ink-2); }
+.bed-index button[aria-current="true"] { background: var(--ink); border-color: var(--ink); color: var(--bed); }
+.bed-index button[aria-current="true"] small { color: var(--bed); }
+
+.floor .legend { margin-top: 18px; max-width: 720px; }
+.floor .empty { max-width: 60ch; color: var(--ink-2); }
+
+.tip {
+  position: fixed; pointer-events: none; z-index: 40;
+  background: var(--ink); color: var(--bed); font-size: var(--fs-small); line-height: 1.35;
+  padding: 6px 9px; border-radius: 5px; max-width: 280px; white-space: pre-line;
+}
+
+/* ── the list ──────────────────────────────────────────────────────────────── */
+.list-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 0 0 12px; }
+.list-tools .control { margin: 0; }
+.list-tools .control:first-child { flex: 1 1 220px; }
+.list-count { color: var(--ink-2); font-size: var(--fs-small); margin: 0 0 8px; }
+.addr-list { font-size: var(--fs-small); }
+.addr-list th { padding: 0; }
+.addr-list th button {
+  width: 100%; padding: var(--row-pad) 10px; background: none; border: 0; text-align: left;
+  color: var(--ink-2); font-size: var(--fs-small); cursor: pointer; white-space: nowrap;
+}
+.addr-list th button:hover { color: var(--ink); }
+.addr-list th[aria-sort] button { color: var(--ink); font-weight: var(--w-strong); }
+.addr-list th[aria-sort="ascending"] button::after { content: " ▲"; }
+.addr-list th[aria-sort="descending"] button::after { content: " ▼"; }
+.addr-list tbody tr { cursor: default; }
+.addr-list tbody tr[aria-selected="true"] { background: var(--raised); box-shadow: inset 3px 0 0 var(--ink); }
+.addr-list .pick { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-weight: var(--w-strong); }
+.addr-list .fam { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.addr-list .fam .tile { --tile: 14px; display: inline-block; flex: 0 0 auto; cursor: default; }
+.addr-list .model { display: block; color: var(--ink-2); }
+.addr-list .nowrap, .addr-list td:first-child { white-space: nowrap; }
+.addr-list .marks { color: var(--ink-2); }
+
+/* ── the selection ─────────────────────────────────────────────────────────── */
+.selection {
+  background: var(--bed); border-radius: var(--r-panel); box-shadow: inset 0 0 0 1px var(--rule);
+  padding: 18px; position: sticky; top: 16px;
+}
+.selection .addr { color: var(--ink-2); margin: 0; }
+.selection h2 { font-size: var(--fs-title); line-height: 1.2; font-weight: var(--w-display); letter-spacing: -0.015em; margin: 2px 0 6px; overflow-wrap: anywhere; }
+.selection .what { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.selection .what .tile { --tile: 16px; display: inline-block; flex: 0 0 auto; cursor: default; }
+.selection .note { color: var(--ink-2); font-size: var(--fs-small); margin: 0 0 12px; }
+.selection .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
+/* Under 1100 px the selection moves below the floor (design §5). */
+@media (max-width: 1100px) {
+  .network { grid-template-columns: minmax(0, 1fr); }
+  .selection { position: static; }
+}
+
+/* At phone width the rail becomes a row of thumbnails above the floor, with
+   the other destinations after them in the same scrolling row, so every screen
+   stays reachable (U8 revisits phone width). */
+@media (max-width: 720px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .rail { flex-direction: row; overflow-x: auto; gap: 12px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--rule); }
+  .rail > section { flex: 0 0 auto; }
+  .rail h2 { display: none; }
+  .rail ul { display: flex; gap: 6px; align-items: center; }
+  .rail-link { white-space: nowrap; }
+  .net { width: auto; grid-template-columns: 32px auto; }
+  .thumb { width: 32px; height: 32px; gap: 0; }
+  .shell > main { padding: 16px; }
+  .floor-head h1 { font-size: var(--fs-title); }
+  /* Tiles keep the 24 px touch target (tokens.css), so a row of 16 runs past
+     the screen: the bed scrolls sideways under row labels that stay put, and
+     the tile cut off at the edge plus the hint say there is more. */
+  .board { width: auto; }
+  .bed-labels { position: sticky; left: 0; z-index: 1; background: var(--bed); padding-right: 6px; }
+  .floor .scroll-hint { display: block; }
+}
+.scroll-hint { display: none; margin: 6px 0 0; font-size: var(--fs-small); color: var(--ink-2); }

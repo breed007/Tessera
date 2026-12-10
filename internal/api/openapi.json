@@ -53,6 +53,23 @@
         "responses": { "200": { "description": "Subnet detail", "content": { "application/json": { "schema": { "type": "object" } } } }, "404": { "description": "Unknown subnet" } }
       }
     },
+    "/subnet/{cidr}/map": {
+      "get": {
+        "tags": ["inventory"], "summary": "A network's address map: one entry per address with state, family and flags (the mosaic)",
+        "description": "IPv4 networks from /16 to /32. A /24 or narrower is one bed; a wider network is a stack of /24 beds. Up to four beds come back at once, so a /22 arrives whole; a wider network returns one bed (or the window asked for with bed and beds) plus a summary of every bed. Counts cover the whole network. An address held by a device a hidden exclusion covers keeps its state and carries only the hidden, no-probe and no-alert flags unless include_hidden is set.",
+        "parameters": [
+          { "name": "cidr", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The network, e.g. 192.0.2.0/24. Escape the slash (192.0.2.0%2F24) or leave it literal." },
+          { "name": "bed", "in": "query", "schema": { "type": "integer", "minimum": 0 }, "description": "First /24 bed to return (default 0)" },
+          { "name": "beds", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 4 }, "description": "How many beds to return (default: all up to four; one for networks wider than /22)" },
+          { "$ref": "#/components/parameters/IncludeHidden" }
+        ],
+        "responses": {
+          "200": { "description": "Address map", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SubnetMap" } } } },
+          "400": { "description": "Not a CIDR, IPv6, wider than /16, or a bed out of range" },
+          "404": { "description": "No such network" }
+        }
+      }
+    },
     "/services": {
       "get": { "tags": ["inventory"], "summary": "All reachable services (proto/port, banner, host)", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Services", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
     },
@@ -151,6 +168,44 @@
       "IncludeHidden": { "name": "include_hidden", "in": "query", "schema": { "type": "boolean" }, "description": "Include devices a hidden exclusion covers (left out by default)" }
     },
     "schemas": {
+      "SubnetMap": {
+        "type": "object",
+        "properties": {
+          "cidr": { "type": "string", "description": "The network answered for, in canonical form: a request for 192.0.2.5/24 is answered for 192.0.2.0/24" },
+          "subnet": { "type": "object" },
+          "counts": {
+            "type": "object",
+            "description": "Over the whole network, not only the beds returned",
+            "properties": {
+              "usable": { "type": "integer", "description": "Addresses a device can hold (network and broadcast left out)" },
+              "in_use": { "type": "integer" }, "active": { "type": "integer" }, "stale": { "type": "integer" },
+              "reserved": { "type": "integer" }, "free": { "type": "integer" },
+              "kept_out": { "type": "integer", "description": "In use and kept out of probing" },
+              "conflicts": { "type": "integer", "description": "In use with any open disagreement between sources" },
+              "identity_conflicts": { "type": "integer", "description": "In use with a disagreement about what the device is (the chipped corner)" },
+              "new": { "type": "integer" }
+            }
+          },
+          "beds": { "type": "integer", "description": "/24 beds in the network (1 for a /24 or narrower)" },
+          "bed_first": { "type": "integer" },
+          "bed_count": { "type": "integer" },
+          "bed_summary": { "type": "array", "description": "Every bed, for networks wider than /24", "items": { "type": "object", "properties": { "index": { "type": "integer" }, "cidr": { "type": "string" }, "in_use": { "type": "integer" } } } },
+          "entries": { "type": "array", "description": "One per address in the beds returned, in address order", "items": { "$ref": "#/components/schemas/MapEntry" } }
+        }
+      },
+      "MapEntry": {
+        "type": "object",
+        "required": ["ip", "state"],
+        "properties": {
+          "ip": { "type": "string" },
+          "state": { "type": "string", "enum": ["active", "stale", "reserved", "free", "network", "broadcast"] },
+          "family": { "type": "string", "enum": ["infra", "compute", "personal", "media", "things", "periph", "unknown", "decoy"], "description": "Device family; absent for free and hidden addresses" },
+          "flags": { "type": "array", "items": { "type": "string", "enum": ["no-probe", "no-alert", "hidden", "conflict", "identity-conflict", "new", "decoy"] }, "description": "no-probe: kept out of probing. conflict: sources disagree about the device in some way (name, operating system, class...). identity-conflict: sources disagree about what the device is: its class, model or vendor, or its operating system when neither side is a weak guess from an open port, a TCP fingerprint or inference. new: first seen in the last seven days and not yet marked expected. decoy: a honeypot." },
+          "stable_id": { "type": "string" }, "name": { "type": "string" }, "device_class": { "type": "string" },
+          "model": { "type": "string" }, "vendor": { "type": "string" }, "mac": { "type": "string" },
+          "last_seen": { "type": "string", "format": "date-time" }
+        }
+      },
       "Preferences": {
         "type": "object",
         "properties": {

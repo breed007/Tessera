@@ -403,6 +403,12 @@ func conflictKey(subject, attribute string) string { return subject + "\x1f" + a
 
 // openConflictCount returns the number of live conflicts without a resolution.
 func (s *Server) openConflictCount(ctx context.Context, snap entity.Snapshot) int {
+	return len(s.openConflicts(ctx, snap))
+}
+
+// openConflicts returns the live conflicts with no resolution and no
+// source-precedence policy that settles them.
+func (s *Server) openConflicts(ctx context.Context, snap entity.Snapshot) []entity.Conflict {
 	resolved, err := s.store.ListResolutions(ctx)
 	if err != nil {
 		resolved = nil
@@ -416,7 +422,7 @@ func (s *Server) openConflictCount(ctx context.Context, snap entity.Snapshot) in
 	for _, p := range precedence {
 		prefByAttr[p.Attribute] = p.Source
 	}
-	n := 0
+	var out []entity.Conflict
 	for _, c := range snap.Conflicts {
 		if c.Resolved || resolvedKeys[conflictKey(c.Subject, c.Attribute)] {
 			continue
@@ -424,9 +430,9 @@ func (s *Server) openConflictCount(ctx context.Context, snap entity.Snapshot) in
 		if pref, ok := prefByAttr[c.Attribute]; ok && (pref == c.SourceA || pref == c.SourceB) {
 			continue
 		}
-		n++
+		out = append(out, c)
 	}
-	return n
+	return out
 }
 
 // handleNewDevices surfaces hosts not yet marked expected — the "new / unexpected

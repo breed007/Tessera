@@ -337,6 +337,12 @@ changes what Tessera does and shows, never what it has recorded.
 | `no-alert` | Listed, but never alerts or enters review |
 | `hidden` | Both, and absent from lists and exports unless `include_hidden` is set |
 
+In the address map behind the mosaic (`GET /api/v1/subnet/{cidr}/map`), an
+address held by a hidden device keeps its state, so it is never offered as
+free, and carries only the `hidden`, `no-probe` and `no-alert` flags: no name,
+MAC, class or conflict. `include_hidden` works there as it does on every other
+read, for every role that can read.
+
 `no-probe` and `no-alert` are independent; `hidden` implies both. The 1.x
 `Ignored` flag was migrated to `no-alert` (migration 0021) because that is
 exactly what it did. Making `no-alert` imply `no-probe` would have quietly
@@ -493,6 +499,12 @@ and the bar for adding a class is that it must change what an operator would DO
 with the device — `printer` and `camera` clear it, `smart light` does not.
 `decoy` (2.0 E3) clears it on the response alone: never probe it, and treat any
 device that talks to it as suspect.
+
+**Families are the mosaic's glazes.** The interface groups the vocabulary into
+seven families (`deviceclass.FamilyOf`): infrastructure, compute, personal,
+media, IoT and VoIP, printers and cameras, and not yet identified, plus `decoy`,
+which is drawn as a decoy rather than glazed. A test fails if a class has no
+family, so a new class cannot reach the floor as an unglazed tile by accident.
 
 ### Attributes that carry identity
 
@@ -670,10 +682,13 @@ go build ./...                              # build
 go test ./...                               # full suite
 go vet ./...                                # vet
 for f in internal/web/assets/*.js; do node --check "$f"; done   # UI syntax (no build step)
+node --test 'internal/web/jstest/*.test.mjs'                     # UI logic (appearance, mosaic)
 ```
 
-**Run all four before committing.** The UI has no build step, so a syntax error
-in `app.js` is only caught by that third command.
+**Run all five before committing.** The UI has no build step, so a syntax error
+in `app.js` is only caught by the fourth command. The mosaic's tile classes,
+screen-reader labels, keyboard movement and list sorting live in `mosaic.js`
+with no DOM dependency, so the Node tests cover them without a browser.
 
 ```sh
 go build -tags pcap ./...                   # capture-enabled build

@@ -1,0 +1,20 @@
+{
+  "name": "naming-component-is-not-the-device",
+  "description": "A model that names a Wi-Fi module is not shown as the device; a product name wins over it whatever the ranks.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "2.0 E5. A controller's fingerprint database, keyed on the module maker's OUI, names the module's chip family as the model of whatever device carries it. Host 01 has only that fact, so its model is empty and its hardware line falls back to the class. Host 02 also reports its own product name, at a lower confidence than the component name; the product name is shown. The observations themselves stay in the log.",
+  "observations": [
+    {"offset_seconds": 0, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "oui_vendor", "value": "Espressif Inc.", "confidence": 80},
+    {"offset_seconds": 1, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:01", "attribute": "model", "value": "Espressif ESP32", "confidence": 75},
+    {"offset_seconds": 2, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:02", "attribute": "oui_vendor", "value": "Espressif Inc.", "confidence": 80},
+    {"offset_seconds": 3, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:02", "attribute": "model", "value": "Espressif ESP32", "confidence": 75},
+    {"offset_seconds": 4, "source": "active_mdns", "subject_type": "mac", "subject": "00:00:5e:00:53:02", "attribute": "model", "value": "Example Garage Controller", "confidence": 50}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:00:00:5e:00:53:01", "model": "", "device_class": "IoT device", "vendor": "Espressif"},
+      {"stable_id": "mac:00:00:5e:00:53:02", "model": "Example Garage Controller", "vendor": "Espressif"}
+    ]
+  }
+}

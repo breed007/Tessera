@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/breed007/Tessera/internal/naming"
 	"github.com/breed007/Tessera/internal/observation"
 )
 
@@ -124,6 +125,42 @@ func (r *resolver) bestFromSource(src string) (scored, bool) {
 	return best, have
 }
 
+// mostSpecific applies the model specificity guard (2.0 E5) to a ranked
+// winner: if another candidate says the same thing with more words, it
+// replaces the winner, whatever the two sources' ranks. A vaguer report is
+// not evidence against a precise one: a controller that names a device
+// "Widget 4K" has not contradicted the device's own "Widget 4K (3rd
+// generation)". The step repeats, taking the best-ranked of the more specific
+// candidates each time, until none is left; each step adds words, so it ends.
+//
+// A manual value is returned as it is. An operator who shortens a model has
+// corrected it, and the guard is about collectors, not about overruling the
+// person running Tessera.
+func (r *resolver) mostSpecific(w scored) scored {
+	if w.obs.Source == observation.SourceManual {
+		return w
+	}
+	for {
+		var next scored
+		var have bool
+		for _, c := range r.cands {
+			if naming.LessSpecific(w.obs.Value, c.obs.Value) && (!have || better(c, next)) {
+				next, have = c, true
+			}
+		}
+		if !have {
+			return w
+		}
+		w = next
+	}
+}
+
+// specificityRelated reports whether one model value is a less specific form
+// of the other: the two agree, and their difference is not a conflict.
+func specificityRelated(a, b string) bool {
+	return naming.LessSpecific(a, b) || naming.LessSpecific(b, a)
+}
+
 // support returns how many candidate observations carry a given value and the
 // most recent time it was observed — the provenance shown for a conflict side.
 func (r *resolver) support(value string) (count int, last time.Time) {
@@ -139,11 +176,17 @@ func (r *resolver) support(value string) (count int, last time.Time) {
 }
 
 // the disagreement is surfaced.
-func (r *resolver) conflict(winner scored) (scored, bool) {
+//
+// agree, when set, names value pairs that differ as strings but say the same
+// thing, so they are not a disagreement either.
+func (r *resolver) conflict(winner scored, agree func(a, b string) bool) (scored, bool) {
 	var alt scored
 	var have bool
 	for _, c := range r.cands {
 		if c.obs.Value == winner.obs.Value || c.obs.Source == winner.obs.Source {
+			continue
+		}
+		if agree != nil && agree(winner.obs.Value, c.obs.Value) {
 			continue
 		}
 		if c.eff < conflictFloor {

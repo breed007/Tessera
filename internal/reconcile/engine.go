@@ -9,6 +9,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/naming"
 	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/oui"
@@ -358,6 +359,16 @@ func (e *engine) hostAttr(h *hostAcc, obs observation.Observation) {
 			return
 		}
 	}
+	// A model that names a component (a Wi-Fi or cellular module's maker and
+	// chip) says what is inside the device, not what the device is, so it is
+	// no candidate at all (2.0 E5). Any product name for the device then wins
+	// whatever its rank, and with none the model stays empty rather than
+	// naming the part. Dropped here, like an unclassifiable device_class, so
+	// the winner, the precedence setting and conflicts all see the same set.
+	// The log keeps the value; an operator who types one in is believed.
+	if obs.Attribute == observation.AttrModel && obs.Source != observation.SourceManual && naming.IsComponent(obs.Value) {
+		return
+	}
 	r := h.attrs[obs.Attribute]
 	if r == nil {
 		r = &resolver{}
@@ -648,8 +659,12 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		if w, ok := winnerValue(h.attrs[observation.AttrFirmware]); ok {
 			host.Firmware = w
 		}
-		if w, ok := winnerValuePref(h.attrs[observation.AttrModel], e.precedence["model"]); ok {
-			host.Model = w
+		// The model passes the specificity guard after the ranking (and after
+		// the source-precedence setting): a less specific form of a value never
+		// displaces it. A component name never reached the resolver at all; see
+		// hostAttr.
+		if s, ok := winnerScoredPref(h.attrs[observation.AttrModel], e.precedence["model"]); ok {
+			host.Model = h.attrs[observation.AttrModel].mostSpecific(s).obs.Value
 		}
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrDeviceClass], e.precedence["device_class"]); ok {
 			// Normalized at the FOLD, not at emission. Collectors disagree on
@@ -743,6 +758,11 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 				iface.OUIVendor = v
 			}
 		}
+		// The registry's legal name is evidence and stays in the log as
+		// reported; what is stored and shown is the company's name without its
+		// legal form (2.0 E5). Inference still reads the raw value (hostVendor),
+		// so a vendor rule written against a registry name keeps matching.
+		iface.OUIVendor = naming.Vendor(iface.OUIVendor)
 		snap.Interfaces = append(snap.Interfaces, iface)
 	}
 
@@ -891,7 +911,15 @@ func (e *engine) collectConflicts(subject string, r *resolver) []conflictRec {
 	if !ok {
 		return nil
 	}
-	alt, ok := r.conflict(w)
+	// The model is shown after the specificity guard, so its conflict is
+	// stated against the value shown, and a vaguer form of that value is not
+	// a disagreement with it.
+	var agree func(a, b string) bool
+	if w.obs.Attribute == observation.AttrModel {
+		w = r.mostSpecific(w)
+		agree = specificityRelated
+	}
+	alt, ok := r.conflict(w, agree)
 	if !ok {
 		return nil
 	}

@@ -37,7 +37,7 @@ func TestIdentificationCorpus(t *testing.T) {
 
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			hosts := replayFixture(t, f)
+			hosts, vendors := replayFixture(t, f)
 
 			for _, want := range f.Expect.Hosts {
 				id := want["stable_id"]
@@ -54,6 +54,10 @@ func TestIdentificationCorpus(t *testing.T) {
 						continue
 					}
 					gotVal, err := hostField(got, field)
+					if field == "vendor" {
+						// A vendor belongs to an interface; the host shows the first.
+						gotVal, err = vendors[got.ID], nil
+					}
 					if err != nil {
 						t.Errorf("%s: %v", id, err)
 						continue
@@ -88,7 +92,7 @@ func TestCorpusIsRedacted(t *testing.T) {
 // The clock is pinned just after the fixture's own timeline. Confidence decays
 // with age (§3.3), so replaying against wall-clock "now" would decay a fixture
 // toward zero and make the corpus fail on the calendar rather than on a change.
-func replayFixture(t *testing.T, f *fixture.Fixture) map[string]entity.Host {
+func replayFixture(t *testing.T, f *fixture.Fixture) (map[string]entity.Host, map[int64]string) {
 	t.Helper()
 	st := newStore(t)
 	ctx := context.Background()
@@ -120,7 +124,14 @@ func replayFixture(t *testing.T, f *fixture.Fixture) map[string]entity.Host {
 	for _, h := range snap.Hosts {
 		out[h.StableID] = h
 	}
-	return out
+	// The vendor a host shows: its first interface, in MAC order, that has one.
+	vendors := map[int64]string{}
+	for _, i := range snap.Interfaces {
+		if vendors[i.HostID] == "" {
+			vendors[i.HostID] = i.OUIVendor
+		}
+	}
+	return out, vendors
 }
 
 // hostField maps a fixture's field name to the entity value. Adding a field here

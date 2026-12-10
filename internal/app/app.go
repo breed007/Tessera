@@ -57,6 +57,7 @@ type App struct {
 	rescanMu   sync.Mutex                    // serializes on-demand (UI) rescans
 	alerts     *alert.Engine                 // dispatches notifications on reconcile deltas
 	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
+	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
 }
 
 // New builds the App: opens the store, applies DB settings over the file config,
@@ -136,7 +137,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		return nil, fmt.Errorf("app: load exclusions: %w", err)
 	}
 
-	collectors, err := buildCollectors(cfg, st, excl, log)
+	collectors, gate, err := buildCollectors(cfg, st, excl, accounts, log)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -154,6 +155,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			ConfidenceHalfLife: cfg.Reconcile.ConfidenceHalfLife,
 		}),
 		exclusions: excl,
+		probeGate:  gate,
 		alerts: alert.New(excludingStore{Store: st, excl: excl}, alert.Config{
 			Enabled: cfg.Alerts.Enabled, Kind: cfg.Alerts.Kind, URL: cfg.Secrets.AlertWebhookURL,
 			NewDevice: cfg.Alerts.NewDevice, Offline: cfg.Alerts.Offline, Online: cfg.Alerts.Online,
@@ -210,9 +212,37 @@ func (a *App) requestRestart() {
 
 // buildCollectors constructs the enabled collectors. Secrets come from
 // cfg.Secrets (env-sourced); they are passed to the collector and never logged.
-func buildCollectors(cfg config.Config, st store.Store, excl *exclusion.Registry, log *slog.Logger) ([]collector.Collector, error) {
+//
+// The returned gate is the UniFi poller's first honeypot sync, nil when no
+// controller is configured. The prober's first sweep and every rescan wait on
+// it, bounded, so a controller-declared honeypot is excluded before Tessera
+// sends anything (2.0 E3).
+func buildCollectors(cfg config.Config, st store.Store, excl *exclusion.Registry, audit auditor, log *slog.Logger) ([]collector.Collector, <-chan struct{}, error) {
 	var cs []collector.Collector
+	var gate <-chan struct{}
 	disc := cfg.Discovery.Resolve()
+
+	// The controller poller is built first so the prober can wait on it.
+	var unifiPoller *unifi.Poller
+	if cfg.UniFi.Enabled {
+		p, err := unifi.NewPoller(unifi.Config{
+			BaseURL:    cfg.UniFi.BaseURL,
+			PathPrefix: cfg.UniFi.PathPrefix,
+			Site:       cfg.UniFi.Site,
+			VerifyTLS:  cfg.UniFi.VerifyTLS,
+			Auth: unifi.Auth{
+				Username: cfg.Secrets.UniFiUsername,
+				Password: cfg.Secrets.UniFiPassword,
+				APIKey:   cfg.Secrets.UniFiAPIKey,
+			},
+		}, cfg.UniFi.PollInterval, log)
+		if err != nil {
+			return nil, nil, fmt.Errorf("app: build unifi poller: %w", err)
+		}
+		p.SetHoneypotSync(honeypotSync{excl: excl, st: controllerStore{ExclusionStore: st, auditor: audit}})
+		unifiPoller = p
+		gate = p.FirstPoll()
+	}
 
 	if cfg.Sensor.Enabled && len(cfg.Sensor.Sources) > 0 {
 		sources := make([]passive.CaptureConfig, 0, len(cfg.Sensor.Sources))
@@ -239,29 +269,16 @@ func buildCollectors(cfg config.Config, st store.Store, excl *exclusion.Registry
 		// config validation already guarantees subnets are explicit (§4.2).
 		pc := activeProbeConfig(cfg)
 		pc.Guard = excl
+		pc.StartGate = gate
 		p := active.NewProber(pc, log)
 		cs = append(cs, p)
 		log.Info("collector enabled", "name", p.Name(),
 			"subnets", len(cfg.ActiveProbe.Subnets), "cycle", cfg.ActiveProbe.Rate.CycleInterval)
 	}
 
-	if cfg.UniFi.Enabled {
-		p, err := unifi.NewPoller(unifi.Config{
-			BaseURL:    cfg.UniFi.BaseURL,
-			PathPrefix: cfg.UniFi.PathPrefix,
-			Site:       cfg.UniFi.Site,
-			VerifyTLS:  cfg.UniFi.VerifyTLS,
-			Auth: unifi.Auth{
-				Username: cfg.Secrets.UniFiUsername,
-				Password: cfg.Secrets.UniFiPassword,
-				APIKey:   cfg.Secrets.UniFiAPIKey,
-			},
-		}, cfg.UniFi.PollInterval, log)
-		if err != nil {
-			return nil, fmt.Errorf("app: build unifi poller: %w", err)
-		}
-		cs = append(cs, p)
-		log.Info("collector enabled", "name", p.Name(), "poll_interval", cfg.UniFi.PollInterval)
+	if unifiPoller != nil {
+		cs = append(cs, unifiPoller)
+		log.Info("collector enabled", "name", unifiPoller.Name(), "poll_interval", cfg.UniFi.PollInterval)
 	}
 
 	if cfg.DHCP.Enabled && len(cfg.DHCP.LeaseFiles) > 0 {
@@ -311,14 +328,14 @@ func buildCollectors(cfg config.Config, st store.Store, excl *exclusion.Registry
 	if cfg.Fingerbank.Enabled && cfg.Fingerbank.Mode != "off" && cfg.Fingerbank.Mode != "" {
 		enricher, err := buildEnricher(cfg)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		fb := fingerbank.NewCollector(enricher, st, time.Minute, log)
 		cs = append(cs, fb)
 		log.Info("collector enabled", "name", fb.Name(), "mode", cfg.Fingerbank.Mode)
 	}
 
-	return cs, nil
+	return cs, gate, nil
 }
 
 // activeProbeConfig builds the active prober's Config from the effective config.
@@ -388,6 +405,9 @@ func (a *App) Rescan(ctx context.Context, targets []netip.Addr) error {
 	a.rescanMu.Lock()
 	defer a.rescanMu.Unlock()
 
+	if err := a.waitProbeGate(ctx); err != nil {
+		return err
+	}
 	pc := activeProbeConfig(a.cfg)
 	pc.Guard = a.exclusions // the rescan ignores scope, never exclusions
 	p := active.NewProber(pc, a.log)

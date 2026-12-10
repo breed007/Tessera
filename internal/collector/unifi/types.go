@@ -86,6 +86,31 @@ type uplinkDTO struct {
 	Speed      flexInt `json:"speed"`              // negotiated link speed, Mbps
 }
 
+// settingIPSDTO is the "ips" section of rest/setting: the gateway's threat
+// management settings, which hold the honeypot configuration (2.0 E3).
+//
+// Measured on the QA controller (Network application 11.1.65 on UniFi OS
+// 6.1.7), read-only, structure only:
+//
+//	GET <prefix>/api/s/<site>/rest/setting
+//	data[] where key == "ips":
+//	  honeypot_enabled: bool
+//	  honeypot[]: { ip_address: string (an address), network_id: string, version: "v4" }
+//
+// network_id is the _id of a rest/networkconf object, and the address lies
+// inside that network's ip_subnet. The honeypot address is not in stat/sta.
+type settingIPSDTO struct {
+	Key             string        `json:"key"`
+	HoneypotEnabled *bool         `json:"honeypot_enabled"`
+	Honeypot        []honeypotDTO `json:"honeypot"`
+}
+
+type honeypotDTO struct {
+	IPAddress string `json:"ip_address"`
+	NetworkID string `json:"network_id"`
+	Version   string `json:"version"`
+}
+
 // networkDTO is a subset of a configured network (rest/networkconf).
 type networkDTO struct {
 	Name        string  `json:"name"`

@@ -48,6 +48,15 @@ type Config struct {
 	// the start of every sweep and rescan.
 	Guard Guard
 
+	// StartGate, when set, holds the first sweep until it is closed or
+	// StartGateTimeout passes (2.0 E3). The app closes it after the
+	// controller's first poll, so a controller-declared honeypot is excluded
+	// before any packet goes out. The bound keeps an unreachable controller
+	// from stopping discovery; the honeypot exclusions it declared on earlier
+	// runs are stored and apply regardless.
+	StartGate        <-chan struct{}
+	StartGateTimeout time.Duration
+
 	// techniquesSet marks that the caller explicitly populated the technique
 	// flags (buildCollectors does). When false, NewProber turns the classic set
 	// on so existing zero-value callers keep working.
@@ -92,6 +101,9 @@ type Prober struct {
 
 	guard Guard   // no-probe exclusions; nil excludes nothing
 	send  *sender // the only path to the wire; checks guard on every send
+
+	startGate        <-chan struct{} // holds the first sweep; see Config.StartGate
+	startGateTimeout time.Duration
 
 	connectTimeout, bannerTimeout, icmpTimeout, snmpTimeout, udpTimeout, mdnsTimeout time.Duration
 
@@ -138,40 +150,42 @@ func NewProber(cfg Config, log *slog.Logger) *Prober {
 	}
 	send := newSender(cfg.Guard)
 	return &Prober{
-		guard:           cfg.Guard,
-		send:            send,
-		subnets:         cfg.Subnets,
-		ports:           cfg.TCPPorts,
-		udpPorts:        cfg.UDPPorts,
-		icmpEnabled:     cfg.ICMP,
-		tcpEnabled:      cfg.TCP,
-		udpEnabled:      cfg.UDP,
-		bannersOn:       cfg.Banners,
-		rdnsOn:          cfg.ReverseDNS,
-		arpTableOn:      cfg.ARPTable,
-		snmpOn:          cfg.SNMP,
-		mdnsOn:          cfg.MDNS,
-		mediaOn:         cfg.Media,
-		ntlmOn:          cfg.NTLM,
-		proxmoxOn:       cfg.Proxmox,
-		esphomeOn:       cfg.ESPHome,
-		tcpBehavior:     cfg.TCPBehavioral,
-		thoroughWake:    cfg.ThoroughWake,
-		snmpCommunities: cfg.SNMPCommunities,
-		mediaClient:     send.httpClient(3*time.Second, false),
-		pveClient:       send.httpClient(4*time.Second, true),
-		esphomeClient:   send.httpClient(0, false),
-		limiter:         newLimiter(cfg.MaxProbesPerSec),
-		cycleInterval:   cycle,
-		concurrency:     32,
-		interfaceName:   cfg.Interface,
-		log:             log,
-		connectTimeout:  2 * time.Second,
-		bannerTimeout:   1500 * time.Millisecond,
-		icmpTimeout:     time.Second,
-		snmpTimeout:     1500 * time.Millisecond,
-		udpTimeout:      2 * time.Second,
-		mdnsTimeout:     1500 * time.Millisecond,
+		guard:            cfg.Guard,
+		send:             send,
+		startGate:        cfg.StartGate,
+		startGateTimeout: cfg.StartGateTimeout,
+		subnets:          cfg.Subnets,
+		ports:            cfg.TCPPorts,
+		udpPorts:         cfg.UDPPorts,
+		icmpEnabled:      cfg.ICMP,
+		tcpEnabled:       cfg.TCP,
+		udpEnabled:       cfg.UDP,
+		bannersOn:        cfg.Banners,
+		rdnsOn:           cfg.ReverseDNS,
+		arpTableOn:       cfg.ARPTable,
+		snmpOn:           cfg.SNMP,
+		mdnsOn:           cfg.MDNS,
+		mediaOn:          cfg.Media,
+		ntlmOn:           cfg.NTLM,
+		proxmoxOn:        cfg.Proxmox,
+		esphomeOn:        cfg.ESPHome,
+		tcpBehavior:      cfg.TCPBehavioral,
+		thoroughWake:     cfg.ThoroughWake,
+		snmpCommunities:  cfg.SNMPCommunities,
+		mediaClient:      send.httpClient(3*time.Second, false),
+		pveClient:        send.httpClient(4*time.Second, true),
+		esphomeClient:    send.httpClient(0, false),
+		limiter:          newLimiter(cfg.MaxProbesPerSec),
+		cycleInterval:    cycle,
+		concurrency:      32,
+		interfaceName:    cfg.Interface,
+		log:              log,
+		connectTimeout:   2 * time.Second,
+		bannerTimeout:    1500 * time.Millisecond,
+		icmpTimeout:      time.Second,
+		snmpTimeout:      1500 * time.Millisecond,
+		udpTimeout:       2 * time.Second,
+		mdnsTimeout:      1500 * time.Millisecond,
 	}
 }
 
@@ -200,6 +214,9 @@ func (p *Prober) Run(ctx context.Context, sink *observation.Sink) error {
 		}
 	}
 
+	if !p.waitStartGate(ctx) {
+		return nil
+	}
 	p.sweep(ctx, sink)
 	ticker := time.NewTicker(p.cycleInterval)
 	defer ticker.Stop()
@@ -212,6 +229,36 @@ func (p *Prober) Run(ctx context.Context, sink *observation.Sink) error {
 		}
 	}
 }
+
+// waitStartGate holds the first sweep until the start gate closes or its
+// timeout passes. It returns false only when ctx ends first.
+func (p *Prober) waitStartGate(ctx context.Context) bool {
+	if p.startGate == nil {
+		return true
+	}
+	timeout := p.startGateTimeout
+	if timeout <= 0 {
+		timeout = DefaultStartGateTimeout
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-p.startGate:
+		p.log.Info("active prober: controller exclusions synced; starting the first sweep")
+	case <-t.C:
+		p.log.Warn("active prober: controller did not answer in time; sweeping with the stored exclusions, including any honeypots it declared before",
+			"waited", timeout)
+	case <-ctx.Done():
+		return false
+	}
+	return true
+}
+
+// DefaultStartGateTimeout bounds the wait for the controller's first poll. A
+// poll is a handful of HTTPS GETs with a 30-second client timeout each; 90
+// seconds covers a slow login and the honeypot read without holding discovery
+// hostage to a controller that is down.
+const DefaultStartGateTimeout = 90 * time.Second
 
 // sweep probes every target in scope with bounded concurrency, then harvests the
 // kernel ARP cache for the L2 bindings the probing populated.

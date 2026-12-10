@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 3,
   "baseline": "stored",
   "not_compared": [],
   "now": "2026-03-01T13:00:20Z",
@@ -104,6 +104,7 @@
       "os_rules": [],
       "os_version": "",
       "model": "",
+      "vendor": "",
       "confidence": 45,
       "macs": [
         "00:00:5e:00:53:15"
@@ -129,6 +130,7 @@
       ],
       "os_version": "",
       "model": "",
+      "vendor": "",
       "confidence": 30,
       "macs": [
         "00:00:5e:00:53:13"

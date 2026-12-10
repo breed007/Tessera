@@ -1,0 +1,25 @@
+{
+  "name": "naming-specificity-guard",
+  "description": "A less specific form of a model never replaces it, whatever the ranks; a different model is not blocked.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "2.0 E5. Host 21: a controller's shorter name for the device outranks the device's own longer report and must not replace it. Host 22: the same with a brand dropped and the case changed. Host 23: two different models that share characters but not whole words; the ranking decides as before. Host 24: two models that differ in a word; the ranking decides as before.",
+  "observations": [
+    {"offset_seconds": 0, "source": "active_mdns", "subject_type": "mac", "subject": "00:00:5e:00:53:21", "attribute": "model", "value": "Widget 4K (3rd generation) Wi-Fi", "confidence": 60},
+    {"offset_seconds": 1, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:21", "attribute": "model", "value": "Widget 4K", "confidence": 90},
+    {"offset_seconds": 2, "source": "active_mdns", "subject_type": "mac", "subject": "00:00:5e:00:53:22", "attribute": "model", "value": "Example Widget Pro (14-inch, 2026)", "confidence": 60},
+    {"offset_seconds": 3, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:22", "attribute": "model", "value": "widget pro", "confidence": 90},
+    {"offset_seconds": 4, "source": "active_mdns", "subject_type": "mac", "subject": "00:00:5e:00:53:23", "attribute": "model", "value": "Phone 7a", "confidence": 60},
+    {"offset_seconds": 5, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:23", "attribute": "model", "value": "Phone 7", "confidence": 90},
+    {"offset_seconds": 6, "source": "active_mdns", "subject_type": "mac", "subject": "00:00:5e:00:53:24", "attribute": "model", "value": "Widget HD", "confidence": 60},
+    {"offset_seconds": 7, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:24", "attribute": "model", "value": "Widget 4K", "confidence": 90}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:00:00:5e:00:53:21", "model": "Widget 4K (3rd generation) Wi-Fi"},
+      {"stable_id": "mac:00:00:5e:00:53:22", "model": "Example Widget Pro (14-inch, 2026)"},
+      {"stable_id": "mac:00:00:5e:00:53:23", "model": "Phone 7"},
+      {"stable_id": "mac:00:00:5e:00:53:24", "model": "Widget 4K"}
+    ]
+  }
+}

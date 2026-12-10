@@ -1,0 +1,31 @@
+{
+  "name": "naming-legal-suffix-stripped",
+  "description": "Vendor names are shown without their legal-form suffixes, in every spelling a registry uses.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "2.0 E5. The spellings are the shapes that occur in OUI registry company names: a comma before the suffix, no period, an all-caps suffix, two suffixes with no space between them, a jurisdiction in parentheses that is not a suffix, and a name with no suffix at all. The log keeps the registry's name; only the shown value changes.",
+  "observations": [
+    {"offset_seconds": 0, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:11", "attribute": "oui_vendor", "value": "Example Networks, Inc.", "confidence": 80},
+    {"offset_seconds": 1, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:12", "attribute": "oui_vendor", "value": "Example Networks Inc", "confidence": 80},
+    {"offset_seconds": 2, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:13", "attribute": "oui_vendor", "value": "Example Server Solutions GmbH", "confidence": 80},
+    {"offset_seconds": 3, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:14", "attribute": "oui_vendor", "value": "Example Electronics Co.,Ltd", "confidence": 80},
+    {"offset_seconds": 4, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:15", "attribute": "oui_vendor", "value": "Example Computer Systems Co., LTD", "confidence": 80},
+    {"offset_seconds": 5, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:16", "attribute": "oui_vendor", "value": "Example Technology Singapore Pte. Ltd.", "confidence": 80},
+    {"offset_seconds": 6, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:17", "attribute": "oui_vendor", "value": "Example Technologies (Example Region) Limited", "confidence": 80},
+    {"offset_seconds": 7, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:18", "attribute": "oui_vendor", "value": "Example Group, Inc", "confidence": 80},
+    {"offset_seconds": 8, "source": "unifi", "subject_type": "mac", "subject": "00:00:5e:00:53:19", "attribute": "oui_vendor", "value": "Example Labs", "confidence": 80}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:00:00:5e:00:53:11", "vendor": "Example Networks"},
+      {"stable_id": "mac:00:00:5e:00:53:12", "vendor": "Example Networks"},
+      {"stable_id": "mac:00:00:5e:00:53:13", "vendor": "Example Server Solutions"},
+      {"stable_id": "mac:00:00:5e:00:53:14", "vendor": "Example Electronics"},
+      {"stable_id": "mac:00:00:5e:00:53:15", "vendor": "Example Computer Systems"},
+      {"stable_id": "mac:00:00:5e:00:53:16", "vendor": "Example Technology Singapore"},
+      {"stable_id": "mac:00:00:5e:00:53:17", "vendor": "Example Technologies (Example Region)"},
+      {"stable_id": "mac:00:00:5e:00:53:18", "vendor": "Example Group"},
+      {"stable_id": "mac:00:00:5e:00:53:19", "vendor": "Example Labs"}
+    ]
+  }
+}

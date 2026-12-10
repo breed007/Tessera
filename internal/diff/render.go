@@ -109,6 +109,7 @@ func writeHost(b *strings.Builder, h Host) {
 	for _, f := range [][2]string{
 		{"os_version:", h.OSVersion},
 		{"model:", h.Model},
+		{"vendor:", h.Vendor},
 		{"display_name:", h.DisplayName},
 	} {
 		if f[1] != "" {

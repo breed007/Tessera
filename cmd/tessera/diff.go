@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -182,6 +183,7 @@ func diffMain(ctx context.Context, args []string, stdout io.Writer) (int, error)
 				other.Thresholds, mine.Thresholds)
 		}
 		before = other.Hosts
+		opt.SkipVendor = !slices.Contains(other.Fields, diff.FieldVendor)
 	} else {
 		snap, err := st.LoadEntities(ctx)
 		if err != nil {
@@ -315,6 +317,7 @@ func replayDatabase(ctx context.Context, st *sqlite.Store, params reconcile.Para
 		},
 		Hosts:           diff.FromSnapshot(snap),
 		SharedDeviceIDs: snap.SharedDeviceIDs,
+		Fields:          diff.ReplayFields,
 	}, nil
 }
 

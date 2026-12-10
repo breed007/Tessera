@@ -31,9 +31,14 @@ import (
 // joined, and a host split into several under split, where report 1 listed
 // them as disappeared and appeared; shared_device_ids and each re-key's
 // identity were added.
+//
+// Report 3 (2.0 E5): a host's vendor is compared, and can appear as a change
+// field and in not_compared. The replay gained the vendor key and the fields
+// list additively, so its version is unchanged: an older build's replay is
+// still read, and its missing vendor is not compared (see Replay.Fields).
 const (
 	ReplaySchemaVersion = 1
-	ReportSchemaVersion = 2
+	ReportSchemaVersion = 3
 )
 
 // Host is the part of a host that a diff compares, plus the identifiers used
@@ -49,9 +54,12 @@ type Host struct {
 	OSRules          []string `json:"os_rules"`
 	OSVersion        string   `json:"os_version"`
 	Model            string   `json:"model"`
-	Confidence       int      `json:"confidence"`
-	MACs             []string `json:"macs"`
-	Addresses        []string `json:"addresses"`
+	// Vendor is the vendor shown for the host: that of the first of its
+	// interfaces, in MAC order, that has one, as the API chooses it.
+	Vendor     string   `json:"vendor"`
+	Confidence int      `json:"confidence"`
+	MACs       []string `json:"macs"`
+	Addresses  []string `json:"addresses"`
 }
 
 // Thresholds are the reconcile settings a replay ran with. The half-life
@@ -76,13 +84,27 @@ type Replay struct {
 	// SharedDeviceIDs lists the identifiers this replay found on two devices
 	// (2.0 E4). Builds before E4 do not write it; a reader ignores it.
 	SharedDeviceIDs []string `json:"shared_device_ids,omitempty"`
+	// Fields lists the optional host fields this replay fills in (2.0 E5).
+	// A field added after the first replay schema is compared only when the
+	// other side lists it: an older build's replay reads back with the field
+	// empty, and comparing that would report every host as changed.
+	Fields []string `json:"fields,omitempty"`
 }
+
+// ReplayFields is what this build's replays list in Replay.Fields.
+var ReplayFields = []string{FieldVendor}
 
 // FromSnapshot reduces an entity snapshot to the compared view, sorted by key.
 func FromSnapshot(snap entity.Snapshot) []Host {
 	macs := map[int64][]string{}
-	for _, i := range snap.Interfaces {
+	vendor := map[int64]string{}
+	ifaces := slices.Clone(snap.Interfaces)
+	sort.SliceStable(ifaces, func(i, j int) bool { return ifaces[i].MAC < ifaces[j].MAC })
+	for _, i := range ifaces {
 		macs[i.HostID] = append(macs[i.HostID], i.MAC)
+		if vendor[i.HostID] == "" {
+			vendor[i.HostID] = i.OUIVendor
+		}
 	}
 	addrs := map[int64][]string{}
 	for _, a := range snap.Addresses {
@@ -103,6 +125,7 @@ func FromSnapshot(snap entity.Snapshot) []Host {
 			OSRules:          h.OSGuessRules,
 			OSVersion:        h.OSVersion,
 			Model:            h.Model,
+			Vendor:           vendor[h.ID],
 			Confidence:       h.Confidence,
 			MACs:             macs[h.ID],
 			Addresses:        addrs[h.ID],
@@ -141,6 +164,7 @@ const (
 	FieldOS          = "os"
 	FieldOSVersion   = "os_version"
 	FieldModel       = "model"
+	FieldVendor      = "vendor"
 	FieldDisplayName = "display_name"
 	FieldConfidence  = "confidence"
 	FieldMACs        = "macs"
@@ -252,6 +276,9 @@ type Options struct {
 	// column for.
 	SkipOSVersion  bool
 	SkipProvenance bool
+	// SkipVendor leaves out the vendor when the baseline is an older build's
+	// replay, which does not carry it.
+	SkipVendor bool
 }
 
 // Compare diffs before (the baseline) against after (this build's replay).
@@ -278,6 +305,9 @@ func Compare(before, after []Host, opt Options) Report {
 	}
 	if opt.SkipProvenance {
 		r.NotCompared = append(r.NotCompared, "provenance")
+	}
+	if opt.SkipVendor {
+		r.NotCompared = append(r.NotCompared, FieldVendor)
 	}
 
 	b := normalizedSorted(before)
@@ -502,6 +532,9 @@ func fieldChanges(old, cur Host, opt Options) []Change {
 		plain(FieldOSVersion, old.OSVersion, cur.OSVersion)
 	}
 	plain(FieldModel, old.Model, cur.Model)
+	if !opt.SkipVendor {
+		plain(FieldVendor, old.Vendor, cur.Vendor)
+	}
 	plain(FieldDisplayName, old.DisplayName, cur.DisplayName)
 	if old.Confidence != cur.Confidence {
 		out = append(out, Change{Field: FieldConfidence, Old: strconv.Itoa(old.Confidence), New: strconv.Itoa(cur.Confidence)})

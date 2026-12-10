@@ -478,6 +478,17 @@ from them at startup, so a collapse or an outage survives a restart.
   next successful cycle and is never accepted, because an unreadable
   controller says nothing about the network. A collector removed from the
   configuration stops counting, whatever its stored history says.
+- **Partial read:** a cycle that read some parts and not others (one Proxmox
+  node or guest, one DNS source). The collector remembers which subjects each
+  part returned on its last good read (`collector.Parts`) and names those of
+  the failed parts; only they are held. The sample counts the unread parts at
+  their last size, so a part that cannot be read does not look like a
+  collapse. The names are kept in memory only: until a restarted collector has
+  read every part once, a partial read is reported as a failed cycle.
+- **Re-arming after acceptance:** if the count returns to the threshold of the
+  baseline from before the accepted collapse, the acceptance was wrong. The
+  accepted samples are dropped and the baseline is learned again from the
+  return, so a second collapse warns and holds like the first.
 
 While a collector is collapsed or unreachable, absence is not read as
 departure. When a host goes from online to offline, the collectors that wrote
@@ -492,12 +503,20 @@ counts as full when it is at or above the baseline, not merely above the
 collapse threshold, so the devices a gradual decline drops before it crosses
 the threshold stay held.
 
-The hold ends in one of two ways. On a recovery the collector keeps holding
+The hold ends in one of three ways. On a recovery the collector keeps holding
 for `stale_after`. A device it reports again comes back with no event, and
 one it still does not report has had a full stale window to reappear. On an
-acceptance the hold ends at once. Either way, the devices still missing get
-their own `device_offline` events in the history, and the webhook receives
-one summary instead of one notification each. The entity layer itself is
+acceptance the hold ends at once. And no device is held longer than the
+collapse window from when it was last seen, whatever the collector's state:
+a source that alternates between failing and answering keeps restarting its
+grace, but it cannot move a departed device's last sighting. In every case
+the devices still missing get their own `device_offline` events and
+availability rows, stamped when each was last seen, and the webhook receives
+one summary instead of one notification each. If they come back later, their
+returns are summarized the same way.
+
+The tracker's clock never runs backward. A clock set back is absorbed into an
+offset, so it cannot lengthen a grace or a hold. The entity layer itself is
 unchanged: address aging stays a pure function of the log, so a replay never
 depends on collector health.
 

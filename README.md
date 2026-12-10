@@ -339,12 +339,20 @@ be read at all; in neither case have the devices left.
   warning lasts.
 - **Unreachable.** A cycle that cannot read its devices raises a warning that
   lasts until a cycle succeeds.
+- **Partial read.** When one Proxmox node or one DNS source cannot be read,
+  only the devices that part reported last time are held; the parts that read
+  fine are trusted as usual.
 - **While either lasts,** a device that only that collector had seen is not
   reported offline: no event, no webhook, no availability change.
 - **When the collector recovers,** the devices it reports again come back with
   no event. The ones it still does not report get a full `stale_after` from
   the recovery to reappear, and are then reported offline together, in one
   notification.
+- **No device is held for longer than `health.collapse_window`** from when it
+  was last seen, even if the collector keeps failing. A device released this
+  way is reported offline as of when it was last seen, in one notification
+  with the others released at the same time; if they come back, their returns
+  are summarized too.
 - **If the network really did get smaller,** a collapse that lasts
   `health.collapse_window` (default 48 hours) is accepted: the smaller count
   becomes the usual one, and the devices still missing are reported offline at

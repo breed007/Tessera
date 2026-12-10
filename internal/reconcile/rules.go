@@ -11,7 +11,7 @@ import (
 )
 
 // Rule coverage (2.0 E6): which inference rules and identity probes have fired
-// on this network, how often and when last.
+// on this network: the hosts each matches now, and when it last fired.
 //
 // The counts are derived, not counted. Every rebuild replays the whole log, so
 // the number of hosts a rule fires on now is a property of the log, and it is

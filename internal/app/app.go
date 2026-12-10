@@ -151,19 +151,22 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 	}
 
 	// Collector health (2.0 E6). The stored samples load before any
-	// collector runs, so a collapse in progress survives a restart. A load
-	// failure starts the history over rather than the daemon failing.
+	// collector runs, so a collapse or an outage in progress survives a
+	// restart. A load failure starts the history over rather than the daemon
+	// failing.
 	tracker := health.New(st, health.Params{
-		Fraction:  cfg.Health.CollapseFraction,
-		Window:    cfg.Health.CollapseWindow,
-		MinCycles: cfg.Health.CollapseMinCycles,
+		Fraction:   cfg.Health.CollapseFraction,
+		Window:     cfg.Health.CollapseWindow,
+		MinCycles:  cfg.Health.CollapseMinCycles,
+		StaleAfter: cfg.Reconcile.StaleAfter,
 	}, log)
 	if err := tracker.Load(ctx); err != nil {
 		log.Warn("collector health: history not loaded; learning again", "err", err)
 	}
 	for _, c := range collectors {
 		if r, ok := c.(collector.CycleReporter); ok {
-			r.SetCycleObserver(func(name string, devices int) { tracker.Record(context.Background(), name, devices) })
+			r.SetCycleObserver(tracker.Observe)
+			tracker.Watch(c.Name())
 		}
 	}
 	var skipped []string

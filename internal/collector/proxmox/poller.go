@@ -61,6 +61,9 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	nodes, err := p.client.fetchNodes(ctx)
 	if err != nil {
 		p.Failure(err)
+		if ctx.Err() == nil {
+			p.CycleFailed(err)
+		}
 		return err
 	}
 	var emits []emit
@@ -102,6 +105,8 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	p.log.Info("proxmox poll complete", "nodes", len(nodes), "observations", written)
 	if firstErr != nil {
 		p.Failure(firstErr)
+		// Some guests could not be read, so the count is not the inventory.
+		p.CycleFailed(firstErr)
 	} else {
 		p.Success(fmt.Sprintf("polled — %d guest observations", written))
 		p.Cycle(guestCount)

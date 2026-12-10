@@ -155,6 +155,8 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	p.log.Info("unifi poll complete", "observations", written)
 	if readsOK {
 		p.Cycle(devicesSeen)
+	} else if ctx.Err() == nil {
+		p.CycleFailed(firstErr)
 	}
 	if firstErr != nil {
 		p.Failure(firstErr)

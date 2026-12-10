@@ -143,6 +143,10 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 			out = append(out, Blind{ID: BlindScopeSkipped, Subject: s, Reason: "This configured scope is not swept: " + s + "."})
 		}
 	}
+	unreachable := map[string]bool{}
+	for _, c := range collectors {
+		unreachable[c.Name] = c.State == health.StateUnreachable
+	}
 	statuses := append([]collector.Status(nil), v.Statuses...)
 	sort.Slice(statuses, func(i, j int) bool { return statuses[i].Name < statuses[j].Name })
 	for _, st := range statuses {
@@ -153,13 +157,20 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 		if !st.LastRun.IsZero() {
 			when = " (last tried " + st.LastRun.UTC().Format(time.RFC3339) + ")"
 		}
+		// An unreachable collector's devices are held online. A poll that
+		// read its devices but failed elsewhere (a controller's network
+		// list, one of several lease files read) holds nothing.
+		effect := " Devices only it reports are not marked offline until it can be read again."
+		if !unreachable[st.Name] {
+			effect = " Its device list was read; the rest of what it reports may be out of date."
+		}
 		switch {
 		case st.Name == "unifi" || strings.HasPrefix(st.Name, "proxmox"):
 			out = append(out, Blind{ID: BlindController, Subject: st.Name, Detail: st.Err,
-				Reason: fmt.Sprintf("The %s controller could not be read%s. Devices only it reports are not refreshed until it answers.", label(st.Name), when)})
+				Reason: fmt.Sprintf("The %s controller could not be read%s.", label(st.Name), when) + effect})
 		case st.Name == "dns" || st.Name == "dhcp-leases":
 			out = append(out, Blind{ID: BlindSource, Subject: st.Name, Detail: st.Err,
-				Reason: fmt.Sprintf("The %s could not be read%s. Names and leases from it are not refreshed until it can be.", label(st.Name), when)})
+				Reason: fmt.Sprintf("The %s could not be read%s.", label(st.Name), when) + effect})
 		}
 	}
 	for _, c := range collectors {

@@ -453,28 +453,53 @@ unavailable and which socket it uses, subnets the sweep skips, controllers and
 sources whose last cycle failed, collapsed collectors, and scopes excluded from
 probing. Each entry carries a sentence the interface shows as written.
 
-**The collapse warning** (`internal/health`). Each polling collector (UniFi,
-Proxmox, DHCP leases, DNS, the active sweep) reports how many devices each
-completed cycle returned; a cycle whose device reads failed reports nothing,
-because an unreachable collector is not a small one. The baseline is the
-median of the collector's earlier samples in `health.collapse_window` (48
-hours). The warning arms once `collapse_min_cycles` (6) samples exist and the
-baseline is at least four devices, and it holds while the newest sample is
-below `collapse_fraction` (0.5) of the baseline. Collapsed samples stay in the
-median, so a network that really shrank re-baselines after about half the
-window instead of warning forever. Samples are stored (`collector_samples`),
-so a collapse survives a restart.
+**Collector health** (`internal/health`). Each polling collector (UniFi,
+Proxmox, DHCP leases, DNS, the active sweep) reports every cycle: how many
+devices it returned, or that it could not read them. Both kinds are stored
+(`collector_samples`, a failed cycle as count -1), and the state is replayed
+from them at startup, so a collapse or an outage survives a restart.
 
-While a collector is collapsed, absence is not read as departure. When a host
-goes from online to offline, the collectors that wrote about its MACs,
-addresses or key in the window before it was last seen are looked up; if
-every one of them that reports presence is collapsed (operator edits, the
-reconciler's marks and Fingerbank enrichment are not presence), the change is
-held: no `device_offline` event, no webhook, no availability row, and the host
-keeps its online state in the alert state. If it comes back, nothing was
-reported; if it is still gone when the warning clears, it is reported offline
-then. The entity layer itself is unchanged: address aging stays a pure function
-of the log, so a replay never depends on collector health.
+- **Baseline:** the median of the collector's healthy samples in
+  `health.collapse_window` (48 hours). The warning arms once
+  `collapse_min_cycles` (6) samples exist and the baseline is at least four
+  devices.
+- **Collapse:** a sample below `collapse_fraction` (0.5) of the baseline. The
+  baseline is frozen at its value before the collapse, and samples taken
+  during it never enter it. How long the warning lasts therefore depends on
+  time alone, not on how much history exists. Were low samples let into the
+  median, the warning would clear after half the window, about when the
+  missing devices go stale, and the hold would never hold anything.
+- **Recovery:** a sample at or above the threshold of the frozen baseline.
+- **Acceptance:** a collapse that has lasted the whole window is the network's
+  real size; its samples become the new baseline. Config validation requires
+  the window to be at least 6 hours longer than `reconcile.stale_after`, so
+  every device the collector stopped reporting is stale, and held, by then.
+- **Unreachable:** a cycle that could not read its devices. It lasts until the
+  next successful cycle and is never accepted, because an unreadable
+  controller says nothing about the network. A collector removed from the
+  configuration stops counting, whatever its stored history says.
+
+While a collector is collapsed or unreachable, absence is not read as
+departure. When a host goes from online to offline, the collectors that wrote
+about its MACs, addresses or key in the window before it was last seen are
+looked up. If every one of them that reports presence is holding (operator
+edits, the reconciler's marks and Fingerbank enrichment are not presence),
+the change is held: no `device_offline` event, no webhook, no availability
+row, and the host keeps its online state in the alert state. A host last seen
+before the collector's last full cycle ahead of the trouble is not held:
+a full cycle had already missed it, so its absence is real evidence. A cycle
+counts as full when it is at or above the baseline, not merely above the
+collapse threshold, so the devices a gradual decline drops before it crosses
+the threshold stay held.
+
+The hold ends in one of two ways. On a recovery the collector keeps holding
+for `stale_after`. A device it reports again comes back with no event, and
+one it still does not report has had a full stale window to reappear. On an
+acceptance the hold ends at once. Either way, the devices still missing get
+their own `device_offline` events in the history, and the webhook receives
+one summary instead of one notification each. The entity layer itself is
+unchanged: address aging stays a pure function of the log, so a replay never
+depends on collector health.
 
 ---
 

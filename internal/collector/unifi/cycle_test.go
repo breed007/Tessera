@@ -39,9 +39,14 @@ func TestPollReportsItsDeviceCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []int
-	p.SetCycleObserver(func(name string, n int) {
+	failed := 0
+	p.SetCycleObserver(func(name string, n int, err error) {
 		if name != "unifi" {
 			t.Errorf("cycle reported as %q", name)
+		}
+		if err != nil {
+			failed++
+			return
 		}
 		got = append(got, n)
 	})
@@ -49,7 +54,7 @@ func TestPollReportsItsDeviceCount(t *testing.T) {
 	_ = p.pollOnce(context.Background(), sink)
 	clientsOK = false
 	_ = p.pollOnce(context.Background(), sink)
-	if len(got) != 1 || got[0] != 4 {
-		t.Fatalf("cycles reported = %v, want one cycle of 4 devices", got)
+	if len(got) != 1 || got[0] != 4 || failed != 1 {
+		t.Fatalf("cycles reported = %v and %d failed, want one cycle of 4 devices and one failed cycle", got, failed)
 	}
 }

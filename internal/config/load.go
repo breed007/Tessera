@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -113,6 +114,13 @@ func (c Config) Validate() error {
 	}
 	if c.Health.CollapseWindow < 0 || c.Health.CollapseMinCycles < 0 {
 		return fmt.Errorf("config: health.collapse_window and health.collapse_min_cycles must not be negative")
+	}
+	// A collapse is accepted as the network's real size after the window. By
+	// then every device the collector stopped reporting must already be
+	// stale, or those devices would go offline one by one after the warning
+	// had cleared.
+	if w, stale := c.Health.CollapseWindow, c.Reconcile.StaleAfter; w > 0 && stale > 0 && w < stale+6*time.Hour {
+		return fmt.Errorf("config: health.collapse_window (%s) must be at least 6h longer than reconcile.stale_after (%s)", w, stale)
 	}
 	if c.DNS.Enabled {
 		switch c.DNS.ServerType {

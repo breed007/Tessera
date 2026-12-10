@@ -118,6 +118,11 @@ func New(store Store, cfg Config, log *slog.Logger) *Engine {
 type hostState struct {
 	Online bool   `json:"online"`
 	IP     string `json:"ip"`
+	// Held marks a host kept online here while its offline report is held
+	// back (AbsenceHold). When the hold ends and the host is still gone, its
+	// offline is recorded as usual but dispatched in one summary with the
+	// others released at the same time.
+	Held bool `json:"held,omitempty"`
 }
 
 type state struct {
@@ -186,6 +191,7 @@ func (e *Engine) Process(ctx context.Context) error {
 	quiet := quietSubjects(snap)
 	var events []Event
 	held := 0
+	released := map[string]bool{} // subjects whose held offline is reported now
 	for _, host := range snap.Hosts {
 		a := byHost[host.ID]
 		hs := hostState{}
@@ -213,10 +219,14 @@ func (e *Engine) Process(ctx context.Context) error {
 				// the offline is reported if the hold ends and it is still
 				// gone, and no spurious "back online" if it returns.
 				hs = old
+				hs.Held = true
 				cur.Hosts[host.StableID] = hs
 				held++
 			} else if old.Online && !hs.Online {
 				events = append(events, Event{TypeOffline, "Device offline", fmt.Sprintf("🔴 Offline: %s%s", name, ipSuffix(old.IP)), host.StableID, time.Now(), "online", "offline"})
+				if old.Held {
+					released[host.StableID] = true
+				}
 			} else if !old.Online && hs.Online {
 				events = append(events, Event{TypeOnline, "Device online", fmt.Sprintf("🟢 Back online: %s%s", name, ipSuffix(hs.IP)), host.StableID, time.Now(), "offline", "online"})
 			}
@@ -266,7 +276,7 @@ func (e *Engine) Process(ctx context.Context) error {
 	}
 
 	if held > 0 {
-		e.log.Info("offline held: the collectors that saw these devices are in collapse", "hosts", held)
+		e.log.Info("offline held: the collectors that saw these devices are collapsed, unreachable or just recovered", "hosts", held)
 	}
 	if !firstRun && len(events) > 0 {
 		// Deterministic order so a burst reads sensibly.
@@ -280,11 +290,22 @@ func (e *Engine) Process(ctx context.Context) error {
 
 		// Dispatch the enabled subset to the webhook, when configured.
 		if e.cfg.Enabled && strings.TrimSpace(e.cfg.URL) != "" {
-			dispatched := 0
+			dispatched, summarized := 0, 0
 			for _, ev := range events {
 				if !e.cfg.wants(ev.Type) || quiet[ev.Subject] {
 					continue
 				}
+				if released[ev.Subject] && ev.Type == TypeOffline {
+					summarized++
+					continue
+				}
+				if err := Notify(ctx, e.httpc, e.cfg.Kind, e.cfg.URL, ev); err != nil {
+					e.log.Warn("alert dispatch failed", "type", ev.Type, "err", err)
+				}
+				dispatched++
+			}
+			if summarized > 0 {
+				ev := releasedSummary(summarized)
 				if err := Notify(ctx, e.httpc, e.cfg.Kind, e.cfg.URL, ev); err != nil {
 					e.log.Warn("alert dispatch failed", "type", ev.Type, "err", err)
 				}
@@ -296,6 +317,20 @@ func (e *Engine) Process(ctx context.Context) error {
 		}
 	}
 	return e.saveState(ctx, cur)
+}
+
+// releasedSummary is the one notification sent for the devices whose held
+// offline reports end together, when a collector's smaller count is accepted
+// or its recovery grace runs out. Each device still has its own event in the
+// history.
+func releasedSummary(n int) Event {
+	what := "1 device"
+	if n != 1 {
+		what = fmt.Sprintf("%d devices", n)
+	}
+	return Event{Type: TypeOffline, Title: "Devices offline",
+		Message: fmt.Sprintf("🔴 Offline: %s that a collector stopped reporting while it was collapsed or unreachable. They were held back and are still gone; the change history lists each one.", what),
+		At:      time.Now(), Old: "online", New: "offline"}
 }
 
 func (e *Engine) loadState(ctx context.Context) (state, bool, error) {

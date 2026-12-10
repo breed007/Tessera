@@ -193,9 +193,10 @@ reconcile:
 
 health:
   # Collapse warning: a collector whose cycle returns fewer than this fraction
-  # of its median count over the window raises a warning, and devices only it
-  # reported are not marked offline while the warning lasts. A network that
-  # really shrinks re-baselines after about half the window.
+  # of its median count raises a warning, and devices only it reported are not
+  # marked offline while the warning lasts (an unreachable collector likewise).
+  # A collapse that lasts the whole window is accepted as the network's real
+  # size. The window must be at least 6h longer than reconcile.stale_after.
   collapse_fraction: 0.5
   collapse_window: 48h
   collapse_min_cycles: 6         # cycles recorded before the warning arms

@@ -2,8 +2,8 @@ package entity
 
 import "time"
 
-// Firing is how often one inference rule or identity probe fires on this
-// network (2.0 E6). Hosts and Decided describe the latest rebuild; LastFired
+// Firing is one inference rule's or identity probe's coverage on this
+// network (2.0 E6): what it matches now and when it last fired. Hosts and Decided describe the latest rebuild; LastFired
 // is kept across rebuilds and never moves backward, so a rule that fired on a
 // device since forgotten still shows when it last fired.
 type Firing struct {

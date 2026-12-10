@@ -329,16 +329,33 @@ socket fallback), configured scopes the sweep skips, a controller or source
 that could not be read, and ranges excluded from probing.
 
 It also reports each polling collector's health. A controller that suddenly
-reports 3 clients instead of its usual 50 is broken; the 47 devices have not
-left. When a collector's count falls below `health.collapse_fraction` (default
-0.5) of its median over `health.collapse_window` (default 48 hours), Tessera
-raises a collapse warning, and a device that only that collector had seen is
-not reported offline while the warning lasts: no event and no webhook. The
-warning arms after `health.collapse_min_cycles` (default 6) cycles, and only
-for a collector that usually reports at least four devices. If the network
-really did get smaller, the warning clears once the smaller count is the usual
-one, about half the window later, and any device still missing is then
-reported offline.
+reports 3 clients instead of its usual 50 is broken, and so is one that cannot
+be read at all; in neither case have the devices left.
+
+- **Collapse.** A cycle below `health.collapse_fraction` (default 0.5) of the
+  collector's median raises a warning. The warning arms after
+  `health.collapse_min_cycles` (default 6) cycles, and only for a collector
+  that usually reports at least four devices. The median is frozen while the
+  warning lasts.
+- **Unreachable.** A cycle that cannot read its devices raises a warning that
+  lasts until a cycle succeeds.
+- **While either lasts,** a device that only that collector had seen is not
+  reported offline: no event, no webhook, no availability change.
+- **When the collector recovers,** the devices it reports again come back with
+  no event. The ones it still does not report get a full `stale_after` from
+  the recovery to reappear, and are then reported offline together, in one
+  notification.
+- **If the network really did get smaller,** a collapse that lasts
+  `health.collapse_window` (default 48 hours) is accepted: the smaller count
+  becomes the usual one, and the devices still missing are reported offline at
+  once, in one notification. Each still has its own `device_offline` event in
+  the change history. The window must be at least 6 hours longer than
+  `reconcile.stale_after`, so every missing device is stale by then; the
+  configuration is refused otherwise.
+
+The rule counts describe the network now: `hosts` is how many hosts a rule
+currently matches, not how many times it has ever fired. A rule that matched a
+device since forgotten reads 0 hosts and keeps its `last_fired` time.
 
 ### Enabling the passive sensor
 

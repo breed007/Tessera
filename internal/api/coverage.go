@@ -9,7 +9,7 @@ import (
 )
 
 // handleCoverage serves GET /api/v1/coverage (2.0 E6): every inference rule
-// and identity probe with how often it has fired here, each collector's
+// and identity probe with what it matches here and when it last fired, each collector's
 // health, and what this install cannot see. Read-only, so any authenticated
 // user may see it.
 func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {

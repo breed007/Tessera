@@ -161,7 +161,7 @@
     },
     "/coverage": {
       "get": {
-        "tags": ["coverage"], "summary": "Every inference rule and identity probe with how often it fires on this network and when it last fired (one that never fired has fired false), each polling collector's health and collapse warning, and what this install cannot see, each with a plain reason",
+        "tags": ["coverage"], "summary": "Every inference rule and identity probe with the hosts it currently matches, the hosts it helped decide, and when it last fired (one that has never fired has fired false); each polling collector's health, including collapse and outage warnings; and what this install cannot see, each with a plain reason",
         "responses": { "200": { "description": "Coverage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Coverage" } } } } }
       }
     }
@@ -339,15 +339,19 @@
       },
       "CollectorHealth": {
         "type": "object",
-        "description": "A polling collector's latest result count against the median of its earlier cycles. A count below health.collapse_fraction of that median is a collapse; while it lasts, devices only that collector saw are not reported offline.",
+        "description": "A polling collector's latest result count against the median of its earlier healthy cycles. A count below health.collapse_fraction of that median is a collapse, and the median is frozen until the count recovers or the collapse has lasted health.collapse_window, when the smaller count is accepted. A cycle that cannot read its devices makes the collector unreachable. While collapsed or unreachable, and for reconcile.stale_after after a recovery, devices only that collector saw are not reported offline.",
         "properties": {
           "name": { "type": "string", "example": "unifi" },
-          "state": { "type": "string", "enum": ["learning", "ok", "collapsed"] },
+          "state": { "type": "string", "enum": ["learning", "ok", "collapsed", "unreachable"] },
           "last_count": { "type": "integer" },
           "last_at": { "type": "string", "format": "date-time" },
-          "baseline": { "type": "number", "description": "Median of the earlier cycles in the window" },
+          "baseline": { "type": "number", "description": "Median of the earlier healthy cycles in the window; frozen during a collapse" },
           "threshold": { "type": "number", "description": "A cycle below this is a collapse" },
-          "samples": { "type": "integer", "description": "Earlier cycles in the window" },
+          "samples": { "type": "integer", "description": "Earlier healthy cycles in the window" },
+          "since": { "type": "string", "format": "date-time", "description": "When the collapse or outage began" },
+          "holding_offline": { "type": "boolean", "description": "Devices only this collector saw are not reported offline now" },
+          "hold_until": { "type": "string", "format": "date-time", "description": "End of the grace after a recovery" },
+          "error": { "type": "string", "description": "Why the last cycle could not read its devices" },
           "reason": { "type": "string" }
         }
       },

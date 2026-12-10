@@ -133,11 +133,14 @@ func (c *Collector) runOnce(ctx context.Context, sink *observation.Sink) {
 	}
 	if firstErr != nil && written == 0 {
 		c.Failure(firstErr)
+		c.CycleFailed(firstErr)
 		return
 	}
 	c.Success(fmt.Sprintf("%d DNS record(s)", written))
 	if firstErr == nil {
 		c.Cycle(written)
+	} else {
+		c.CycleFailed(firstErr) // a source failed, so the count is partial
 	}
 }
 

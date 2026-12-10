@@ -39,9 +39,10 @@ type Status struct {
 // Reporter is implemented by collectors that publish a Status (UniFi, Fingerbank).
 type Reporter interface{ Status() Status }
 
-// CycleObserver receives a collector's completed cycles: how many devices
-// each one returned (2.0 E6, the collapse warning).
-type CycleObserver func(collector string, devices int)
+// CycleObserver receives each of a collector's cycles (2.0 E6, collector
+// health): how many devices a completed cycle returned, or, with a non-nil
+// err, that the cycle could not read its devices at all.
+type CycleObserver func(collector string, devices int, err error)
 
 // CycleReporter is implemented by collectors that run in cycles and report
 // their result counts.
@@ -71,7 +72,19 @@ func (h *Health) Cycle(devices int) {
 	fn := h.cycle
 	h.mu.Unlock()
 	if fn != nil {
-		fn(h.name, devices)
+		fn(h.name, devices, nil)
+	}
+}
+
+// CycleFailed reports a cycle that could not read its devices. Collector
+// health treats the collector as unreachable until its next Cycle, and holds
+// back offline reports for the devices only it saw.
+func (h *Health) CycleFailed(err error) {
+	h.mu.Lock()
+	fn := h.cycle
+	h.mu.Unlock()
+	if fn != nil && err != nil {
+		fn(h.name, 0, err)
 	}
 }
 

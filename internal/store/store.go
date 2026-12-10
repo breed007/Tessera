@@ -176,8 +176,30 @@ type ExclusionStore interface {
 	SetExclusionResolved(ctx context.Context, id int64, addrs []string, at time.Time) error
 }
 
+// CoverageStore persists rule coverage and collector health (2.0 E6). Both
+// are derived state kept outside the log: coverage is rewritten by every
+// rebuild, and collector samples are pruned to the health window.
+type CoverageStore interface {
+	// RecordCoverage replaces the current counts with firings. Rows for
+	// rules that no longer fire keep their last_fired time with zero counts,
+	// and last_fired never moves backward.
+	RecordCoverage(ctx context.Context, firings []entity.Firing) error
+	// ListCoverage returns every rule and probe that has ever fired.
+	ListCoverage(ctx context.Context) ([]entity.Firing, error)
+	// AppendCollectorSample records one completed collection cycle.
+	AppendCollectorSample(ctx context.Context, s entity.CollectorSample) error
+	// ListCollectorSamples returns samples at or after since, oldest first.
+	ListCollectorSamples(ctx context.Context, since time.Time) ([]entity.CollectorSample, error)
+	// PruneCollectorSamples deletes samples older than before.
+	PruneCollectorSamples(ctx context.Context, before time.Time) error
+	// CollectorsForSubjects returns the distinct collector ids that wrote an
+	// observation about any of subjects at or after since.
+	CollectorsForSubjects(ctx context.Context, subjects []string, since time.Time) ([]string, error)
+}
+
 // Store is the full persistence surface handed to the app at startup.
 type Store interface {
+	CoverageStore
 	ObservationLog
 	EntityStore
 	ConflictStore

@@ -16,6 +16,7 @@ import (
 	"context"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,7 +92,7 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	snap, unmarked, err := r.replay(ctx)
+	snap, unmarked, firings, err := r.replay(ctx)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -109,6 +110,11 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 		}
 	}
 	if err := r.store.ReplaceEntities(ctx, snap); err != nil {
+		return Stats{}, err
+	}
+	// Rule coverage (2.0 E6) is written by Rebuild only. Replay, which is
+	// what `tessera diff` runs, never writes it.
+	if err := r.store.RecordCoverage(ctx, firings); err != nil {
 		return Stats{}, err
 	}
 
@@ -142,21 +148,22 @@ func (r *Reconciler) Rebuild(ctx context.Context) (Stats, error) {
 func (r *Reconciler) Replay(ctx context.Context) (entity.Snapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	snap, _, err := r.replay(ctx)
+	snap, _, _, err := r.replay(ctx)
 	return snap, err
 }
 
 // replay runs one reconciliation in two passes: pass 1 resolves current IP→MAC
 // ownership; pass 2 folds every observation onto its canonical host. now is
 // captured once so the reconciliation is internally consistent. It also
-// returns the shared identifiers the log carries no mark for yet.
-func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, error) {
+// returns the shared identifiers the log carries no mark for yet, and which
+// rules and identity probes fired (2.0 E6).
+func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, []entity.Firing, error) {
 	eng := newEngine(r.params.Now().UTC(), r.params)
 
 	// Operator merge links fold one host identity into another (§ host merge).
 	merges, err := r.store.ListMerges(ctx)
 	if err != nil {
-		return entity.Snapshot{}, nil, err
+		return entity.Snapshot{}, nil, nil, err
 	}
 	rawMerges := make(map[string]string, len(merges))
 	for _, m := range merges {
@@ -165,7 +172,7 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, err
 	// Source-precedence policy (attribute → preferred source).
 	prec, err := r.store.ListPrecedence(ctx)
 	if err != nil {
-		return entity.Snapshot{}, nil, err
+		return entity.Snapshot{}, nil, nil, err
 	}
 	for _, p := range prec {
 		eng.precedence[p.Attribute] = p.Source
@@ -175,7 +182,7 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, err
 	// the ownership guard follows, the same one the prober obeys.
 	excl, err := r.store.ListExclusions(ctx)
 	if err != nil {
-		return entity.Snapshot{}, nil, err
+		return entity.Snapshot{}, nil, nil, err
 	}
 	for _, x := range excl {
 		if x.Origin != entity.OriginController || x.Kind != entity.TargetIP || !x.InEffect(eng.now) {
@@ -192,7 +199,7 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, err
 		eng.observeIdentity(obs)
 		return nil
 	}); err != nil {
-		return entity.Snapshot{}, nil, err
+		return entity.Snapshot{}, nil, nil, err
 	}
 	// Between the passes: which identifiers key which addresses (E4), then
 	// the operator's merge links expressed in the keys hosts will carry.
@@ -203,13 +210,19 @@ func (r *Reconciler) replay(ctx context.Context) (entity.Snapshot, []string, err
 		eng.apply(obs)
 		return nil
 	}); err != nil {
-		return entity.Snapshot{}, nil, err
+		return entity.Snapshot{}, nil, nil, err
 	}
 
 	snap, conflicts := eng.snapshot()
 	snap.Conflicts = toConflicts(conflicts)
 	snap.SharedDeviceIDs = eng.sharedIDs()
-	return snap, eng.unmarkedShared(), nil
+	keyed := map[string]int{}
+	for _, h := range snap.Hosts {
+		if kind, _, ok := strings.Cut(h.StableID, ":"); ok && observation.IsDeviceIDKey(h.StableID) {
+			keyed[kind]++
+		}
+	}
+	return snap, eng.unmarkedShared(), eng.cov.firings(keyed), nil
 }
 
 // toConflicts converts the engine's internal conflict records into entity rows

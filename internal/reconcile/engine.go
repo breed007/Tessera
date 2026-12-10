@@ -570,7 +570,12 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		// Generic inference (§6): for anything the authoritative collectors left
 		// unclassified, derive a Hardware/Device and OS from the weak signals and
 		// fill only the gaps. Capped low, so a real signal is never overridden.
-		if host.DeviceClass == "" || host.OSGuess == "" {
+		//
+		// Never on a decoy: its open ports are bait, chosen to look like
+		// services, so anything inferred from them describes the bait rather
+		// than the device. The captured gateway honeypot otherwise reads as
+		// "Windows" from a port 445 that never answered.
+		if (host.DeviceClass == "" || host.OSGuess == "") && host.DeviceClass != deviceclass.Decoy {
 			res := infer(inferInput{
 				openPorts:   portsByHost[k],
 				banners:     bannersByHost[k],

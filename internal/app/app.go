@@ -27,6 +27,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector/proxmox"
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/decoy"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
@@ -58,6 +59,7 @@ type App struct {
 	alerts     *alert.Engine                 // dispatches notifications on reconcile deltas
 	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
+	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
 }
 
 // New builds the App: opens the store, applies DB settings over the file config,
@@ -156,6 +158,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		}),
 		exclusions: excl,
 		probeGate:  gate,
+		decoys:     st,
 		alerts: alert.New(excludingStore{Store: st, excl: excl}, alert.Config{
 			Enabled: cfg.Alerts.Enabled, Kind: cfg.Alerts.Kind, URL: cfg.Secrets.AlertWebhookURL,
 			NewDevice: cfg.Alerts.NewDevice, Offline: cfg.Alerts.Offline, Online: cfg.Alerts.Online,
@@ -628,6 +631,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	a.trackAvailability(ctx)
 	a.processAlerts(ctx)
+	a.proposeDecoys(ctx)
 
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
@@ -644,6 +648,7 @@ func (a *App) Run(ctx context.Context) error {
 			}
 			a.trackAvailability(ctx)
 			a.processAlerts(ctx)
+			a.proposeDecoys(ctx)
 		}
 	}
 }

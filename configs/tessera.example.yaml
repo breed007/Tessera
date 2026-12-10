@@ -61,6 +61,12 @@ active_probe:
   # To scan no TCP ports, set discovery.active_tcp to false — an empty list here
   # falls back to the defaults rather than disabling the scan.
   tcp_ports: [22, 80, 443, 445, 3389, 161, 5000, 7000, 8006, 49152, 62078]
+  # A host that accepts connections on SSH and two more ports but never answers
+  # on any of them looks like a decoy (a honeypot). Tessera suggests excluding
+  # it from probing and waits for an operator to approve. Set this to true to
+  # apply those suggestions at once. Honeypots a UniFi controller declares are
+  # always excluded, whatever this says.
+  auto_exclude_suspected_decoys: false
   udp_ports: [5353, 1900]                # mDNS + SSDP by default; add e.g. 53, 123, 161, 500
   # SNMP community strings, tried in order against each host (first that answers
   # wins). Visible/editable (also in the Settings UI) — community strings are

@@ -79,6 +79,11 @@ type ActiveProbe struct {
 	// low-sensitivity and operators want to see/manage them.
 	SNMPCommunities []string  `yaml:"snmp_communities"`
 	Rate            ProbeRate `yaml:"rate"`
+	// AutoExcludeSuspectedDecoys applies the decoy heuristic's suggestions
+	// without waiting for an operator (2.0 E3). Off by default: a suggestion
+	// stays pending until approved. Controller-declared honeypots are
+	// excluded either way.
+	AutoExcludeSuspectedDecoys bool `yaml:"auto_exclude_suspected_decoys"`
 }
 
 type ProbeRate struct {

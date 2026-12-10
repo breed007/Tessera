@@ -1,0 +1,20 @@
+{
+  "name": "late-mac-rekeys-host",
+  "description": "A host keyed on its SSH host key gains a MAC and is re-keyed to it, keeping its annotation and its old address.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "The annotation was made on the identifier-keyed host, so it is recorded against the identifier. The MAC binding arrives while the device still presents the same host key, which proves they are one device; the host, its earlier address and the annotation all move to the MAC key.",
+  "observations": [
+    {"offset_seconds": 0, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "192.0.2.40", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 900, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "192.0.2.40", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 950, "source": "manual", "subject_type": "host", "subject": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "attribute": "display_name", "value": "backup server", "confidence": 100},
+    {"offset_seconds": 3600, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "192.0.2.41", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 4500, "source": "active_arp", "subject_type": "mac", "subject": "00:00:5e:00:53:41", "attribute": "ip_binding", "value": "192.0.2.41", "confidence": 96},
+    {"offset_seconds": 4501, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "192.0.2.41", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "mac:00:00:5e:00:53:41", "display_name": "backup server"}
+    ]
+  }
+}

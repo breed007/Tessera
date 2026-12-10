@@ -127,8 +127,11 @@ type Editable struct {
 	DiscActiveNTLM       bool `json:"disc_active_ntlm"`
 	DiscActiveProxmox    bool `json:"disc_active_proxmox"`
 	DiscActiveESPHome    bool `json:"disc_active_esphome"`
-	DiscTCPBehavioral    bool `json:"disc_tcp_behavioral"`
-	DiscThoroughWake     bool `json:"disc_thorough_wake"`
+	// A pointer so a settings document saved before 2.0 E4, which has no such
+	// key, leaves the identity probes at their default (on) rather than off.
+	DiscActiveIdentity *bool `json:"disc_active_identity,omitempty"`
+	DiscTCPBehavioral  bool  `json:"disc_tcp_behavioral"`
+	DiscThoroughWake   bool  `json:"disc_thorough_wake"`
 }
 
 // SecretsInput carries secret values from the UI. An empty field means "leave
@@ -365,12 +368,14 @@ func applyEditable(c *config.Config, e Editable) {
 		ActiveReverseDNS: b(e.DiscActiveReverseDNS), ActiveARPTable: b(e.DiscActiveARPTable),
 		ActiveSNMP: b(e.DiscActiveSNMP), ActiveMDNS: b(e.DiscActiveMDNS), ActiveMedia: b(e.DiscActiveMedia),
 		ActiveNTLM: b(e.DiscActiveNTLM), ActiveProxmox: b(e.DiscActiveProxmox), ActiveESPHome: b(e.DiscActiveESPHome),
-		TCPBehavioral: b(e.DiscTCPBehavioral), ThoroughWake: b(e.DiscThoroughWake),
+		ActiveIdentity: e.DiscActiveIdentity,
+		TCPBehavioral:  b(e.DiscTCPBehavioral), ThoroughWake: b(e.DiscThoroughWake),
 	}
 }
 
 func extractEditable(c config.Config) Editable {
 	d := c.Discovery.Resolve()
+	identity := d.ActiveIdentity
 	return Editable{
 		APIListenAddr:        c.API.ListenAddr,
 		UniFiEnabled:         c.UniFi.Enabled,
@@ -428,6 +433,7 @@ func extractEditable(c config.Config) Editable {
 		DiscActiveNTLM:       d.ActiveNTLM,
 		DiscActiveProxmox:    d.ActiveProxmox,
 		DiscActiveESPHome:    d.ActiveESPHome,
+		DiscActiveIdentity:   &identity,
 		DiscTCPBehavioral:    d.TCPBehavioral,
 		DiscThoroughWake:     d.ThoroughWake,
 	}

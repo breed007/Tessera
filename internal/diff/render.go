@@ -36,11 +36,12 @@ func WriteText(w io.Writer, r Report) error {
 	}
 	if r.Empty() {
 		b.WriteString("no differences\n")
+		writeShared(&b, r.SharedDeviceIDs)
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
-	fmt.Fprintf(&b, "%d changed, %d re-keyed, %d appeared, %d disappeared\n",
-		r.Summary.Changed, r.Summary.Rekeyed, r.Summary.Appeared, r.Summary.Disappeared)
+	fmt.Fprintf(&b, "%d changed, %d re-keyed, %d joined, %d split, %d appeared, %d disappeared\n",
+		r.Summary.Changed, r.Summary.Rekeyed, r.Summary.Joined, r.Summary.Split, r.Summary.Appeared, r.Summary.Disappeared)
 
 	if len(r.Changed) > 0 {
 		fmt.Fprintf(&b, "\n== changed (%d) ==\n", len(r.Changed))
@@ -52,13 +53,28 @@ func WriteText(w io.Writer, r Report) error {
 	if len(r.Rekeyed) > 0 {
 		fmt.Fprintf(&b, "\n== re-keyed (%d) ==\n", len(r.Rekeyed))
 		for _, k := range r.Rekeyed {
-			fmt.Fprintf(&b, "\n%s -> %s  (same %s %s)\n", k.OldKey, k.NewKey, k.MatchedBy, k.Match)
+			fmt.Fprintf(&b, "\n%s -> %s  (same %s %s%s)\n", k.OldKey, k.NewKey, k.MatchedBy, k.Match, keyedBy(k.Identity))
 			if len(k.Changes) == 0 {
 				b.WriteString("  no field changes\n")
 			}
 			writeChanges(&b, k.Changes)
 		}
 	}
+	if len(r.Joined) > 0 {
+		fmt.Fprintf(&b, "\n== joined (%d) ==\n", len(r.Joined))
+		for _, j := range r.Joined {
+			fmt.Fprintf(&b, "\n%s -> %s  (same addresses %s%s)\n",
+				strings.Join(j.OldKeys, ", "), j.NewKey, strings.Join(j.Match, ", "), keyedBy(j.Identity))
+		}
+	}
+	if len(r.Split) > 0 {
+		fmt.Fprintf(&b, "\n== split (%d) ==\n", len(r.Split))
+		for _, s := range r.Split {
+			fmt.Fprintf(&b, "\n%s -> %s  (same addresses %s%s)\n",
+				s.OldKey, strings.Join(s.NewKeys, ", "), strings.Join(s.Match, ", "), splitBy(s.Identity))
+		}
+	}
+	writeShared(&b, r.SharedDeviceIDs)
 	if len(r.Appeared) > 0 {
 		fmt.Fprintf(&b, "\n== appeared (%d) ==\n", len(r.Appeared))
 		for _, h := range r.Appeared {
@@ -116,3 +132,33 @@ func side(v, by string, rules []string) string {
 }
 
 func seconds(n int64) string { return (time.Duration(n) * time.Second).String() }
+
+// writeShared lists the identifiers this build found shared. They change no
+// host by themselves, so they are listed whether or not anything else
+// differs: a reviewer checks them against the devices they know.
+func writeShared(b *strings.Builder, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n== shared device identifiers in this build (%d): seen on two devices, key nothing ==\n", len(ids))
+	for _, id := range ids {
+		fmt.Fprintf(b, "  %s\n", id)
+	}
+}
+
+// keyedBy names the identifier a new key is, for a re-key or a join that
+// identity without a MAC (2.0 E4) caused.
+func keyedBy(identity string) string {
+	if identity == "" {
+		return ""
+	}
+	return "; now keyed by its " + identity
+}
+
+// splitBy says why a host keyed on an identifier came apart.
+func splitBy(identity string) string {
+	if identity == "" {
+		return ""
+	}
+	return "; its " + identity + " no longer links them"
+}

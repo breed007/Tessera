@@ -104,6 +104,7 @@ discovery:
   active_ntlm: true        # NTLMSSP challenge on SMB (:445) / RDP (:3389) → Windows release + build (no credentials sent)
   active_proxmox: true     # Proxmox VE login page (:8006) → hypervisor identity + version (unauthenticated)
   active_esphome: true     # ESPHome /events → device name + entity set (needs active_mdns)
+  active_identity: true    # SSH host key (:22), self-signed TLS certificate, UPnP UDN → identity for devices with no MAC (no credentials sent)
   tcp_behavioral: true     # closed-port timing → weak OS/firewall fingerprint
   thorough_wake: true      # extra wake pass for power-saving devices (slower sweep)
 

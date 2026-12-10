@@ -137,11 +137,17 @@ publishes itself, tried in this order:
 
 | Identifier | Confidence | Source |
 |---|---|---|
-| MAC address in a DNS-SD TXT record | high | mDNS, already queried |
-| UPnP device UDN | high | SSDP device description |
-| Vendor device id in DNS-SD (where the vendor documents it) | high | mDNS |
+| ~~MAC address in a DNS-SD TXT record~~ (dropped, see below) | — | — |
+| UPnP device UDN | high | SSDP (the USN of a unicast search) |
+| Vendor device id in DNS-SD (where the vendor documents it): the HomeKit Device ID in `_hap._tcp` | high | mDNS, already queried |
 | SSH host key fingerprint (RFC 4253 key exchange, no authentication) | medium | new probe |
 | Self-signed TLS leaf certificate fingerprint | medium | new probe |
+
+*Amended during E4:* the MAC-in-TXT row was dropped. No public specification
+defines a TXT key that carries the interface MAC, and the MAC-shaped TXT
+values measured on the QA network matched no MAC Tessera had seen for any
+device. The vendor-id row is filled by the HomeKit Device ID, which its
+vendor documents. ARCHITECTURE §3.5 has the detail.
 
 - **A value seen on two devices identifies nothing.** A cloned SSH host key or a
   reused certificate is marked shared, links no hosts, and any link it already

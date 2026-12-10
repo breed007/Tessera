@@ -1,0 +1,22 @@
+{
+  "name": "cloned-host-key-links-nothing",
+  "description": "Two VMs cloned from one template present the same SSH host key; it is marked shared and links neither.",
+  "synthetic": true,
+  "redacted": false,
+  "note": "The template's first VM is keyed on its host key while it is alone. Once the clone answers in the same sweep, the key has been on two devices at once and identifies nothing: the link is undone and each VM is its own host again. Without this, every VM built from one template would merge into one host.",
+  "observations": [
+    {"offset_seconds": 0, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "203.0.113.30", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 1, "source": "active_tcp", "subject_type": "ipv4", "subject": "203.0.113.30", "attribute": "hostname", "value": "web-a", "confidence": 70},
+    {"offset_seconds": 900, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "203.0.113.30", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 930, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "203.0.113.31", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 931, "source": "active_tcp", "subject_type": "ipv4", "subject": "203.0.113.31", "attribute": "hostname", "value": "web-b", "confidence": 70},
+    {"offset_seconds": 1800, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "203.0.113.30", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70},
+    {"offset_seconds": 1830, "source": "active_ssh_hostkey", "subject_type": "ipv4", "subject": "203.0.113.31", "attribute": "device_id", "value": "sshfp:SHA256:vRG/0j15utPqgT7v4MhwJUwOXhQDR2JadH208H9hqS8", "confidence": 70}
+  ],
+  "expect": {
+    "hosts": [
+      {"stable_id": "ip:203.0.113.30", "display_name": "web-a"},
+      {"stable_id": "ip:203.0.113.31", "display_name": "web-b"}
+    ]
+  }
+}

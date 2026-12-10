@@ -281,6 +281,36 @@ made since is lost: `no-probe` and `hidden` devices are probed and listed again,
 and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
 pointing 1.1.2 at a 2.0 database.
 
+### Devices with no MAC
+
+A device on another VLAN is seen through a router, so Tessera has no MAC for it
+unless a controller reports one. Before 2.0 such a device was keyed by its
+address (`ip:…`) and became a new device whenever the address changed. Tessera
+now keys it on an identifier the device publishes itself, strongest first:
+
+| Key | Identifier | Read from |
+|---|---|---|
+| `udn:` | UPnP device UDN | one unicast SSDP search (UDP 1900) |
+| `hap:` | HomeKit Device ID | the `_hap._tcp` record the mDNS query already returns |
+| `sshfp:` | SSH host key fingerprint, as `ssh-keygen -l` prints it | an SSH key exchange on port 22, stopped once the server has sent and signed its host key |
+| `tlsfp:` | SHA-256 of a self-signed TLS certificate | a TLS handshake on 443, 8443, 9443, 8006 or 5001 |
+
+The SSH and TLS probes run only on ports the scan found open, send no user
+name or credentials, and respect `no-probe` exclusions like every other probe.
+`discovery.active_identity: false` (or **Settings → Discovery**) turns off all
+four identifiers, the HomeKit id included. A MAC always wins: when one appears
+for the device, the host is re-keyed to it, and its annotations and merges move
+with it. When another device starts answering on an address the old one left,
+the address goes to the new device.
+
+An identifier seen on two devices at once identifies nothing. A host key
+copied into every VM built from one template is marked shared and links none
+of them, and any host it had already linked comes apart again. Clones that
+are never running at the same time look like one device that moved, until a
+sweep finds both. With a probe cycle of ten minutes or less, a device that
+moves also looks like two devices at once, so identifiers stop following
+moves; the default cycle is 15 minutes.
+
 ### Enabling the passive sensor
 
 The packaged binaries are pure-Go and have no capture support. To run the passive

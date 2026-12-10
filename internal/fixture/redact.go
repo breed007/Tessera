@@ -74,6 +74,11 @@ type Redactor struct {
 
 	placeholders int // for identifiers no parser recognized
 
+	// deviceIDs maps device identifiers (2.0 E4) to synthetic ones of the
+	// same kind. A UDN, host key or certificate fingerprint names one device
+	// as surely as its MAC does.
+	deviceIDs map[string]string
+
 	// scrub is the known-hostname list for the free-text pass, rebuilt lazily
 	// after any new hostname is registered rather than re-sorted on every call.
 	scrub      []scrubRule
@@ -92,6 +97,7 @@ func NewRedactor() *Redactor {
 		v4nets: map[string]int{}, v4next: map[string]int{},
 		v6nets: map[string]int{}, v6next: map[string]int{},
 		issuedIPs: map[string]bool{},
+		deviceIDs: map[string]string{},
 	}
 }
 
@@ -206,6 +212,8 @@ func (r *Redactor) value(attr observation.Attribute, v string) string {
 		return r.ip(v)
 	case observation.AttrHostname:
 		return r.host(v)
+	case observation.AttrDeviceID:
+		return r.deviceID(v)
 	case observation.AttrSwitchPort:
 		// "<switch-mac>/<port>" — the MAC half is an identifier.
 		if i := strings.LastIndex(v, "/"); i > 0 {
@@ -348,8 +356,41 @@ func (r *Redactor) stableID(id string) string {
 		return "mac:" + r.mac(strings.TrimPrefix(id, "mac:"))
 	case strings.HasPrefix(id, "ip:"):
 		return "ip:" + r.ip(strings.TrimPrefix(id, "ip:"))
+	case observation.IsDeviceIDKey(id):
+		return r.deviceID(id)
 	}
 	return r.placeholder(id)
+}
+
+// deviceID replaces a device identifier with a synthetic one of the same kind,
+// so a redacted fixture still keys hosts the way the original did: the same
+// original always maps to the same replacement, and two originals never share
+// one. Fingerprints are hashes of a counter, which no real key or certificate
+// can collide with in practice; a UDN and a HomeKit id use reserved-looking
+// values that read as invented.
+func (r *Redactor) deviceID(id string) string {
+	norm, err := observation.NormalizeDeviceID(id)
+	if err != nil {
+		return r.placeholder(id)
+	}
+	if got, ok := r.deviceIDs[norm]; ok {
+		return got
+	}
+	n := len(r.deviceIDs) + 1
+	kind, _, _ := strings.Cut(norm, ":")
+	var repl string
+	switch kind {
+	case observation.IDKindUDN:
+		repl = fmt.Sprintf("%s:00000000-0000-4000-8000-%012x", kind, n)
+	case observation.IDKindHAP:
+		repl = fmt.Sprintf("%s:02:00:00:00:%02x:%02x", kind, (n>>8)&0xff, n&0xff)
+	case observation.IDKindSSH:
+		repl = observation.SSHFingerprintID([]byte(fmt.Sprintf("redacted-%d", n)))
+	default:
+		repl = observation.TLSFingerprintID([]byte(fmt.Sprintf("redacted-%d", n)))
+	}
+	r.deviceIDs[norm] = repl
+	return repl
 }
 
 // scrubText removes every identifier from free text in ONE left-to-right pass

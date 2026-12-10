@@ -112,12 +112,15 @@ func canonicalMerge(m map[string]string, key string) string {
 }
 
 // mergedInto returns the secondary stable_ids that resolve (transitively) to the
-// given host — i.e. the identities it has absorbed.
-func mergedInto(ms []entity.HostMerge, stableID string) []string {
+// given host — i.e. the identities it has absorbed. formerKeys are the device
+// identifiers seen on the host's addresses (2.0 E4): a merge stored against
+// one of them still applies after the host is re-keyed to a stronger
+// identifier or a MAC, so it is listed here too.
+func mergedInto(ms []entity.HostMerge, stableID string, formerKeys map[string]bool) []string {
 	m := mergeMap(ms)
 	var out []string
 	for _, x := range ms {
-		if canonicalMerge(m, x.Secondary) == stableID {
+		if k := canonicalMerge(m, x.Secondary); k == stableID || formerKeys[k] {
 			out = append(out, x.Secondary)
 		}
 	}

@@ -1,6 +1,9 @@
 package diff
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func h(key string, macs, addrs []string) Host {
 	return Host{Key: key, DeviceClass: "computer", MACs: macs, Addresses: addrs}
@@ -87,5 +90,18 @@ func TestMACSwapReported(t *testing.T) {
 		if len(c.Changes) != 1 || c.Changes[0].Field != "macs" {
 			t.Errorf("%s: %+v, want one macs change", c.Key, c.Changes)
 		}
+	}
+}
+
+// Shared identifiers are listed even when no host differs.
+func TestTextListsSharedWithoutDifferences(t *testing.T) {
+	var b strings.Builder
+	key := "tlsfp:" + strings.Repeat("ab", 32)
+	if err := WriteText(&b, Report{SharedDeviceIDs: []string{key}}); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	if !strings.Contains(out, "no differences") || !strings.Contains(out, key) {
+		t.Errorf("text report:\n%s\nwant no differences and the shared identifier", out)
 	}
 }

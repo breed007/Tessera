@@ -54,6 +54,7 @@ type engine struct {
 	// honeypot), and the log says the controller showed it as a decoy.
 	decoyPolls map[string]map[int64]bool
 	declared   map[string]bool
+	ids        *identities // device identifiers for addresses with no MAC (identity.go)
 
 	// second-pass accumulation, keyed by canonical host id ("mac:.." / "ip:..")
 	hosts   map[string]*hostAcc
@@ -115,6 +116,7 @@ func newEngine(now time.Time, p Params) *engine {
 		ownerCand:  map[string]*resolver{},
 		decoyPolls: map[string]map[int64]bool{},
 		declared:   map[string]bool{},
+		ids:        newIdentities(),
 		hosts:      map[string]*hostAcc{},
 		ifaces:     map[string]*ifaceAcc{},
 		addrs:      map[string]*addrAcc{},
@@ -179,17 +181,14 @@ func (e *engine) currentOwner(ip string) (string, bool) {
 }
 
 // hostKeyFor maps an observation's subject to its canonical host identity (§3.3):
-// MAC is primary; an IP folds into its current owner MAC, else a provisional
-// ip-keyed host.
+// MAC is primary; an IP folds into its current owner MAC, else into the
+// identity its device published (identity.go), else a provisional ip-keyed host.
 func (e *engine) hostKeyFor(obs observation.Observation) (string, bool) {
 	switch obs.SubjectType {
 	case observation.SubjectMAC:
 		return e.canonical("mac:" + obs.Subject), true
 	case observation.SubjectIPv4, observation.SubjectIPv6:
-		if mac, ok := e.currentOwner(obs.Subject); ok {
-			return e.canonical("mac:" + mac), true
-		}
-		return e.canonical("ip:" + obs.Subject), true
+		return e.canonical(e.ipKey(obs.Subject)), true
 	default:
 		return "", false
 	}
@@ -220,6 +219,10 @@ func (e *engine) apply(obs observation.Observation) {
 	}
 
 	if e.staleDeclaration(obs) {
+		return
+	}
+	if obs.SubjectType == observation.SubjectHost {
+		e.applyHostSubject(obs)
 		return
 	}
 	hk, ok := e.hostKeyFor(obs)
@@ -267,6 +270,25 @@ func (e *engine) applyMAC(h *hostAcc, obs observation.Observation) {
 		e.applyTopology(h, obs)
 	case observation.AttrVLANMembership:
 		e.applyVLAN(h, obs)
+	}
+}
+
+// applyHostSubject folds an annotation recorded against a host key (an
+// identifier-keyed host has no MAC or address of its own to carry it). The key
+// is resolved through alias, so the annotation follows the host when its key
+// changes. Only annotation attributes are accepted: a host key is not a place
+// a collector reports what it saw.
+func (e *engine) applyHostSubject(obs observation.Observation) {
+	switch obs.Attribute {
+	case observation.AttrDisplayName, observation.AttrDeviceClass, observation.AttrModel, observation.AttrIsExpected,
+		observation.AttrTags, observation.AttrNotes, observation.AttrIcon:
+	default:
+		return
+	}
+	for _, k := range e.alias(obs.Subject) {
+		h := e.host(e.canonical(k))
+		touch(&h.firstSeen, &h.lastSeen, obs.ObservedAt)
+		e.hostAttr(h, obs)
 	}
 }
 

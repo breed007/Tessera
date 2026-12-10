@@ -18,12 +18,23 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/observation"
 )
 
-// SchemaVersion is the version of both JSON documents this package writes (the
-// diff report and the replay that `-against` reads). Bump it on any change a
-// script would notice: a renamed or removed key, or a changed meaning.
-const SchemaVersion = 1
+// The versions of the two JSON documents this package writes. Bump one on any
+// change a script would notice: a renamed or removed key, or a changed
+// meaning. They are separate because the replay is read by other builds
+// (`-against`): a new report section must not make two builds that agree on
+// the replay refuse to compare.
+//
+// Report 2 (2.0 E4): hosts several old keys folded into are listed under
+// joined, and a host split into several under split, where report 1 listed
+// them as disappeared and appeared; shared_device_ids and each re-key's
+// identity were added.
+const (
+	ReplaySchemaVersion = 1
+	ReportSchemaVersion = 2
+)
 
 // Host is the part of a host that a diff compares, plus the identifiers used
 // to recognize a host whose identity key changed.
@@ -62,6 +73,9 @@ type Replay struct {
 	Observations int64      `json:"observations"`
 	Thresholds   Thresholds `json:"thresholds"`
 	Hosts        []Host     `json:"hosts"`
+	// SharedDeviceIDs lists the identifiers this replay found on two devices
+	// (2.0 E4). Builds before E4 do not write it; a reader ignores it.
+	SharedDeviceIDs []string `json:"shared_device_ids,omitempty"`
 }
 
 // FromSnapshot reduces an entity snapshot to the compared view, sorted by key.
@@ -161,12 +175,38 @@ type Rekeyed struct {
 	MatchedBy string   `json:"matched_by"`
 	Match     string   `json:"match"`
 	Changes   []Change `json:"changes"`
+	// Identity names the device identifier the new key is (2.0 E4), such as
+	// "SSH host key", when it is one.
+	Identity string `json:"identity,omitempty"`
+}
+
+// Joined is a host that several vanished hosts folded into: a device that
+// moved, keyed on its own identifier (2.0 E4), was one provisional host per
+// address before. The hosts are linked by the addresses they share; Match
+// lists them.
+type Joined struct {
+	NewKey   string   `json:"new_key"`
+	OldKeys  []string `json:"old_keys"`
+	Match    []string `json:"match"`
+	Identity string   `json:"identity,omitempty"`
+}
+
+// Split is a host that came apart into several: the link an identifier made
+// was undone, usually because it turned out to be shared (a cloned host key).
+// Identity names the kind of the old key when it was an identifier.
+type Split struct {
+	OldKey   string   `json:"old_key"`
+	NewKeys  []string `json:"new_keys"`
+	Match    []string `json:"match"`
+	Identity string   `json:"identity,omitempty"`
 }
 
 // Summary counts each kind of difference.
 type Summary struct {
 	Changed     int `json:"changed"`
 	Rekeyed     int `json:"rekeyed"`
+	Joined      int `json:"joined"`
+	Split       int `json:"split"`
 	Appeared    int `json:"appeared"`
 	Disappeared int `json:"disappeared"`
 }
@@ -191,13 +231,19 @@ type Report struct {
 	Summary        Summary    `json:"summary"`
 	Changed        []Changed  `json:"changed"`
 	Rekeyed        []Rekeyed  `json:"rekeyed"`
+	Joined         []Joined   `json:"joined"`
+	Split          []Split    `json:"split"`
 	Appeared       []Host     `json:"appeared"`
 	Disappeared    []Host     `json:"disappeared"`
+	// SharedDeviceIDs is this build's list of identifiers found on two
+	// devices. It is context for joined and split, not a difference: it does
+	// not make a report non-empty.
+	SharedDeviceIDs []string `json:"shared_device_ids"`
 }
 
 // Empty reports whether the two sides agree on every compared field.
 func (r Report) Empty() bool {
-	return len(r.Changed)+len(r.Rekeyed)+len(r.Appeared)+len(r.Disappeared) == 0
+	return len(r.Changed)+len(r.Rekeyed)+len(r.Joined)+len(r.Split)+len(r.Appeared)+len(r.Disappeared) == 0
 }
 
 // Options control which fields are compared.
@@ -215,14 +261,17 @@ type Options struct {
 // by several candidates proves nothing and is left as appeared/disappeared.
 func Compare(before, after []Host, opt Options) Report {
 	r := Report{
-		Schema:      SchemaVersion,
-		NotCompared: []string{},
-		HostsBefore: len(before),
-		HostsAfter:  len(after),
-		Changed:     []Changed{},
-		Rekeyed:     []Rekeyed{},
-		Appeared:    []Host{},
-		Disappeared: []Host{},
+		Schema:          ReportSchemaVersion,
+		NotCompared:     []string{},
+		HostsBefore:     len(before),
+		HostsAfter:      len(after),
+		Changed:         []Changed{},
+		Rekeyed:         []Rekeyed{},
+		Joined:          []Joined{},
+		Split:           []Split{},
+		Appeared:        []Host{},
+		Disappeared:     []Host{},
+		SharedDeviceIDs: []string{},
 	}
 	if opt.SkipOSVersion {
 		r.NotCompared = append(r.NotCompared, FieldOSVersion)
@@ -264,16 +313,30 @@ func Compare(before, after []Host, opt Options) Report {
 		r.Rekeyed = append(r.Rekeyed, Rekeyed{
 			OldKey: p.old.Key, NewKey: p.new.Key,
 			MatchedBy: p.by, Match: p.match,
-			Changes: nonNilChanges(fieldChanges(p.old, p.new, opt)),
+			Changes:  nonNilChanges(fieldChanges(p.old, p.new, opt)),
+			Identity: observation.DeviceIDLabel(p.new.Key),
 		})
 	}
 	sort.Slice(r.Rekeyed, func(i, j int) bool { return r.Rekeyed[i].OldKey < r.Rekeyed[j].OldKey })
+
+	var goneLeft, freshLeft []Host
 	for _, h := range gone {
+		if !usedOld[h.Key] {
+			goneLeft = append(goneLeft, h)
+		}
+	}
+	for _, h := range fresh {
+		if !usedNew[h.Key] {
+			freshLeft = append(freshLeft, h)
+		}
+	}
+	r.Joined, r.Split = groupByAddress(goneLeft, freshLeft, usedOld, usedNew)
+	for _, h := range goneLeft {
 		if !usedOld[h.Key] {
 			r.Disappeared = append(r.Disappeared, h)
 		}
 	}
-	for _, h := range fresh {
+	for _, h := range freshLeft {
 		if !usedNew[h.Key] {
 			r.Appeared = append(r.Appeared, h)
 		}
@@ -281,10 +344,120 @@ func Compare(before, after []Host, opt Options) Report {
 	r.Summary = Summary{
 		Changed:     len(r.Changed),
 		Rekeyed:     len(r.Rekeyed),
+		Joined:      len(r.Joined),
+		Split:       len(r.Split),
 		Appeared:    len(r.Appeared),
 		Disappeared: len(r.Disappeared),
 	}
 	return r
+}
+
+// groupByAddress finds, among hosts no one-to-one re-key explained, a new host
+// that several vanished ones share addresses with (joined) and a vanished host
+// whose addresses went to several new ones (split). Address evidence counts
+// only where a MAC cannot speak, as for re-keys. Any other shape (several on
+// both sides) is left as appeared and disappeared: it is not one story.
+// Hosts it uses are marked in usedOld and usedNew.
+func groupByAddress(gone, fresh []Host, usedOld, usedNew map[string]bool) ([]Joined, []Split) {
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		if parent[x] != x {
+			parent[x] = find(parent[x])
+		}
+		return parent[x]
+	}
+	union := func(a, b string) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			if rb < ra {
+				ra, rb = rb, ra
+			}
+			parent[rb] = ra
+		}
+	}
+	oldByAddr := map[string][]Host{}
+	for _, h := range gone {
+		parent["o\x00"+h.Key] = "o\x00" + h.Key
+		for _, a := range h.Addresses {
+			oldByAddr[a] = append(oldByAddr[a], h)
+		}
+	}
+	shared := map[string][]string{} // "o\x00old|n\x00new" -> addresses
+	for _, n := range fresh {
+		parent["n\x00"+n.Key] = "n\x00" + n.Key
+		for _, a := range n.Addresses {
+			for _, o := range oldByAddr[a] {
+				if len(o.MACs) > 0 && len(n.MACs) > 0 {
+					continue
+				}
+				union("o\x00"+o.Key, "n\x00"+n.Key)
+				k := o.Key + "\x00" + n.Key
+				shared[k] = append(shared[k], a)
+			}
+		}
+	}
+	type group struct{ olds, news []string }
+	groups := map[string]*group{}
+	for node := range parent {
+		root := find(node)
+		g := groups[root]
+		if g == nil {
+			g = &group{}
+			groups[root] = g
+		}
+		side, key, _ := strings.Cut(node, "\x00")
+		if side == "o" {
+			g.olds = append(g.olds, key)
+		} else {
+			g.news = append(g.news, key)
+		}
+	}
+	matches := func(olds, news []string) []string {
+		var out []string
+		for _, o := range olds {
+			for _, n := range news {
+				out = append(out, shared[o+"\x00"+n]...)
+			}
+		}
+		sort.Strings(out)
+		return slices.Compact(out)
+	}
+	var joined []Joined
+	var split []Split
+	for _, g := range groups {
+		sort.Strings(g.olds)
+		sort.Strings(g.news)
+		// A join folds hosts that had no MAC (one per address, or keyed on an
+		// identifier) into one; a split undoes one into hosts that have none.
+		// Two MAC devices that held the same lease are neither: they stay
+		// appeared and disappeared, as an ambiguous re-key does.
+		switch {
+		case len(g.news) == 1 && len(g.olds) > 1 && noMACs(gone, g.olds):
+			joined = append(joined, Joined{NewKey: g.news[0], OldKeys: g.olds, Match: matches(g.olds, g.news),
+				Identity: observation.DeviceIDLabel(g.news[0])})
+		case len(g.olds) == 1 && len(g.news) > 1 && noMACs(fresh, g.news):
+			split = append(split, Split{OldKey: g.olds[0], NewKeys: g.news, Match: matches(g.olds, g.news),
+				Identity: observation.DeviceIDLabel(g.olds[0])})
+		default:
+			continue
+		}
+		for _, k := range g.olds {
+			usedOld[k] = true
+		}
+		for _, k := range g.news {
+			usedNew[k] = true
+		}
+	}
+	sort.Slice(joined, func(i, j int) bool { return joined[i].NewKey < joined[j].NewKey })
+	sort.Slice(split, func(i, j int) bool { return split[i].OldKey < split[j].OldKey })
+	if joined == nil {
+		joined = []Joined{}
+	}
+	if split == nil {
+		split = []Split{}
+	}
+	return joined, split
 }
 
 func normalizedSorted(in []Host) []Host {
@@ -434,6 +607,16 @@ func pairRekeys(gone, fresh []Host) []rekeyPair {
 		}
 	}
 	return out
+}
+
+func noMACs(hs []Host, keys []string) bool {
+	idx := indexByKey(hs)
+	for _, k := range keys {
+		if len(idx[k].MACs) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func indexByKey(hs []Host) map[string]Host {

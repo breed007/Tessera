@@ -140,6 +140,13 @@ is the set of MACs each host owns.
   under another is reported as re-keyed when they share a MAC and the match is
   one-to-one. An address alone links them only when one side has no MAC: two
   devices with different MACs that held the same lease are two devices.
+- **Identity re-keys are grouped (2.0 E4).** Several MAC-less hosts whose
+  addresses all went to one new host are reported as *joined* (a device that
+  moved, now keyed on its own identifier); one host whose addresses went to
+  several MAC-less hosts as *split* (an identifier that turned out to be
+  shared). A re-key or join onto an identifier key names the kind of
+  identifier, and the report lists the identifiers this build found shared.
+  Report schema 2; the replay schema `-against` reads is unchanged.
 - **`-against`** runs `<binary> diff -replay -db <input> -config <same>`, which
   prints that build's replay as JSON, including the observation count and the
   thresholds it used. Both must match this build's, or the comparison is
@@ -155,6 +162,80 @@ is the set of MACs each host owns.
 The reconciler's `Replay` is the same fold as `Rebuild` without the write, and
 is deterministic: the same log, merges, precedence and clock give the same
 snapshot.
+
+### 3.5 Identity without a MAC
+
+A MAC is the primary identity, and an address with a current owner MAC folds
+into that MAC's host. An address with no owner (anything behind a router that
+no controller reports) used to become a provisional `ip:` host, and a new device
+whenever it moved. Since 2.0 (E4) it is keyed on an identifier the device
+publishes itself, carried in the log as a `device_id` observation whose value is
+the key, strongest first:
+
+| Key | Identifier | Tier |
+|---|---|---|
+| `udn:` | UPnP device UDN (UPnP Device Architecture 1.1), from a unicast SSDP search | high |
+| `hap:` | HomeKit Device ID, the `id` key of a `_hap._tcp` TXT record | high |
+| `sshfp:` | SHA-256 of the SSH host key (RFC 4253/4251), as `ssh-keygen -l` prints it | medium |
+| `tlsfp:` | SHA-256 of a self-signed TLS leaf (X.509) | medium |
+
+`ip:` remains the fallback, below all four. A MAC published in a DNS-SD TXT
+record is not used: no specification defines a TXT key that carries the
+interface MAC, and the MAC-shaped values measured on the QA network (2026-12-10)
+matched no MAC Tessera had seen for any device.
+
+The rules (`internal/reconcile/identity.go`) run between the ownership pass and
+the fold, from the log alone:
+
+- **Shared.** An identifier seen on two addresses at once (episodes that overlap
+  within ten minutes), or while two different MACs held its addresses,
+  identifies nothing and keys no host. A move is sequential, old address then
+  new, so it keeps its identity; a cloned VM answers on both addresses in the
+  same sweep. Shared is permanent, and a link the identifier made earlier is
+  undone on the next rebuild. Log compaction deletes the repeated sightings
+  that showed the overlap, so each rebuild that finds an identifier shared
+  records a `device_id_shared` mark for it in the log (source `reconcile`),
+  and the app rebuilds once more right before every compaction. The mark is
+  what keeps the identifier shared once its evidence is gone.
+- **Known limits of "at once".** Clones that are never online at the same
+  time cannot be told apart from one device that moved, and are linked until
+  the first sweep that finds both; that is accepted. With a probe cycle of ten
+  minutes or less, a device's last sighting on its old address and its first
+  on the new one fall within the window, so a device that moves reads as
+  shared. That fails safe (no link, never a wrong one), but it means
+  identifiers do not follow moves at that cadence; the default cycle is 15
+  minutes.
+- **Honeypots.** A current controller-declared honeypot (2.0 E3) keeps its own
+  `ip:` host. Its identifier sightings are dropped before any rule runs: a
+  honeypot can present the gateway's host key, which is anchored to the
+  gateway's MAC and would otherwise pull the decoy onto the gateway.
+- **Same device.** Identifiers seen together on one address are one device, so
+  a pass that misses one probe does not re-key the host. A medium identifier
+  never joins two groups that each hold a different high one.
+- **Anchor.** A group whose identifier was seen on an address while a MAC held
+  it is that MAC's device: its MAC-less addresses fold into the MAC host. That
+  is how a host that later gains a MAC is re-keyed to it. A MAC that took an
+  address only after the identifier stopped answering there anchors nothing.
+- **Key.** A MAC-less address takes the group of the strongest identifier in
+  its latest pass, keyed on the group's anchor MAC or else its strongest
+  identifier. The claim ends when another device answers on the address:
+  something answered a probe there after the identifier was last seen on it,
+  and the identifier has since been seen on another address or went unseen
+  there for longer than `stale_after`. The address then becomes whatever now
+  answers on it, an `ip:` host if that device publishes nothing. A device that
+  moves keeps its old address as history until something else answers there,
+  as a MAC host does.
+
+**Annotations and merges follow the key.** An annotation on an
+identifier-keyed host is recorded against the key (subject type `host`), and
+the reconciler resolves it, like any key a merge names, through the same
+grouping. When the key changes, because the host gained a stronger identifier
+or a MAC, they land on the new key. An `ip:` key named by an older merge
+follows its address's identity, and follows it onto a MAC only when the
+device's own identifier proves the MAC is the same device. When an identifier
+turns out to be shared, an annotation made on it stays on every host the link
+splits into, where an operator can see and correct it; a merge that named it
+stops applying until the operator merges again.
 
 ---
 
@@ -182,7 +263,10 @@ with `-tags pcap` and wires a mirror port.
 ### 4.2 The active prober
 
 A scoped, rate-limited prober: ICMP, TCP connect, UDP service probes, banner
-grabs, reverse DNS, SNMP, unicast mDNS, and the identity probes in §8.
+grabs, reverse DNS, SNMP, unicast mDNS, the identification probes in §8, and
+the device identifier probes in §3.5 (an SSH key exchange on 22 that stops
+before authentication, a TLS handshake on TLS ports already found open, one
+unicast SSDP search).
 
 Four rules govern it, and all four are defensive:
 
@@ -565,6 +649,7 @@ floor plan of somebody's home.
 | `internal/observation/` | the observation type, valid sources and attributes, the sink every collector writes through |
 | `internal/reconcile/engine.go` | the fold from observations to entities |
 | `internal/reconcile/score.go` | confidence decay and winner selection |
+| `internal/reconcile/identity.go` | keys for hosts with no MAC: shared identifiers, grouping, anchoring (§3.5) |
 | `internal/reconcile/inference.go` | the voting classifier |
 | `internal/collector/active/` | the prober and the identity probes |
 | `internal/exclusion/` | exclusions: target parsing, the prober's guard, reach applied to hosts |

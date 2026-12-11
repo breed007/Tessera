@@ -26,6 +26,10 @@ The UI has no build step, so that second command is the only thing between a
 typo in `app.js` and a blank page. CI runs the same four plus a `gofmt -l`
 check.
 
+If you change the interface, also run the accessibility audit against a
+synthetic sandbox; [`docs/accessibility-2.0.md`](docs/accessibility-2.0.md)
+says how. It needs Chrome, so CI does not run it.
+
 ---
 
 ## The evidence standard

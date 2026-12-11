@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/breed007/Tessera/internal/observation"
 )
 
 // fakeSessionController issues a numbered session cookie at login and accepts
@@ -78,6 +81,7 @@ func TestExpiredSessionLogsInAgainAndRetries(t *testing.T) {
 			t.Fatalf("%s with a fresh session: %v", name, err)
 		}
 		f.expire()
+		c.relogged = false // each expiry falls in a new poll
 		if err := calls[name](); err != nil {
 			t.Errorf("%s after the session expired: %v, want a new login and a retry", name, err)
 		}
@@ -104,5 +108,29 @@ func TestUnauthorizedAfterLoginIsAnError(t *testing.T) {
 	}
 	if logins != 2 {
 		t.Errorf("%d logins, want 2 (the first and one retry)", logins)
+	}
+}
+
+// A controller that refuses even a fresh session costs one extra login a
+// poll, not one per request.
+func TestOneReloginPerPoll(t *testing.T) {
+	mux := http.NewServeMux()
+	logins := 0
+	mux.HandleFunc("/api/login", func(http.ResponseWriter, *http.Request) { logins++ })
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p, err := NewPoller(Config{BaseURL: srv.URL, Auth: Auth{Username: "bench", Password: "bench-pass"}}, time.Hour, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := observation.NewSink("unifi", &countingAppender{sync: &recordingSync{}})
+	_ = p.pollOnce(context.Background(), sink)
+	if logins != 2 {
+		t.Errorf("first poll: %d logins, want 2 (the first and one retry)", logins)
+	}
+	_ = p.pollOnce(context.Background(), sink)
+	if logins != 3 {
+		t.Errorf("after the second poll: %d logins, want 3", logins)
 	}
 }

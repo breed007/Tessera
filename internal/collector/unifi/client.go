@@ -45,6 +45,7 @@ type Client struct {
 	http     *http.Client
 	unifiOS  bool // UniFi OS console (proxy path + /api/auth/login) vs legacy software controller
 	loggedIn bool
+	relogged bool // a 401 has already led to a new login this poll
 }
 
 // New builds a Client. TLS verification is controlled by cfg.VerifyTLS;
@@ -119,14 +120,14 @@ func (c *Client) login(ctx context.Context) error {
 // returning the raw body. It logs in first if needed. A session the
 // controller has expired answers 401: the client then logs in again and
 // retries the request once, so a poll is not lost to the expiry (2.0 B2).
+// It does so once per poll: a controller that refuses even a fresh session
+// costs one extra login a poll, not one per request.
 func (c *Client) get(ctx context.Context, apiPath string) ([]byte, error) {
 	data, status, err := c.getOnce(ctx, apiPath)
-	if err == nil && status == http.StatusUnauthorized && !c.cfg.Auth.usesAPIKey() {
+	if err == nil && status == http.StatusUnauthorized && !c.cfg.Auth.usesAPIKey() && !c.relogged {
+		c.relogged = true
 		c.loggedIn = false
 		data, status, err = c.getOnce(ctx, apiPath)
-		if err == nil && status == http.StatusUnauthorized {
-			c.loggedIn = false // try a fresh login on the next call too
-		}
 	}
 	if err != nil {
 		return nil, err

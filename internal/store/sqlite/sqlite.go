@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -298,6 +300,10 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 		where = append(where, c)
 		args = append(args, a...)
 	}
+	if c, a := excludeSpans(f.ExcludeSpans); c != "" {
+		where = append(where, c)
+		args = append(args, a...)
+	}
 	clause := ""
 	if len(where) > 0 {
 		clause = "WHERE " + strings.Join(where, " AND ")
@@ -362,6 +368,29 @@ func excludeSubjects(subjects []string) (string, []any) {
 		}
 	}
 	return "subject NOT IN (" + marks + ") AND value NOT IN (" + marks + ")", args
+}
+
+// excludeSpans builds the clause leaving out rows about each address
+// recorded inside one of its spans (From inclusive, To exclusive, a zero From
+// open to the past).
+func excludeSpans(spans map[string][]entity.Span) (string, []any) {
+	var parts []string
+	var args []any
+	for _, ip := range slices.Sorted(maps.Keys(spans)) {
+		for _, sp := range spans[ip] {
+			if sp.From.IsZero() {
+				parts = append(parts, "(subject = ? AND observed_at < ?)")
+				args = append(args, ip, ft(sp.To))
+				continue
+			}
+			parts = append(parts, "(subject = ? AND observed_at >= ? AND observed_at < ?)")
+			args = append(args, ip, ft(sp.From), ft(sp.To))
+		}
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	return "NOT (" + strings.Join(parts, " OR ") + ")", args
 }
 
 func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]string, []string, error) {

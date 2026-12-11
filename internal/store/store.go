@@ -60,6 +60,12 @@ type ObservationFilter struct {
 	// value names one (an address bound to a MAC); the total counts what is
 	// left. The read API passes hidden devices' subjects (2.0 B1).
 	ExcludeSubjects []string
+	// ExcludeSpans leaves out rows about an address recorded inside one of
+	// its spans: the times another device than its holder now held it
+	// (entity.Address.Foreign). A viewer's raw log leaves these out as the
+	// device ledger does, so a hidden device's name recorded against an
+	// address it has left is not shown (2.0 B2 follow-up).
+	ExcludeSpans map[string][]entity.Span
 }
 
 // EntityStore persists the reconciled entity layer (§3.2). Only the reconciler

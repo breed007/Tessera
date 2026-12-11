@@ -35,6 +35,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"can_store_secrets":       s.settings.CanStoreSecrets(),
 		"restart_pending":         s.restartPending.Load(),
 		"secret_decrypt_failures": s.settings.DecryptFailures(r.Context()),
+		// Where this install keeps its data (2.0 U7, Settings > About). Paths
+		// on the server, not secrets; admin-only like the rest of this.
+		"data_dir": s.dataDir,
+		"database": s.dsn,
 	})
 }
 
@@ -46,11 +50,25 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Editable settings.Editable     `json:"editable"`
 		Secrets  settings.SecretsInput `json:"secrets"`
+		// ConfirmBroad is the second yes for a newly added scan range wider
+		// than a /22, as an exclusion's is for a wide range.
+		ConfirmBroad bool `json:"confirm_broad"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
+	current, _, err := s.settings.Current(r.Context(), s.cfg)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	scope, err := settings.CheckScanScope(req.Editable.ActiveProbeSubnets, current.ActiveProbeSubnets, req.ConfirmBroad)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Editable.ActiveProbeSubnets = scope
 	if err := s.settings.SaveEditable(r.Context(), req.Editable); err != nil {
 		if errors.Is(err, settings.ErrInvalid) {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -163,6 +181,14 @@ func (s *Server) handleTestUniFi(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
+	// A blank credential means "test with the saved one" (2.0 U7): secrets
+	// are write-only in the UI, so the form never holds them. Either way of
+	// signing in falls back as a whole, so a typed key is never mixed with a
+	// saved password.
+	if req.Username == "" && req.Password == "" && req.APIKey == "" {
+		saved := s.savedSecrets(r)
+		req.Username, req.Password, req.APIKey = saved.UniFiUsername, saved.UniFiPassword, saved.UniFiAPIKey
+	}
 	ctx, cancel := contextWithTimeout(r, 20*time.Second)
 	defer cancel()
 	if err := preflightURL(ctx, req.BaseURL); err != nil {
@@ -226,12 +252,12 @@ func (s *Server) handleTestProxmox(w http.ResponseWriter, r *http.Request) {
 		auth.Username = req.Username
 		auth.Password = req.Password
 		if auth.Password == "" && req.Index >= 0 && req.Index < config.MaxProxmoxInstances {
-			auth.Password = s.cfg.Secrets.ProxmoxPasswords[req.Index] // fall back to the saved secret
+			auth.Password = s.savedSecrets(r).ProxmoxPasswords[req.Index] // fall back to the saved secret
 		}
 	} else {
 		auth.Token = req.Token
 		if auth.Token == "" && req.Index >= 0 && req.Index < config.MaxProxmoxInstances {
-			auth.Token = s.cfg.Secrets.ProxmoxTokens[req.Index]
+			auth.Token = s.savedSecrets(r).ProxmoxTokens[req.Index]
 		}
 	}
 	ctx, cancel := contextWithTimeout(r, 20*time.Second)
@@ -260,7 +286,7 @@ func (s *Server) handleTestDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := req.Token
 	if tok == "" {
-		tok = s.cfg.Secrets.DNSServerToken
+		tok = s.savedSecrets(r).DNSServerToken
 	}
 	ctx, cancel := contextWithTimeout(r, 15*time.Second)
 	defer cancel()
@@ -291,7 +317,15 @@ func (s *Server) handleTestFingerbank(w http.ResponseWriter, r *http.Request) {
 		testResult(w, "", err)
 		return
 	}
-	testResult(w, "API key accepted", fingerbank.TestKey(ctx, req.Key))
+	key := req.Key
+	if key == "" {
+		key = s.savedSecrets(r).FingerbankKey
+	}
+	if key == "" {
+		testResult(w, "", errorString("no API key set; enter one to test it"))
+		return
+	}
+	testResult(w, "API key accepted", fingerbank.TestKey(ctx, key))
 }
 
 func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +357,7 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 	}
 	url := req.URL
 	if url == "" {
-		url = s.cfg.Secrets.AlertWebhookURL // fall back to the saved secret
+		url = s.savedSecrets(r).AlertWebhookURL // fall back to the saved secret
 	}
 	if url == "" {
 		testResult(w, "", errNoAlertURL)
@@ -344,6 +378,16 @@ var errNoAlertURL = errorString("no webhook URL set — enter one and save, or t
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+// savedSecrets is the stored credentials as they stand now, including any
+// saved since the daemon started, for a connection test with a blank field.
+func (s *Server) savedSecrets(r *http.Request) config.Secrets {
+	eff, err := s.settings.Effective(r.Context(), s.cfg)
+	if err != nil {
+		return s.cfg.Secrets
+	}
+	return eff.Secrets
+}
 
 // testResult writes a connection test's outcome. Every error goes through
 // the same redaction as a collector's (2.0 U6): the clients redact at the

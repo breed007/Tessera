@@ -164,13 +164,16 @@ sudo apt install ./tessera_<version>_linux_amd64.deb     # or: dpkg -i
 ```
 
 Then **finish setup in your browser** — open `http://<host>:10404` (it listens on
-all interfaces by default) and a first-run wizard has you create your admin
-account (the first person to set it up becomes the admin, like Home Assistant).
+all interfaces by default). The first-run wizard asks for a one-time setup token,
+so only someone with access to the host can claim a new install. Read it with
+`sudo cat /var/lib/tessera/setup-token` or find it in the service log
+(`journalctl -u tessera`). Then create your admin account and, if you like,
+choose which networks to scan and which sources to connect. Nothing is probed
+until you confirm the ranges.
 
-(For localhost-only, set `api.listen_addr: 127.0.0.1:10404`. If you're exposing an
-unconfigured instance to an untrusted network, set `api.require_setup_token: true`
-to gate first-run behind a one-time token printed to the log /
-`/var/lib/tessera/setup-token`.)
+(For localhost-only, set `api.listen_addr: 127.0.0.1:10404`. To let the first
+visitor create the admin without a token, as 1.x did, set
+`api.require_setup_token: false`.)
 
 For scripted/community-scripts installs, `tessera setup -non-interactive -admin-user …
 -admin-password … -bind lan …` writes the config + env non-interactively instead of
@@ -188,13 +191,16 @@ docker compose up -d        # see docker-compose.yml
 ```
 
 The image binds all interfaces, so the UI is reachable through the published port
-with no extra config. Browse to it and create your admin account on first run.
+with no extra config. Browse to it and create your admin account on first run;
+the setup token is in `docker compose logs` and in `setup-token` in the data volume.
 
 ### Users, settings, and exposing the UI
 
-The UI has a **login page** and **multi-user accounts** with two roles — **admin**
-(full control, including settings and user management) and **viewer** (read-only).
-On first run the **first person to open the UI creates the admin account**; add more
+The UI has a **login page** and **multi-user accounts** with three roles: **admin**
+(full control, including settings, users, API tokens and backup), **operator**
+(curates the inventory and exclusions, no settings or credentials) and **viewer**
+(read-only, and never shown hidden devices).
+On first run the admin account is created with the one-time setup token; add more
 users in **Settings → Users**.
 
 Most configuration is editable at runtime in **Settings** (UniFi, SNMP, Fingerbank
@@ -205,8 +211,8 @@ Settings that reconfigure collectors prompt a one-click **restart to apply**.
 
 The server **binds all interfaces by default** (set `api.listen_addr: 127.0.0.1:10404`
 for localhost-only). Set `api.tls: true` to serve over a self-signed certificate so
-credentials aren't sent in cleartext, and `api.require_setup_token: true` to gate
-first-run setup on untrusted networks. Repeated failed sign-ins from one address
+credentials aren't sent in cleartext. First-run setup needs the one-time setup
+token unless `api.require_setup_token: false`. Repeated failed sign-ins from one address
 are locked out with an increasing delay, and state-changing requests from another
 origin are refused — behind a reverse proxy over plain HTTP, pass the original
 host through (`Host` or `X-Forwarded-Host`) or the UI's own writes will be

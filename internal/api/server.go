@@ -171,6 +171,7 @@ func (s *Server) routes() http.Handler {
 	// First-run setup (public only while unconfigured).
 	mux.HandleFunc("GET /api/setup/status", s.handleSetupStatus)
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
+	mux.HandleFunc("GET /api/setup/networks", s.handleSetupNetworks) // admin; after setup
 
 	// Auth / identity.
 	mux.HandleFunc("POST /api/login", s.handleLogin)

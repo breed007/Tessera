@@ -117,8 +117,11 @@ func (s *Server) handlePutPreferences(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	// Only a signed-in user has a password to change. A named API token
+	// carries "token:<name>" and the open mode "insecure", neither of which
+	// is an account, so the check is on the session, not on the name.
 	p, ok := principalFrom(r.Context())
-	if !ok || p.username == "api-token" {
+	if !ok || !p.session {
 		writeErr(w, http.StatusForbidden, "not a user session")
 		return
 	}

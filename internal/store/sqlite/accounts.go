@@ -151,8 +151,8 @@ func (s *Store) Audit(ctx context.Context, username, action, detail string) erro
 }
 
 func (s *Store) CreateAPIToken(ctx context.Context, t account.APIToken) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens (name, token_hash, role, created_at, created_by, last_used_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, t.Name, t.Hash, string(t.Role), ft(t.CreatedAt), t.CreatedBy, "")
+	res, err := s.db.ExecContext(ctx, `INSERT INTO api_tokens (name, token_hash, role, created_at, created_by, last_used_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, t.Name, t.Hash, string(t.Role), ft(t.CreatedAt), t.CreatedBy, "", optTime(t.ExpiresAt))
 	if err != nil {
 		return 0, err
 	}
@@ -160,7 +160,7 @@ func (s *Store) CreateAPIToken(ctx context.Context, t account.APIToken) (int64, 
 }
 
 func (s *Store) ListAPITokens(ctx context.Context) ([]account.APIToken, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, role, created_at, created_by, last_used_at FROM api_tokens ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, role, created_at, created_by, last_used_at, expires_at FROM api_tokens ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -168,13 +168,14 @@ func (s *Store) ListAPITokens(ctx context.Context) ([]account.APIToken, error) {
 	var out []account.APIToken
 	for rows.Next() {
 		var t account.APIToken
-		var role, at, lu string
-		if err := rows.Scan(&t.ID, &t.Name, &role, &at, &t.CreatedBy, &lu); err != nil {
+		var role, at, lu, exp string
+		if err := rows.Scan(&t.ID, &t.Name, &role, &at, &t.CreatedBy, &lu, &exp); err != nil {
 			return nil, err
 		}
 		t.Role = account.Role(role)
 		t.CreatedAt, _ = parseTime(at)
 		t.LastUsedAt, _ = parseTime(lu)
+		t.ExpiresAt = parseOptTime(exp)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -187,9 +188,9 @@ func (s *Store) DeleteAPIToken(ctx context.Context, id int64) error {
 
 func (s *Store) LookupAPIToken(ctx context.Context, hash string) (account.APIToken, bool, error) {
 	var t account.APIToken
-	var role, at, lu string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, role, created_at, created_by, last_used_at FROM api_tokens WHERE token_hash=?`, hash).
-		Scan(&t.ID, &t.Name, &role, &at, &t.CreatedBy, &lu)
+	var role, at, lu, exp string
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, role, created_at, created_by, last_used_at, expires_at FROM api_tokens WHERE token_hash=?`, hash).
+		Scan(&t.ID, &t.Name, &role, &at, &t.CreatedBy, &lu, &exp)
 	if err == sql.ErrNoRows {
 		return account.APIToken{}, false, nil
 	}
@@ -199,6 +200,7 @@ func (s *Store) LookupAPIToken(ctx context.Context, hash string) (account.APITok
 	t.Role = account.Role(role)
 	t.CreatedAt, _ = parseTime(at)
 	t.LastUsedAt, _ = parseTime(lu)
+	t.ExpiresAt = parseOptTime(exp)
 	return t, true, nil
 }
 

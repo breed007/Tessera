@@ -3,12 +3,20 @@ package api
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/breed007/Tessera/internal/account"
 )
+
+// maxTokenName bounds a token's name; it is a label, not a document.
+const maxTokenName = 100
+
+// maxTokenDays bounds a token's expiry, as exclusions bound theirs.
+const maxTokenDays = 3650
 
 //go:embed openapi.json
 var openAPISpec []byte
@@ -45,6 +53,9 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
 		Role string `json:"role"`
+		// ExpiresInDays, when above zero, ends the token that many days from
+		// now (2.0 U7). Absent or zero: the token works until it is revoked.
+		ExpiresInDays int `json:"expires_in_days"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
@@ -60,17 +71,32 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		role = account.RoleViewer // default consumers to read-only
 	}
 	if !account.ValidRole(role) {
-		writeErr(w, http.StatusBadRequest, "role must be admin or viewer")
+		writeErr(w, http.StatusBadRequest, "role must be admin, operator or viewer")
 		return
 	}
-	plaintext, t, err := s.accounts.CreateAPIToken(r.Context(), req.Name, role, who.username)
+	if len(req.Name) > maxTokenName {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("name is too long (at most %d characters)", maxTokenName))
+		return
+	}
+	var expires *time.Time
+	switch {
+	case req.ExpiresInDays < 0 || req.ExpiresInDays > maxTokenDays:
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("expires_in_days must be between 1 and %d, or left out for no expiry", maxTokenDays))
+		return
+	case req.ExpiresInDays > 0:
+		e := time.Now().UTC().Add(time.Duration(req.ExpiresInDays) * 24 * time.Hour)
+		expires = &e
+	}
+	plaintext, t, err := s.accounts.CreateAPIToken(r.Context(), req.Name, role, who.username, expires)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id": t.ID, "name": t.Name, "role": t.Role, "token": plaintext,
-	})
+	out := map[string]any{"id": t.ID, "name": t.Name, "role": t.Role, "token": plaintext}
+	if t.ExpiresAt != nil {
+		out["expires_at"] = t.ExpiresAt
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleDeleteToken revokes an API token.

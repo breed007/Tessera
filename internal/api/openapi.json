@@ -19,7 +19,8 @@
     { "name": "account", "description": "The caller's identity and interface preferences" },
     { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list. Exclusions govern discovery probes, not integrations: configured endpoints (UniFi controller, Proxmox hosts, DNS server, Fingerbank, webhooks) are contacted even if an exclusion covers their address." },
     { "name": "coverage", "description": "What Tessera can and cannot see here: which identification rules and identity probes have fired, collector health, and the limits of this install" },
-    { "name": "corrections", "description": "Where an operator overrode what Tessera concluded about a device, and reports of those disagreements for an issue. Read-only; nothing is sent anywhere." }
+    { "name": "corrections", "description": "Where an operator overrode what Tessera concluded about a device, and reports of those disagreements for an issue. Read-only; nothing is sent anywhere." },
+    { "name": "admin", "description": "API tokens and setup helpers. Admin role only." }
   ],
   "paths": {
     "/me": {
@@ -228,6 +229,30 @@
           "404": { "description": "No such host visible to the caller, or no override on it" }
         }
       }
+    },
+    "/tokens": {
+      "get": {
+        "tags": ["admin"], "summary": "API tokens: name, role, who made it, when it was last used and when it ends. Never the token itself. Admin only.",
+        "responses": { "200": { "description": "Tokens", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/APIToken" } } } } }, "403": { "description": "Not an admin" } }
+      },
+      "post": {
+        "tags": ["admin"], "summary": "Create an API token. The response is the only time the token is shown. Admin only.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "maxLength": 100 }, "role": { "type": "string", "enum": ["admin", "operator", "viewer"], "default": "viewer" }, "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650, "description": "Ends the token this many days from now. Leave out for a token that works until it is revoked." } } } } } },
+        "responses": { "200": { "description": "The new token", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer" }, "name": { "type": "string" }, "role": { "type": "string" }, "token": { "type": "string" }, "expires_at": { "type": "string", "format": "date-time" } } } } } }, "400": { "description": "No name, an unknown role, or an expiry out of range" }, "403": { "description": "Not an admin" } }
+      }
+    },
+    "/tokens/{id}": {
+      "delete": {
+        "tags": ["admin"], "summary": "Revoke an API token. Anything using it stops working at once. Admin only.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Revoked" }, "403": { "description": "Not an admin" } }
+      }
+    },
+    "/setup/networks": {
+      "get": {
+        "tags": ["admin"], "summary": "IPv4 networks the server has an address on, suggested as ranges to scan. Reads the host's interfaces and sends nothing. Admin only.",
+        "responses": { "200": { "description": "Suggested ranges", "content": { "application/json": { "schema": { "type": "object", "properties": { "networks": { "type": "array", "items": { "type": "object", "properties": { "cidr": { "type": "string" }, "interface": { "type": "string" }, "addresses": { "type": "integer" } } } } } } } } }, "403": { "description": "Not an admin" } }
+      }
     }
   },
   "components": {
@@ -239,6 +264,15 @@
       "IncludeHidden": { "name": "include_hidden", "in": "query", "schema": { "type": "boolean" }, "description": "Include devices a hidden exclusion covers (left out by default). Honored only for an operator or admin: hidden is access control for viewers, and a viewer gets nothing about a hidden device." }
     },
     "schemas": {
+      "APIToken": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" }, "name": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "operator", "viewer"] },
+          "created_at": { "type": "string", "format": "date-time" }, "created_by": { "type": "string" },
+          "last_used_at": { "type": "string", "format": "date-time", "description": "0001-01-01T00:00:00Z when never used" },
+          "expires_at": { "type": "string", "format": "date-time", "description": "Absent when the token never expires. An expired token is refused and stays listed until revoked." }
+        }
+      },
       "Claim": {
         "type": "object",
         "required": ["kind", "value", "confidence", "sources"],

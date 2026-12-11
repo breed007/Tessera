@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/breed007/Tessera/internal/config"
 	"github.com/breed007/Tessera/internal/secret"
@@ -79,7 +80,10 @@ type Editable struct {
 	ActiveProbeUDPPorts  []int    `json:"active_probe_udp_ports"`
 	ActiveProbeICMP      bool     `json:"active_probe_icmp"`
 	ActiveProbeInterface string   `json:"active_probe_interface"`
-	SNMPCommunities      []string `json:"snmp_communities"` // visible, multi-valued (low-sensitivity, operator-managed)
+	// ActiveProbeIntervalMinutes is how often the sweep runs (2.0 U7). Zero,
+	// as in a document saved before it existed, keeps the configured value.
+	ActiveProbeIntervalMinutes int      `json:"active_probe_interval_minutes,omitempty"`
+	SNMPCommunities            []string `json:"snmp_communities"` // visible, multi-valued (low-sensitivity, operator-managed)
 
 	SensorEnabled bool `json:"sensor_enabled"`
 
@@ -134,8 +138,9 @@ type Editable struct {
 	DiscThoroughWake   bool  `json:"disc_thorough_wake"`
 }
 
-// SecretsInput carries secret values from the UI. An empty field means "leave
-// unchanged"; a non-empty field replaces the stored (encrypted) value.
+// SecretsInput carries secret values from the UI. An absent field leaves the
+// stored value as it is; a present one replaces it, and an empty string
+// clears it (the Clear button in Settings).
 type SecretsInput struct {
 	UniFiUsername    *string                             `json:"unifi_username,omitempty"`
 	UniFiPassword    *string                             `json:"unifi_password,omitempty"`
@@ -253,8 +258,22 @@ func (e Editable) Validate() error {
 		return fmt.Errorf("%w: listen port must be 1-65535", ErrInvalid)
 	}
 	_ = host // empty host (":10404") is a legitimate all-interfaces bind
+	if m := e.ActiveProbeIntervalMinutes; m != 0 && (m < MinSweepMinutes || m > MaxSweepMinutes) {
+		return fmt.Errorf("%w: the sweep interval must be between %d and %d minutes", ErrInvalid, MinSweepMinutes, MaxSweepMinutes)
+	}
+	if e.ActiveProbeEnabled && len(e.ActiveProbeSubnets) == 0 {
+		return fmt.Errorf("%w: add at least one range to scan, or turn scanning off", ErrInvalid)
+	}
 	return nil
 }
+
+// Sweep interval bounds. Shorter than five minutes is a lot of traffic for a
+// home network; longer than four hours and a device the sweep alone sees can
+// go stale between sweeps.
+const (
+	MinSweepMinutes = 5
+	MaxSweepMinutes = 240
+)
 
 // SaveEditable persists the non-secret editable settings.
 func (s *Service) SaveEditable(ctx context.Context, e Editable) error {
@@ -340,6 +359,9 @@ func applyEditable(c *config.Config, e Editable) {
 	c.ActiveProbe.UDPPorts = e.ActiveProbeUDPPorts
 	c.ActiveProbe.ICMP = e.ActiveProbeICMP
 	c.ActiveProbe.Interface = e.ActiveProbeInterface
+	if e.ActiveProbeIntervalMinutes > 0 {
+		c.ActiveProbe.Rate.CycleInterval = time.Duration(e.ActiveProbeIntervalMinutes) * time.Minute
+	}
 	c.ActiveProbe.SNMPCommunities = e.SNMPCommunities
 	c.Sensor.Enabled = e.SensorEnabled
 	c.DHCP.Enabled = e.DHCPEnabled
@@ -377,32 +399,33 @@ func extractEditable(c config.Config) Editable {
 	d := c.Discovery.Resolve()
 	identity := d.ActiveIdentity
 	return Editable{
-		APIListenAddr:        c.API.ListenAddr,
-		UniFiEnabled:         c.UniFi.Enabled,
-		UniFiBaseURL:         c.UniFi.BaseURL,
-		UniFiPathPrefix:      c.UniFi.PathPrefix,
-		UniFiSite:            c.UniFi.Site,
-		UniFiVerifyTLS:       c.UniFi.VerifyTLS,
-		ProxmoxEnabled:       c.Proxmox.Enabled,
-		ProxmoxInstances:     c.Proxmox.Instances,
-		FingerbankEnabled:    c.Fingerbank.Enabled,
-		FingerbankMode:       c.Fingerbank.Mode,
-		ActiveProbeEnabled:   c.ActiveProbe.Enabled,
-		ActiveProbeSubnets:   c.ActiveProbe.Subnets,
-		ActiveProbeTCPPorts:  c.ActiveProbe.TCPPorts,
-		ActiveProbeUDPPorts:  c.ActiveProbe.UDPPorts,
-		ActiveProbeICMP:      c.ActiveProbe.ICMP,
-		ActiveProbeInterface: c.ActiveProbe.Interface,
-		SNMPCommunities:      c.ActiveProbe.SNMPCommunities,
-		AlertsEnabled:        c.Alerts.Enabled,
-		AlertsKind:           c.Alerts.Kind,
-		AlertNewDevice:       c.Alerts.NewDevice,
-		AlertOffline:         c.Alerts.Offline,
-		AlertOnline:          c.Alerts.Online,
-		AlertIPChanged:       c.Alerts.IPChanged,
-		AlertConflict:        c.Alerts.Conflict,
-		AlertRiskyService:    c.Alerts.RiskyService,
-		SensorEnabled:        c.Sensor.Enabled,
+		APIListenAddr:              c.API.ListenAddr,
+		UniFiEnabled:               c.UniFi.Enabled,
+		UniFiBaseURL:               c.UniFi.BaseURL,
+		UniFiPathPrefix:            c.UniFi.PathPrefix,
+		UniFiSite:                  c.UniFi.Site,
+		UniFiVerifyTLS:             c.UniFi.VerifyTLS,
+		ProxmoxEnabled:             c.Proxmox.Enabled,
+		ProxmoxInstances:           c.Proxmox.Instances,
+		FingerbankEnabled:          c.Fingerbank.Enabled,
+		FingerbankMode:             c.Fingerbank.Mode,
+		ActiveProbeEnabled:         c.ActiveProbe.Enabled,
+		ActiveProbeSubnets:         c.ActiveProbe.Subnets,
+		ActiveProbeTCPPorts:        c.ActiveProbe.TCPPorts,
+		ActiveProbeUDPPorts:        c.ActiveProbe.UDPPorts,
+		ActiveProbeICMP:            c.ActiveProbe.ICMP,
+		ActiveProbeInterface:       c.ActiveProbe.Interface,
+		ActiveProbeIntervalMinutes: int(c.ActiveProbe.Rate.CycleInterval / time.Minute),
+		SNMPCommunities:            c.ActiveProbe.SNMPCommunities,
+		AlertsEnabled:              c.Alerts.Enabled,
+		AlertsKind:                 c.Alerts.Kind,
+		AlertNewDevice:             c.Alerts.NewDevice,
+		AlertOffline:               c.Alerts.Offline,
+		AlertOnline:                c.Alerts.Online,
+		AlertIPChanged:             c.Alerts.IPChanged,
+		AlertConflict:              c.Alerts.Conflict,
+		AlertRiskyService:          c.Alerts.RiskyService,
+		SensorEnabled:              c.Sensor.Enabled,
 
 		DHCPEnabled:    c.DHCP.Enabled,
 		DHCPLeaseFiles: c.DHCP.LeaseFiles,

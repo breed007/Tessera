@@ -90,6 +90,8 @@ type APIToken struct {
 	CreatedAt  time.Time `json:"created_at"`
 	CreatedBy  string    `json:"created_by,omitempty"`
 	LastUsedAt time.Time `json:"last_used_at"`
+	// ExpiresAt is when the token stops working; nil means never (2.0 U7).
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // AuditEntry is one recorded action in the audit trail.
@@ -324,9 +326,14 @@ func (m *Manager) Audit(ctx context.Context, username, action, detail string) er
 
 // CreateAPIToken generates a new token, stores its hash, and returns the
 // plaintext ONCE (never recoverable afterward). Format: "tsk_" + 32 random bytes.
-func (m *Manager) CreateAPIToken(ctx context.Context, name string, role Role, createdBy string) (plaintext string, t APIToken, err error) {
+//
+// expires, when not nil, is the moment the token stops working.
+func (m *Manager) CreateAPIToken(ctx context.Context, name string, role Role, createdBy string, expires *time.Time) (plaintext string, t APIToken, err error) {
 	if !ValidRole(role) {
 		return "", APIToken{}, fmt.Errorf("invalid role")
+	}
+	if expires != nil && !expires.After(m.now()) {
+		return "", APIToken{}, errors.New("a token's expiry must be in the future")
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -334,6 +341,10 @@ func (m *Manager) CreateAPIToken(ctx context.Context, name string, role Role, cr
 	}
 	plaintext = "tsk_" + hex.EncodeToString(buf)
 	t = APIToken{Name: name, Role: role, Hash: hashToken(plaintext), CreatedAt: m.now().UTC(), CreatedBy: createdBy}
+	if expires != nil {
+		e := expires.UTC()
+		t.ExpiresAt = &e
+	}
 	id, err := m.store.CreateAPIToken(ctx, t)
 	if err != nil {
 		return "", APIToken{}, err
@@ -365,6 +376,11 @@ func (m *Manager) VerifyAPIToken(ctx context.Context, presented string) (name st
 	}
 	t, found, err := m.store.LookupAPIToken(ctx, hashToken(presented))
 	if err != nil || !found {
+		return "", "", false
+	}
+	// An expired token is refused like an unknown one. It stays listed so
+	// the administrator can see it ended and revoke it.
+	if t.ExpiresAt != nil && !m.now().Before(*t.ExpiresAt) {
 		return "", "", false
 	}
 	if m.now().Sub(t.LastUsedAt) > time.Minute {

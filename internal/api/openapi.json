@@ -96,7 +96,7 @@
         "tags": ["changes"], "summary": "Append-only change history (device appeared/offline/online, ip changed, conflict, risky service). Poll with ?since=<cursor> for incremental sync.",
         "parameters": [
           { "name": "since", "in": "query", "schema": { "type": "integer" }, "description": "Return events with id greater than this (ascending). Persist the response `cursor` and pass it here next poll." },
-          { "name": "kind", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated kinds to include: new_device, device_offline, device_online, ip_changed, conflict, risky_service; since 2.0 also kind_changed, model_changed, os_changed, name_changed, exclusion_added, exclusion_removed, exclusion_approved, exclusion_ended, exclusion_renewed and collector_collapsed, collector_unreachable, collector_partial, collector_recovered, collector_accepted" },
+          { "name": "kind", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated kinds to include: new_device, device_offline, device_online, ip_changed, conflict, risky_service; since 2.0 also kind_changed, model_changed, os_changed, name_changed, exclusion_added, exclusion_removed, exclusion_approved, exclusion_ended, exclusion_renewed and collector_collapsed, collector_unreachable, collector_partial, collector_recovered, collector_accepted, collector_flapping, collector_steady" },
           { "name": "limit", "in": "query", "schema": { "type": "integer" } }
         ],
         "responses": { "200": { "description": "Events + next cursor", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EventsPage" } } } } }

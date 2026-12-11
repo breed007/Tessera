@@ -17,7 +17,7 @@
 
   // Collector kinds that are trouble; a recovery is good news and does not
   // count toward the top bar's warnings.
-  const COLLECTOR_TROUBLE = ["collector_collapsed", "collector_unreachable", "collector_partial", "collector_accepted"];
+  const COLLECTOR_TROUBLE = ["collector_collapsed", "collector_unreachable", "collector_partial", "collector_accepted", "collector_flapping"];
 
   const COLLECTORS = {
     unifi: "The UniFi controller",
@@ -171,6 +171,11 @@
       case "collector_partial": return { subject: false, text: `${collectorName(it.target)} was read only in part. Devices from the unread part are not marked offline.` };
       case "collector_recovered": return { subject: false, text: `${collectorName(it.target)} recovered and reported ${num(it.new)} devices.` };
       case "collector_accepted": return { subject: false, text: `${collectorName(it.target)} has reported about ${num(it.new)} devices for long enough that Tessera now treats that as its usual count.` };
+      case "collector_flapping": return { subject: false, text: `${collectorName(it.target)} keeps failing and recovering. Its changes are not listed one by one until it is steady.` };
+      case "collector_steady":
+        if (it.new === "unreachable") return { subject: false, text: `${collectorName(it.target)} stopped flapping and still cannot be read.` };
+        if (it.new === "collapsed") return { subject: false, text: `${collectorName(it.target)} stopped flapping and still reports fewer devices than usual.` };
+        return { subject: false, text: `${collectorName(it.target)} stopped flapping and is working again.` };
       case "exclusion_added":
         if (it.old === "controller") return { subject: false, text: `The controller declared a honeypot at ${it.target}. Tessera keeps it out of probing.` };
         if (it.old === "suggested") return { subject: false, text: `Tessera suspects a decoy at ${it.target}. Approve or dismiss it under Exclusions.` };

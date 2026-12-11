@@ -546,6 +546,12 @@ from them at startup, so a collapse or an outage survives a restart.
   baseline from before the accepted collapse, the acceptance was wrong. The
   accepted samples are dropped and the baseline is learned again from the
   return, so a second collapse warns and holds like the first.
+- **Flapping:** each change of state is a row in the change history. A
+  collector that changes state four times in two hours is recorded once as
+  flapping, and its changes are not recorded again until it has gone an hour
+  without one; then one more row says it is steady and in which state. A
+  source failing every other poll otherwise wrote a row per poll. Only the
+  history is coalesced: the holds above follow every sample.
 
 While a collector is collapsed or unreachable, absence is not read as
 departure. When a host goes from online to offline, the collectors that wrote

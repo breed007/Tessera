@@ -48,7 +48,7 @@ var changeGroups = []struct {
 	{"disagree", []string{entity.EventConflict}},
 	{"findings", []string{entity.EventRiskyService}},
 	{"collectors", []string{entity.EventCollectorCollapsed, entity.EventCollectorUnreachable, entity.EventCollectorPartial,
-		entity.EventCollectorRecovered, entity.EventCollectorAccepted}},
+		entity.EventCollectorRecovered, entity.EventCollectorAccepted, entity.EventCollectorFlapping, entity.EventCollectorSteady}},
 	{"kept_out", []string{entity.EventExclusionAdded, entity.EventExclusionRemoved, entity.EventExclusionApproved,
 		entity.EventExclusionEnded, entity.EventExclusionRenewed, eventExclusionExpired}},
 }

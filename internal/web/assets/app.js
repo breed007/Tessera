@@ -182,6 +182,7 @@ const EVENT_KINDS_2 = {
   exclusion_added: "Exclusion added", exclusion_removed: "Exclusion removed", exclusion_approved: "Exclusion approved",
   collector_collapsed: "Collector collapsed", collector_unreachable: "Collector unreachable", collector_partial: "Collector read in part",
   collector_recovered: "Collector recovered", collector_accepted: "Collector count accepted",
+  collector_flapping: "Collector flapping", collector_steady: "Collector steady",
 };
 let activityKind = "";
 

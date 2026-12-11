@@ -36,6 +36,11 @@ const (
 	EventCollectorPartial     = "collector_partial"
 	EventCollectorRecovered   = "collector_recovered"
 	EventCollectorAccepted    = "collector_accepted"
+	// A collector that keeps changing state is recorded once as flapping and
+	// once more when it is steady again (2.0 B2). New is the state it
+	// settled in: "ok", "unreachable" or "collapsed".
+	EventCollectorFlapping = "collector_flapping"
+	EventCollectorSteady   = "collector_steady"
 )
 
 // Causes for events reported together.

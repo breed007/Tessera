@@ -1,6 +1,19 @@
 package portrisk
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/breed007/Tessera/internal/deviceclass"
+)
+
+func TestDecoyClassMatchesTheVocabulary(t *testing.T) {
+	if decoyClass != deviceclass.Decoy {
+		t.Fatalf("decoyClass = %q, deviceclass.Decoy = %q", decoyClass, deviceclass.Decoy)
+	}
+	if Reviewable(deviceclass.Decoy) || !Reviewable(deviceclass.Server) || !Reviewable("") {
+		t.Error("Reviewable must refuse only decoys")
+	}
+}
 
 func TestClassify(t *testing.T) {
 	cases := map[int]string{

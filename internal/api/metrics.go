@@ -119,7 +119,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		h := host[*sv.HostID]
-		if h.Ignored {
+		if h.Ignored || !portrisk.Reviewable(h.DeviceClass) {
 			continue
 		}
 		risk, ok := portrisk.Classify(sv.Port)

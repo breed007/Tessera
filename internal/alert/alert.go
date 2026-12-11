@@ -269,7 +269,7 @@ func (e *Engine) Process(ctx context.Context) error {
 			continue
 		}
 		host, ok := hostByID[*sv.HostID]
-		if !ok || host.Ignored {
+		if !ok || host.Ignored || !portrisk.Reviewable(host.DeviceClass) {
 			continue
 		}
 		risk, risky := portrisk.Classify(sv.Port)

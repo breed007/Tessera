@@ -65,6 +65,55 @@ func TestLastKnownAddressHostIsMarked(t *testing.T) {
 	}
 }
 
+// A decoy's open ports are bait: they raise no security finding, count
+// toward no host's issues and no metric. A real device with the same ports
+// still does.
+func TestDecoyPortsRaiseNoFindings(t *testing.T) {
+	h := newExclusionHarness(t)
+	ctx := context.Background()
+	const decoyIP, realIP = "198.51.100.60", "198.51.100.61"
+	sink := observation.NewSink("seed", h.st)
+	at := time.Now().Add(-time.Minute)
+	rec := func(src observation.Source, ip string, attr observation.Attribute, v string) {
+		t.Helper()
+		if _, err := sink.Record(ctx, src, observation.SubjectIPv4, ip, attr, v, 90, observation.At(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(observation.SourceUniFi, decoyIP, observation.AttrDeviceClass, "decoy")
+	for _, ip := range []string{decoyIP, realIP} {
+		rec(observation.SourceActiveTCP, ip, observation.AttrOpenPort, "tcp/23")
+		rec(observation.SourceActiveTCP, ip, observation.AttrOpenPort, "tcp/445")
+	}
+	if _, err := reconcile.New(h.st, nil, reconcile.Params{}).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	code, out := h.do(testToken, "GET", "/api/v1/security", nil)
+	if code != 200 {
+		t.Fatalf("security → %d %s", code, out)
+	}
+	var v SecurityView
+	_ = json.Unmarshal([]byte(out), &v)
+	var real int
+	for _, f := range v.Findings {
+		if f.IP == decoyIP {
+			t.Errorf("finding on the decoy: %+v", f)
+		}
+		if f.IP == realIP {
+			real++
+		}
+	}
+	if real == 0 {
+		t.Error("the real device's findings went too")
+	}
+	code, out = h.do(testToken, "GET", "/api/v1/host?id=ip:"+decoyIP, nil)
+	var d HostDetail
+	_ = json.Unmarshal([]byte(out), &d)
+	if code != 200 || d.Host.DeviceClass != "decoy" || d.SecFindings != 0 {
+		t.Errorf("decoy host → %d class %q findings %d, want a decoy with none", code, d.Host.DeviceClass, d.SecFindings)
+	}
+}
+
 // A subnet rescan refused because every address is excluded names the
 // exclusion that blocked it.
 func TestSubnetRescanConflictNamesTheExclusion(t *testing.T) {

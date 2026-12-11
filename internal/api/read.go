@@ -368,6 +368,9 @@ func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []en
 		}
 	}
 	for _, sv := range services {
+		if !portrisk.Reviewable(host.DeviceClass) {
+			break
+		}
 		risk, ok := portrisk.Classify(sv.Port)
 		if !ok || suppressed[suppressionKey(host.StableID, sv.Proto, sv.Port)] {
 			continue

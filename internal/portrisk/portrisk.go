@@ -13,6 +13,16 @@ type Risk struct {
 	Why      string
 }
 
+// decoyClass is deviceclass.Decoy, written out to keep this package free of
+// dependencies; TestDecoyClassMatchesTheVocabulary checks the two agree.
+const decoyClass = "decoy"
+
+// Reviewable reports whether a host of this device class has its open ports
+// reviewed at all. A decoy's are not (2.0 B1): its ports are bait, chosen to
+// look like services, and a finding about them asks the operator to close a
+// port on a device whose whole purpose is to have it open.
+func Reviewable(deviceClass string) bool { return deviceClass != decoyClass }
+
 // Classify returns the risk for a port, or ok=false if it isn't notable
 // (SSH/HTTPS/DNS and other normal services aren't flagged, to limit noise).
 func Classify(port int) (Risk, bool) {

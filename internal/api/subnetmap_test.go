@@ -173,18 +173,23 @@ func TestSubnetMapOneBed(t *testing.T) {
 func TestIdentityConflict(t *testing.T) {
 	for _, tc := range []struct {
 		attr, a, b string
+		ca, cb     int
 		want       bool
 	}{
-		{"device_class", "unifi", "fingerbank", true},
-		{"model", "unifi", "active_mdns", true},
-		{string(observation.AttrOUIVendor), "unifi", "passive_arp", true},
-		{"os_guess", "active_ntlm", "active_ssh_hostkey", true},
-		{"os_guess", "active_tcp", "proxmox", false},
-		{"os_guess", "unifi", "active_tcp_behavior", false},
-		{"os_guess", "inferred", "fingerbank", false},
-		{"hostname", "passive_mdns", "passive_dhcp", false},
+		{"device_class", "unifi", "fingerbank", 30, 30, true},
+		{"model", "unifi", "active_mdns", 70, 88, true},
+		{string(observation.AttrOUIVendor), "unifi", "passive_arp", 90, 90, true},
+		{"os_guess", "active_ntlm", "active_ssh_hostkey", 86, 80, true},
+		{"os_guess", "active_tcp", "proxmox", observation.PortOnlyCap, 70, false},
+		{"os_guess", "unifi", "active_tcp_behavior", 70, 30, false},
+		// Guess-based sources the old source list missed: an OS read from a
+		// service type over mDNS, or from a UPnP server string.
+		{"os_guess", "passive_mdns", "active_media", 50, 76, false},
+		{"os_guess", "active_mdns", "unifi", 50, 70, false},
+		{"os_guess", "passive_ssdp", "active_ntlm", 45, 86, false},
+		{"hostname", "passive_mdns", "passive_dhcp", 90, 90, false},
 	} {
-		c := entity.Conflict{Attribute: tc.attr, SourceA: tc.a, SourceB: tc.b}
+		c := entity.Conflict{Attribute: tc.attr, SourceA: tc.a, SourceB: tc.b, ConfA: tc.ca, ConfB: tc.cb}
 		if got := identityConflict(c); got != tc.want {
 			t.Errorf("%s %s vs %s: chip %v, want %v", tc.attr, tc.a, tc.b, got, tc.want)
 		}

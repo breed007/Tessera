@@ -362,29 +362,29 @@ func addrOffset(base, ip netip.Addr) int {
 	return int(bv - av)
 }
 
-// Weak or corroborating sources for an operating system: a guess from an open
-// port or banner, a TCP behavior fingerprint, the generic inference layer, or
-// a conclusion the reconciler kept after compaction. A disagreement with one
-// of these is worth reading on the device page, not worth a mark on the floor.
-var weakOSSources = map[string]bool{
-	string(observation.SourceActiveTCP):    true,
-	string(observation.SourceActiveTCPBeh): true,
-	string(observation.SourceInferred):     true,
-	string(observation.SourceReconcile):    true,
-}
+// osChipFloor is the confidence both sides of an operating-system
+// disagreement must carry for it to chip a tile. Below it a side is a guess:
+// an OS read from a service type (50), a UPnP server string (45), or a
+// verdict resting on an open port alone, which is capped at
+// observation.PortOnlyCap (65). The floor sits just above that cap, so no
+// port-only guess ever chips, and a new guess-based source is covered by its
+// confidence rather than by being added to a list (2.0 B1). A disagreement
+// below the floor is worth reading on the device page, not worth a mark on
+// the floor.
+const osChipFloor = observation.PortOnlyCap + 1
 
 // identityConflict reports whether a disagreement is about what the device is,
 // which is what the chipped corner marks (design §3). Class, model and vendor
-// always are. The operating system is when both sides are sources that
-// identify it directly. Names and everything else stay visible in the host
-// page, the conflicts list and the list view's filter, but do not chip the
-// tile: on a real network they would chip nearly every one.
+// always are. The operating system is when both sides are confident
+// (osChipFloor). Names and everything else stay visible in the host page, the
+// conflicts list and the list view's filter, but do not chip the tile: on a
+// real network they would chip nearly every one.
 func identityConflict(c entity.Conflict) bool {
 	switch observation.Attribute(c.Attribute) {
 	case observation.AttrDeviceClass, observation.AttrModel, observation.AttrOUIVendor:
 		return true
 	case observation.AttrOSGuess:
-		return !weakOSSources[c.SourceA] && !weakOSSources[c.SourceB]
+		return c.ConfA >= osChipFloor && c.ConfB >= osChipFloor
 	}
 	return false
 }

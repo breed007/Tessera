@@ -248,6 +248,8 @@ func toConflicts(recs []conflictRec) []entity.Conflict {
 			SourceB:   c.sourceB,
 			CountB:    c.countB,
 			LastSeenB: c.lastB,
+			ConfA:     c.confA,
+			ConfB:     c.confB,
 			OpenedAt:  c.openedAt,
 			Resolved:  false,
 		})

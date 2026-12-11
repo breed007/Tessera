@@ -966,6 +966,9 @@ type conflictRec struct {
 	countB    int
 	lastB     time.Time
 	openedAt  time.Time
+	// confA and confB are the confidence of the observation that speaks for
+	// each side, as reported (after the port-only cap), not decayed.
+	confA, confB int
 }
 
 func (e *engine) collectConflicts(subject string, r *resolver) []conflictRec {
@@ -1015,6 +1018,8 @@ func (e *engine) collectConflicts(subject string, r *resolver) []conflictRec {
 		countB:    cntB,
 		lastB:     lastB,
 		openedAt:  opened,
+		confA:     w.obs.Confidence,
+		confB:     alt.obs.Confidence,
 	}}
 }
 

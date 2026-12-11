@@ -175,6 +175,25 @@ func TestModelControlCharactersAreCleaned(t *testing.T) {
 	}
 }
 
+// A conflict carries the confidence behind each side, as reported, so the
+// address map can tell a guess from a statement.
+func TestConflictCarriesConfidence(t *testing.T) {
+	l := newB1Log(t)
+	const mac = "00:00:5e:00:53:30"
+	l.rec(observation.SourceActiveNTLM, observation.SubjectMAC, mac, observation.AttrOSGuess, "Windows", 86)
+	l.rec(observation.SourcePassiveMDNS, observation.SubjectMAC, mac, observation.AttrOSGuess, "macOS", 50)
+	snap := l.replay(time.Time{})
+	var c *entity.Conflict
+	for i := range snap.Conflicts {
+		if snap.Conflicts[i].Attribute == string(observation.AttrOSGuess) {
+			c = &snap.Conflicts[i]
+		}
+	}
+	if c == nil || c.ConfA != 86 || c.ConfB != 50 {
+		t.Fatalf("conflict = %+v, want confidences 86 and 50", c)
+	}
+}
+
 // With only the open port logged (no class verdict), inference itself must
 // not call the device a phone against its stated OS.
 func TestInferredPortClassGivesWayToStatedOS(t *testing.T) {

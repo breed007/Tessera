@@ -145,8 +145,12 @@ type Conflict struct {
 	SourceB   string    `json:"source_b"`
 	CountB    int       `json:"count_b"`
 	LastSeenB time.Time `json:"last_seen_b"`
-	OpenedAt  time.Time `json:"opened_at"`
-	Resolved  bool      `json:"resolved"`
+	// ConfA and ConfB are the confidence of the observation behind each
+	// side, as reported (not decayed).
+	ConfA    int       `json:"conf_a"`
+	ConfB    int       `json:"conf_b"`
+	OpenedAt time.Time `json:"opened_at"`
+	Resolved bool      `json:"resolved"`
 }
 
 // ConflictResolution is an operator's decision on a conflict: which value is the

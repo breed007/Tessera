@@ -1,6 +1,7 @@
 package exclusion
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -76,6 +77,19 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 					ID: ru.ex.ID, Target: ru.ex.Target, Reach: ru.ex.Reach,
 					Reason: ru.ex.Reason, Origin: ru.ex.Origin,
 				})
+				continue
+			}
+			// A MAC exclusion also keeps probes off the addresses its device
+			// last held, and the prober refuses them whoever answers there
+			// now. A host on one of them is marked so a view can say why it
+			// is not probed (2.0 B1). Only the no-probe part reaches it: the
+			// host may be another device, which must not vanish or go quiet.
+			if ip, ok := ru.lastKnown(hostIPs); ok && ru.ex.Reach.NoProbe() {
+				marks = append(marks, entity.ExclusionMark{
+					ID: ru.ex.ID, Target: ru.ex.Target, Reach: entity.ReachNoProbe,
+					Reason: fmt.Sprintf("Not probed: %s was last held by %s, which exclusion %d keeps out of probing", ip, ru.ex.Target, ru.ex.ID),
+					Origin: ru.ex.Origin, Via: entity.ViaLastKnownAddress,
+				})
 			}
 		}
 		if len(marks) > 0 {
@@ -86,6 +100,20 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 			h.Ignored = marks[0].Reach.NoAlert()
 		}
 	}
+}
+
+// lastKnown returns the first of ips that a MAC rule covers only through its
+// device's last-known addresses.
+func (ru *rule) lastKnown(ips []netip.Addr) (netip.Addr, bool) {
+	if ru.ex.Kind != entity.TargetMAC {
+		return netip.Addr{}, false
+	}
+	for _, ip := range ips {
+		if ru.addrs[ip] {
+			return ip, true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 func (ru *rule) coversHost(macs []string, ips []netip.Addr) bool {

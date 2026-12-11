@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/observation"
 )
 
 // Store is what proposing a suggestion needs: the exclusions, the audit
@@ -34,32 +35,81 @@ const Actor = "decoy-heuristic"
 // is on, so an operator reading the exclusion can tell nobody looked at it.
 const AutoApprover = "auto_exclude_suspected_decoys"
 
-// AutoExpiry is how long an auto-applied suggestion lasts. A no-probe
-// exclusion stops the probing that could show the host is not a decoy after
-// all (a banner appearing), so an unattended one must not last forever. When
-// it expires it is removed, probing resumes, and the host is suggested again
-// only if a new sweep proves it silent again (EvidenceMaxAge is shorter than
-// this, so the old evidence has aged out by then). A suggestion an operator
-// approved is the operator's decision and does not expire.
-const AutoExpiry = 14 * 24 * time.Hour
+// An auto-applied suggestion has no expiry. It is lifted only on evidence
+// that needs no probe (2.0 B1): a DHCP lease for the address, or a
+// controller listing a client there, seen after the exclusion was made (see
+// Lift). A decoy never asks for a lease and a controller never lists its own
+// honeypot as a client, so either means a real device answers there now.
+// Re-probing the address on a timer to find out, as 2.0 E3 did, sent a real
+// decoy a sweep of probes every two weeks, which is what the exclusion is
+// for. A suggestion an operator approved is the operator's decision and is
+// never lifted automatically.
+
+// Lift is the non-probe evidence Propose reads: per address (canonical
+// form), the latest time a DHCP lease or a controller's client list showed a
+// device there.
+type Lift map[string]time.Time
+
+// liftSources are the sources whose word that a device holds an address
+// needs no probe: a controller's client list, a DHCP server's lease table,
+// and DHCP traffic seen passively.
+var liftSources = map[observation.Source]bool{
+	observation.SourceUniFi:       true,
+	observation.SourceDHCPLeases:  true,
+	observation.SourcePassiveDHCP: true,
+}
+
+// LiftEvidence builds a Lift from observations: a DHCP lease on an address,
+// or an address bound to a MAC, from a source that sends no probe. Anything
+// else is ignored, so the caller may pass a broad query's rows.
+func LiftEvidence(obs []observation.Observation) Lift {
+	out := Lift{}
+	for _, o := range obs {
+		if !liftSources[o.Source] {
+			continue
+		}
+		var addr string
+		switch o.Attribute {
+		case observation.AttrDHCPLease:
+			addr = o.Subject
+		case observation.AttrIPBinding:
+			addr = o.Value
+		default:
+			continue
+		}
+		a, err := netip.ParseAddr(addr)
+		if err != nil {
+			continue
+		}
+		k := a.Unmap().String()
+		if o.ObservedAt.After(out[k]) {
+			out[k] = o.ObservedAt
+		}
+	}
+	return out
+}
 
 // Result counts what Propose did.
 type Result struct {
-	Added, Withdrawn, Expired int
+	Added, Withdrawn, Lifted int
+	Rewritten                int // older automatic exclusions rewritten without an expiry
 }
 
 // Changed reports whether any exclusion was written or removed.
-func (r Result) Changed() bool { return r.Added+r.Withdrawn+r.Expired > 0 }
+func (r Result) Changed() bool { return r.Added+r.Withdrawn+r.Lifted+r.Rewritten > 0 }
 
 // Propose reconciles the heuristic's suggestions with the current suspects:
 //
 //   - each new suspect gets a suggested no-probe exclusion, approved at once
-//     (with AutoExpiry) when auto is set; an address that already has an
-//     exclusion of any origin, or that was proposed and declined, is skipped;
+//     when auto is set; an address that already has an exclusion of any
+//     origin, or that was proposed and declined, is skipped;
 //   - a pending suggestion whose host no longer qualifies (a banner appeared,
 //     or the evidence aged out) is withdrawn, and may be proposed again later;
-//   - an expired auto-applied suggestion is removed so the host is re-verified.
-func Propose(ctx context.Context, st Store, sus []Suspicion, auto bool, now time.Time) (Result, error) {
+//   - an auto-applied suggestion is lifted when lift shows a device at its
+//     address after it was made, and never otherwise. One written by an
+//     older build with an expiry is rewritten without it, so it is not
+//     lifted by the clock either.
+func Propose(ctx context.Context, st Store, sus []Suspicion, auto bool, lift Lift, now time.Time) (Result, error) {
 	var res Result
 	rows, err := st.ListExclusions(ctx)
 	if err != nil {
@@ -97,14 +147,28 @@ func Propose(ctx context.Context, st Store, sus []Suspicion, auto bool, now time
 			forget(e.Target)
 			_ = st.Audit(ctx, Actor, "exclusion.withdraw", fmt.Sprintf("#%d %s (no longer looks like a decoy)", e.ID, e.Target))
 			continue
-		case mine && e.ApprovedBy == AutoApprover && e.Expired(now):
+		case mine && e.ApprovedBy == AutoApprover && lift[e.Target].After(e.CreatedAt):
 			if err := st.DeleteExclusion(ctx, e.ID); err != nil {
 				return res, err
 			}
-			res.Expired++
+			res.Lifted++
 			forget(e.Target)
-			_ = st.Audit(ctx, Actor, "exclusion.delete", fmt.Sprintf("#%d %s (automatic exclusion expired; probing resumes to re-check)", e.ID, e.Target))
+			_ = st.Audit(ctx, Actor, "exclusion.delete", fmt.Sprintf("#%d %s (a DHCP lease or the controller's client list shows a device there; probing resumes)", e.ID, e.Target))
 			continue
+		case mine && e.ApprovedBy == AutoApprover && e.ExpiresAt != nil:
+			// Written by a build that let automatic exclusions expire.
+			// Replace it with one that does not, keeping when it was made.
+			if err := st.DeleteExclusion(ctx, e.ID); err != nil {
+				return res, err
+			}
+			old := e.ID
+			e.ID, e.ExpiresAt = 0, nil
+			id, err := st.AddExclusion(ctx, e)
+			if err != nil {
+				return res, err
+			}
+			res.Rewritten++
+			_ = st.Audit(ctx, Actor, "exclusion.add", fmt.Sprintf("#%d %s (replaces #%d without an expiry; lifted only by a DHCP lease or the controller's client list)", id, e.Target, old))
 		}
 		covered[e.Target] = true
 	}
@@ -125,8 +189,7 @@ func Propose(ctx context.Context, st Store, sus []Suspicion, auto bool, now time
 			CreatedAt: created, CreatedBy: Actor,
 		}
 		if auto {
-			expires := created.Add(AutoExpiry)
-			e.ApprovedAt, e.ApprovedBy, e.ExpiresAt = &created, AutoApprover, &expires
+			e.ApprovedAt, e.ApprovedBy = &created, AutoApprover
 		}
 		id, err := st.AddExclusion(ctx, e)
 		if err != nil {

@@ -69,8 +69,10 @@ func ParseTarget(raw string) (entity.TargetKind, string, error) {
 		return entity.TargetCIDR, p.String(), nil
 	}
 	// MAC forms go first: a bare 12-digit hex string is a MAC, never a host
-	// name, and an eight-group string of short hex groups is a 64-bit
-	// hardware address that IPv6 parsing would otherwise accept.
+	// name, and six short colon groups are a MAC that IPv6 parsing would
+	// reject with a less useful error. parseMAC leaves every other colon
+	// form to the IPv6 parser, and a dotted form to the host-name check
+	// unless all three groups are hex.
 	if hw, ok, err := parseMAC(t); ok {
 		if err != nil {
 			return "", "", err
@@ -86,6 +88,9 @@ func ParseTarget(raw string) (entity.TargetKind, string, error) {
 			return "", "", fmt.Errorf("target %q is not a device address", t)
 		}
 		return entity.TargetIP, a.String(), nil
+	}
+	if strings.Contains(t, ":") {
+		return "", "", fmt.Errorf("target %q is not a valid IPv6 address or MAC address (a MAC has six groups of two hex digits)", t)
 	}
 	name := strings.ToLower(strings.TrimSuffix(t, "."))
 	if err := validFQDN(name); err != nil {
@@ -131,11 +136,10 @@ func parseMAC(t string) (mac string, ok bool, err error) {
 	case strings.Count(t, ".") == 2 && len(t) == 14 && t[4] == '.' && t[9] == '.':
 		g := strings.Split(t, ".")
 		hexDigits = g[0] + g[1] + g[2]
-		if !isHex(g[0]) {
-			return "", false, nil // a host name that happens to have this shape
-		}
 		if !isHex(hexDigits) {
-			return "", true, fmt.Errorf("target %q is not a valid MAC address", t)
+			// A host name that happens to have this shape, such as
+			// cafe.babe.home: only three groups of hex digits are a MAC.
+			return "", false, nil
 		}
 	default:
 		sep := ":"
@@ -144,6 +148,13 @@ func parseMAC(t string) (mac string, ok bool, err error) {
 		}
 		g := strings.Split(t, sep)
 		if len(g) < 6 {
+			return "", false, nil
+		}
+		// With colons, only exactly six groups of one or two hex digits are a
+		// MAC. Anything else is read as an IPv6 address, including eight
+		// short groups ("1:2:3:4:5:6:7:8"), which is a valid IPv6 address in
+		// full form; the IPv6 parser then accepts it or gives the error.
+		if sep == ":" && len(g) != 6 {
 			return "", false, nil
 		}
 		short := true
@@ -159,7 +170,7 @@ func parseMAC(t string) (mac string, ok bool, err error) {
 			return "", false, nil // an IPv6 address
 		}
 		if len(g) != 6 {
-			return "", true, fmt.Errorf("target %q is a %d-octet hardware address; only 48-bit MACs are supported (write IPv6 addresses in compressed form)", t, len(g))
+			return "", true, fmt.Errorf("target %q has %d groups; a MAC address has six", t, len(g))
 		}
 		for _, x := range g {
 			hexDigits += strings.Repeat("0", 2-len(x)) + x

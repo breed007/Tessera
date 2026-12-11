@@ -369,8 +369,13 @@ they are stored, so a restart keeps them. An FQDN is resolved at the start of
 each sweep; a failed or empty answer keeps the previous addresses and logs a
 warning, and the last good answer is stored so a restart with DNS down still
 excludes it. Neither ever falls back to excluding nothing: over-excluding is the
-safe direction. The on-demand rescan also refuses any device an exclusion with
-`no-probe` covers, whatever its current addresses.
+safe direction. Another device that turns up on one of those last-known
+addresses is not probed either, so its host carries a mark for the MAC
+exclusion with `via: last-known-address`, reach `no-probe` only and a reason
+naming the address and the MAC: the device may be someone else's, so it is
+neither hidden nor kept out of review. The on-demand rescan also refuses any
+device an exclusion with `no-probe` covers, whatever its current addresses,
+and its 409 names the exclusion (`exclusion_id`, `exclusion_target`).
 
 **Exclusions govern discovery probes, not integrations.** Endpoints the
 operator configured by name (the UniFi controller, Proxmox hypervisors, the DNS
@@ -406,10 +411,15 @@ The heuristic never fires on a host a controller, vendor fingerprint or
 operator has described. Deleting a pending suggestion declines it for good; a
 pending suggestion whose host stops qualifying (a banner appears, or the
 evidence ages out) is withdrawn. Nothing applies by itself unless
-`active_probe.auto_exclude_suspected_decoys` is set, and then each automatic
-exclusion expires after 14 days: it stops the probing that could clear the
-host, so after expiry probing resumes and the host is excluded again only on
-fresh evidence.
+`active_probe.auto_exclude_suspected_decoys` is set. An automatic exclusion
+never expires and is never cleared by probing the address, which would send a
+real decoy the probes the exclusion exists to stop. It is lifted only on
+evidence that needs no probe, newer than the exclusion: a DHCP lease on the
+address, or a binding of a MAC to it from the controller's client list, the
+DHCP lease table or passive DHCP (`decoy.LiftEvidence`). A decoy asks for no
+lease and a controller does not list its own honeypot as a client. Automatic
+exclusions written by an E3 build with a 14-day expiry are rewritten without
+one.
 
 **A current honeypot has no owner MAC.** The gateway hosting it answers ARP for
 its address, so an ARP binding to it is real, but the reconciler never lets one

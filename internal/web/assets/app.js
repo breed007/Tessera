@@ -2242,11 +2242,13 @@ function renderMosaic() {
     const e = t && entries[Number(t.dataset.i)];
     if (e && e.stable_id) openHost(e.stable_id);
   });
-  grid.addEventListener("mouseover", (ev) => {
+  // Pointer events, not mouse events: a tap also fires a compatibility
+  // mouseover, which raised a tooltip nothing would take down.
+  grid.addEventListener("pointerover", (ev) => {
     const t = ev.target.closest(".tile");
-    if (t) showTip(t, entries[Number(t.dataset.i)]); else hideTip();
+    if (t && MOS.showsTip(ev.pointerType)) showTip(t, entries[Number(t.dataset.i)]); else hideTip();
   });
-  grid.addEventListener("mouseleave", hideTip);
+  grid.addEventListener("pointerleave", hideTip);
 }
 
 function focusTile(j) {
@@ -2445,15 +2447,13 @@ function renderSelection() {
 // The detail panel is a modal dialog: opening it moves focus in, Tab stays
 // inside, Escape closes it, and closing returns focus to whatever opened it
 // (a tile, a list row, a button), found again by id if a refresh redrew it.
+const FOCUS = window.TesseraFocus;
 let panelOpener = null;
 const panelOpen = () => !$("detail").classList.contains("hidden");
 function openPanel(id) {
   const p = $(id);
   const wasOpen = panelOpen();
-  if (!wasOpen) {
-    const a = document.activeElement;
-    panelOpener = a && a !== document.body ? { el: a, id: a.id } : null;
-  }
+  if (!wasOpen) panelOpener = FOCUS.remember(document.activeElement, document.body);
   p.classList.remove("hidden"); $("overlay").classList.remove("hidden");
   if (!wasOpen || !p.contains(document.activeElement)) $("detail-close").focus();
 }
@@ -2462,8 +2462,7 @@ function closePanels() {
   $("detail").classList.add("hidden"); $("overlay").classList.add("hidden");
   if (!wasOpen || !panelOpener) return;
   const o = panelOpener; panelOpener = null;
-  const back = o.el.isConnected ? o.el : o.id ? document.getElementById(o.id) : null;
-  if (back && back.offsetParent !== null) back.focus();
+  FOCUS.restore(o, (id) => document.getElementById(id), null);
 }
 $("detail").addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePanels(); return; }
@@ -2527,10 +2526,11 @@ function showView(name, params) {
 }
 
 // ── global search palette (Cmd/Ctrl-K, or "/") ───────────────────────────────
-let paletteSubnets = null, paletteServices = null, paletteMatches = [], paletteSel = 0;
+let paletteSubnets = null, paletteServices = null, paletteMatches = [], paletteSel = 0, paletteOpener = null;
 
 async function openPalette() {
   if (typeof me === "undefined" || !me) return;
+  paletteOpener = FOCUS.remember(document.activeElement, document.body);
   // Show immediately — hosts are searchable at once from the live hostsData cache.
   $("palette").classList.remove("hidden");
   const inp = $("palette-input");
@@ -2544,7 +2544,14 @@ async function openPalette() {
     if (!$("palette").classList.contains("hidden")) renderPaletteResults(inp.value);
   }
 }
-function closePalette() { $("palette").classList.add("hidden"); }
+// Closing the palette hands focus back to what had it, or, if that is gone,
+// to the device dialog still open underneath; hiding the focused input alone
+// would drop the keyboard onto the page body.
+function closePalette() {
+  $("palette").classList.add("hidden");
+  const o = paletteOpener; paletteOpener = null;
+  FOCUS.restore(o, (id) => document.getElementById(id), panelOpen() ? $("detail-close") : null);
+}
 
 function paletteSearch(q) {
   q = q.trim().toLowerCase();

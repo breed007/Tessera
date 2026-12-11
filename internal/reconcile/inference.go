@@ -28,6 +28,10 @@ type inferInput struct {
 	hostname    string
 	dhcpVendor  string // DHCP option 60 vendor-class id, e.g. "android-dhcp-13", "MSFT 5.0"
 	tcpBehavior string // rst_immediate | silent_drop | icmp_unreachable
+	// statedOS is the host's operating system as a source stronger than an
+	// open port reported it: empty when there is none, or when the only OS is
+	// a port-only guess. See osRules.
+	statedOS string
 }
 
 // inferResult is the derived classification. A confidence of 0 means "no signal".
@@ -53,6 +57,7 @@ const (
 	catBanner     = "banner"
 	catDHCPVendor = "dhcp" // matches the "dhcp:" rule-id prefix; the two must not drift
 	catTCP        = "tcp"
+	catOS         = "os"
 )
 
 // tally accumulates the votes for one candidate value: the weight, the set of
@@ -151,9 +156,19 @@ var portRules = []portRule{
 
 // votePorts casts the open-port votes. Every one is in the port category, so
 // however many fire, open ports alone are one category of evidence.
-func votePorts(dev, os voter, rules []portRule, has func(...int) bool) {
+//
+// implied is the class the host's stated operating system allows (see
+// osRules), or "" when it allows any. A port rule whose class contradicts it
+// casts no vote: an open port is evidence, and a stronger source's report of
+// what the device runs outweighs it. lockdownd answers on Macs, watches and
+// TVs as well as on phones, so without this a Mac with the port open was
+// shown as a mobile device.
+func votePorts(dev, os voter, rules []portRule, has func(...int) bool, implied string) {
 	for _, r := range rules {
 		if !has(r.ports...) || (len(r.alsoNeeds) > 0 && !has(r.alsoNeeds...)) {
+			continue
+		}
+		if implied != "" && r.class != "" && r.class != implied {
 			continue
 		}
 		if r.class != "" {
@@ -188,7 +203,18 @@ func inferIdentity(in inferInput) inferResult {
 		}
 		return false
 	}
-	votePorts(dev, os, portRules, has)
+	implied := impliedClass(in.statedOS)
+	votePorts(dev, os, portRules, has, implied)
+
+	// ── stated operating system ─────────────────────────────────────────────
+	// An operating system that ships on one kind of device only says what the
+	// device is.
+	for _, r := range osRules {
+		if r.class == implied {
+			dev.add(r.class, catOS, r.name, 2)
+			break
+		}
+	}
 
 	// ── OUI vendor ──────────────────────────────────────────────────────────
 	v := strings.ToLower(in.vendor)
@@ -309,6 +335,41 @@ func inferIdentity(in inferInput) inferResult {
 		res.osGuess, res.osConf, res.osRules = c, conf, rules
 	}
 	return res
+}
+
+// osRule maps an operating system that ships on one kind of device only to
+// that kind. The family is the first word of the OS name in lower case, so
+// "macOS 15.1" matches "macos". Operating systems that run on more than one
+// kind of device (Linux, Windows, Android) are not listed.
+type osRule struct {
+	name   string // stable rule id, "os:<family>"
+	family string
+	class  string
+}
+
+var osRules = []osRule{
+	{name: "os:macos", family: "macos", class: "computer"},
+	{name: "os:watchos", family: "watchos", class: "wearable"},
+	{name: "os:tvos", family: "tvos", class: "media / TV device"},
+}
+
+// impliedClass returns the device class an operating system name allows, or
+// "" when it allows any. A combined guess such as "macOS / iOS" allows any.
+func impliedClass(osName string) string {
+	s := strings.ToLower(strings.TrimSpace(osName))
+	if strings.Contains(s, "/") {
+		return ""
+	}
+	f := strings.Fields(s)
+	if len(f) == 0 {
+		return ""
+	}
+	for _, r := range osRules {
+		if f[0] == r.family {
+			return r.class
+		}
+	}
+	return ""
 }
 
 // firedRules is the sorted set of rules that voted in any of the voters.

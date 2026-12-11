@@ -63,9 +63,9 @@ var HTTPPorts = map[int]bool{80: true, 8080: true, 8000: true, 8008: true, 81: t
 const minOpenPorts = 3
 
 // EvidenceMaxAge is how old proven silence may be. Older evidence no longer
-// describes the host: an auto-applied exclusion stops the probing that would
-// refresh it, so after the exclusion expires the host is suspected again only
-// once a new sweep proves it silent again.
+// describes the host: an exclusion stops the probing that would refresh it,
+// so once an exclusion is lifted or deleted the host is suspected again only
+// when a new sweep proves it silent again.
 const EvidenceMaxAge = 7 * 24 * time.Hour
 
 // latestSlack absorbs the moments between a port's open_port and its

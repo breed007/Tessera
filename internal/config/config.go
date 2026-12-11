@@ -81,7 +81,8 @@ type ActiveProbe struct {
 	SNMPCommunities []string  `yaml:"snmp_communities"`
 	Rate            ProbeRate `yaml:"rate"`
 	// AutoExcludeSuspectedDecoys applies the decoy heuristic's suggestions
-	// without waiting for an operator (2.0 E3), each for decoy.AutoExpiry.
+	// without waiting for an operator (2.0 E3). Such an exclusion is lifted only
+	// on non-probe evidence of a device at the address (decoy.Lift).
 	// Off by default: a suggestion stays pending until approved.
 	// Controller-declared honeypots are excluded either way.
 	AutoExcludeSuspectedDecoys bool `yaml:"auto_exclude_suspected_decoys"`

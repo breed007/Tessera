@@ -59,13 +59,23 @@ type Host struct {
 	OSGuessBy        string   `json:"os_guess_by,omitempty"`
 	OSGuessRules     []string `json:"os_guess_rules,omitempty"`
 
-	IsExpected bool      `json:"is_expected"`
-	Ignored    bool      `json:"ignored"`        // an exclusion keeps this device out of alerts and review (no-alert or hidden)
-	Tags       []string  `json:"tags,omitempty"` // operator tags (free-form, multiple)
-	Icon       string    `json:"icon,omitempty"` // operator-chosen icon id; empty → auto (§M12)
-	Notes      string    `json:"notes,omitempty"`
-	FirstSeen  time.Time `json:"first_seen"`
-	LastSeen   time.Time `json:"last_seen"`
+	// DeviceIDs are the device identifiers (2.0 E4) that resolve to this
+	// host now, sorted. A shared identifier resolves to no host and is never
+	// listed. Merges stored against one of these still apply to the host
+	// after it is re-keyed.
+	DeviceIDs []string `json:"device_ids,omitempty"`
+
+	IsExpected bool `json:"is_expected"`
+	Ignored    bool `json:"ignored"` // an exclusion keeps this device out of alerts and review (no-alert or hidden)
+	// SuspectedDecoy says the decoy heuristic has a suggestion, pending or
+	// approved, on one of the host's addresses. Like Ignored it is set by
+	// exclusion.Apply at read time, never stored.
+	SuspectedDecoy bool      `json:"suspected_decoy,omitempty"`
+	Tags           []string  `json:"tags,omitempty"` // operator tags (free-form, multiple)
+	Icon           string    `json:"icon,omitempty"` // operator-chosen icon id; empty → auto (§M12)
+	Notes          string    `json:"notes,omitempty"`
+	FirstSeen      time.Time `json:"first_seen"`
+	LastSeen       time.Time `json:"last_seen"`
 
 	// Exclusion is the exclusion in effect for this host, if any. It is not
 	// stored with the entity layer: it is attached when hosts are read, so a
@@ -139,8 +149,12 @@ type Conflict struct {
 	SourceB   string    `json:"source_b"`
 	CountB    int       `json:"count_b"`
 	LastSeenB time.Time `json:"last_seen_b"`
-	OpenedAt  time.Time `json:"opened_at"`
-	Resolved  bool      `json:"resolved"`
+	// ConfA and ConfB are the confidence of the observation behind each
+	// side, as reported (not decayed).
+	ConfA    int       `json:"conf_a"`
+	ConfB    int       `json:"conf_b"`
+	OpenedAt time.Time `json:"opened_at"`
+	Resolved bool      `json:"resolved"`
 }
 
 // ConflictResolution is an operator's decision on a conflict: which value is the
@@ -230,6 +244,10 @@ type EventFilter struct {
 	SinceID int64
 	Kinds   []string
 	Limit   int
+	// ExcludeStableIDs leaves out events about these subjects before the
+	// limit applies, so a page (and the cursor taken from it) holds only
+	// events the reader may see.
+	ExcludeStableIDs []string
 }
 
 // Snapshot is the full reconciled entity layer at a point in time. The

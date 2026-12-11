@@ -30,13 +30,19 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(r, 10*time.Second)
 	defer cancel()
-	evs, err := s.store.ListEvents(ctx, entity.EventFilter{SinceID: since, Kinds: kinds, Limit: limit})
+	// Events about hidden devices are left out like the devices are, and a
+	// viewer never sees them (2.0 B1). The store leaves them out before the
+	// limit, so the cursor is the last event the reader was shown and says
+	// nothing about any it was not.
+	hidden, err := s.hiddenSubjects(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if evs == nil {
-		evs = []entity.Event{}
+	evs, err := s.store.ListEvents(ctx, entity.EventFilter{SinceID: since, Kinds: kinds, Limit: limit, ExcludeStableIDs: setKeys(hidden)})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	// cursor = highest id in the page (0 when empty), for the next ?since=.
 	var cursor int64
@@ -44,6 +50,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		if e.ID > cursor {
 			cursor = e.ID
 		}
+	}
+	if evs == nil {
+		evs = []entity.Event{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": evs, "cursor": cursor})
 }

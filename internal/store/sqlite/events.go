@@ -55,6 +55,12 @@ func (s *Store) ListEvents(ctx context.Context, f entity.EventFilter) ([]entity.
 		}
 		where = append(where, "kind IN ("+strings.Join(ph, ",")+")")
 	}
+	if n := len(f.ExcludeStableIDs); n > 0 {
+		where = append(where, "stable_id NOT IN ("+strings.TrimSuffix(strings.Repeat("?,", n), ",")+")")
+		for _, id := range f.ExcludeStableIDs {
+			args = append(args, id)
+		}
+	}
 	q := `SELECT id, at, kind, stable_id, message, old_value, new_value FROM events`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")

@@ -48,14 +48,18 @@
 //
 // Samples, failed cycles included, are stored, so all of this survives a
 // restart: the state is replayed from them on Load. The unread parts of a
-// partial read are not stored; until a restarted collector has read every
-// part once, it reports a partial read as a failed cycle.
+// partial read are stored too, each subject with when it was first unread,
+// so the devices they hold stay held to the same bound across a restart.
+// Until a restarted collector has read every part once, it reports a partial
+// read as a failed cycle.
 package health
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -119,7 +123,15 @@ type Store interface {
 	AppendCollectorSample(ctx context.Context, s entity.CollectorSample) error
 	ListCollectorSamples(ctx context.Context, since time.Time) ([]entity.CollectorSample, error)
 	PruneCollectorSamples(ctx context.Context, before time.Time) error
+	// The unread parts of a partial read are kept in the settings table, one
+	// row per collector, written only when they change.
+	SettingGet(ctx context.Context, key string) (value string, ok bool, err error)
+	SettingSet(ctx context.Context, key, value string, isSecret bool) error
 }
+
+// unreadKey is the settings row holding a collector's unread subjects, each
+// with when it was first unread.
+func unreadKey(collector string) string { return "health_unread:" + collector }
 
 // States of a collector.
 const (
@@ -471,6 +483,27 @@ func (t *Tracker) Load(ctx context.Context) error {
 			t.latest = x.At
 		}
 	}
+	// The unread parts of a partial read (2.0 B1). Without them a restart in
+	// the middle of a long partial failure would release those devices
+	// early: the restarted collector reports a failed cycle, and the partial
+	// samples before it count as full ones.
+	for name, s := range t.series {
+		v, ok, err := t.st.SettingGet(ctx, unreadKey(name))
+		if err != nil {
+			return fmt.Errorf("health: load unread parts: %w", err)
+		}
+		if !ok || v == "" {
+			continue
+		}
+		var partial map[string]time.Time
+		if err := json.Unmarshal([]byte(v), &partial); err != nil {
+			t.log.Warn("collector health: unread parts not restored", "collector", name, "err", err)
+			continue
+		}
+		if len(partial) > 0 {
+			s.partial = partial
+		}
+	}
 	return nil
 }
 
@@ -530,6 +563,7 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 	if cause != nil {
 		s.failErr = cause.Error()
 	}
+	before := s.partial
 	switch {
 	case unread != nil:
 		next := make(map[string]time.Time, len(unread))
@@ -547,8 +581,21 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 	case count >= 0:
 		s.partial = nil // a full read vouches for every part again
 	}
+	var save []byte
+	changed := !maps.Equal(before, s.partial)
+	if changed {
+		save, _ = json.Marshal(s.partial)
+	}
 	frozen := s.frozen
 	t.mu.Unlock()
+	if changed {
+		if len(save) == 0 || string(save) == "null" {
+			save = nil
+		}
+		if err := t.st.SettingSet(ctx, unreadKey(name), string(save), false); err != nil {
+			t.log.Warn("collector health: unread parts not stored", "collector", name, "err", err)
+		}
+	}
 
 	switch event {
 	case StateCollapsed:

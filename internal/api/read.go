@@ -90,7 +90,20 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	obs, _ := s.store.CountObservations(r.Context())
+	// The log's size leaves out hidden devices' rows, as the rest of the
+	// summary leaves out the devices (2.0 B1).
+	hidden, err := s.hiddenSubjects(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var obs int64
+	if len(hidden) == 0 {
+		obs, _ = s.store.CountObservations(r.Context())
+	} else {
+		_, n, _ := s.store.QueryObservations(r.Context(), store.ObservationFilter{Limit: 1, ExcludeSubjects: setKeys(hidden)})
+		obs = int64(n)
+	}
 	sum := Summary{
 		Hosts:        len(snap.Hosts),
 		Addresses:    len(snap.Addresses),
@@ -125,13 +138,15 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "missing id")
 		return
 	}
-	snap, err := s.entitiesAll(r.Context())
+	snap, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	host, ok := findHost(snap, id)
-	if !ok {
+	// A hidden device does not exist for a viewer (2.0 B1): the same 404 as
+	// an unknown id, so the answer does not confirm it either.
+	if !ok || (host.Exclusion != nil && host.Exclusion.Reach.Hidden() && !canSeeHidden(r)) {
 		writeErr(w, http.StatusNotFound, "host not found")
 		return
 	}
@@ -182,12 +197,14 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		detail.Availability = buildAvailability(evs, time.Now().UTC())
 	}
 	if ms, err := s.store.ListMerges(r.Context()); err == nil {
+		// The identifiers the reconciler resolves to this host now, not every
+		// identifier ever seen on its addresses: an address that changed hands
+		// carries the previous device's identifiers, and a shared identifier
+		// names no device at all (2.0 B1).
 		former := map[string]bool{}
-		for _, o := range obs {
-			if o.Attribute == observation.AttrDeviceID {
-				if id, err := observation.NormalizeDeviceID(o.Value); err == nil && id != host.StableID {
-					former[id] = true
-				}
+		for _, id := range host.DeviceIDs {
+			if id != host.StableID {
+				former[id] = true
 			}
 		}
 		detail.MergedFrom = mergedInto(ms, host.StableID, former)
@@ -272,9 +289,17 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := atoiDefault(q.Get("limit"), 200)
 	offset := atoiDefault(q.Get("offset"), 0)
+	// The raw log about hidden devices is left out like the devices are,
+	// and a viewer never sees it (2.0 B1).
+	hidden, err := s.hiddenSubjects(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	exclude := setKeys(hidden)
 	obs, total, err := s.store.QueryObservations(r.Context(), store.ObservationFilter{
 		Source: q.Get("source"), Attribute: q.Get("attribute"), Query: q.Get("q"),
-		Limit: limit, Offset: offset,
+		Limit: limit, Offset: offset, ExcludeSubjects: exclude,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -288,7 +313,7 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if offset == 0 {
-		page.Sources, page.Attributes, _ = s.store.ObservationFacets(r.Context())
+		page.Sources, page.Attributes, _ = s.store.ObservationFacets(r.Context(), exclude)
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -344,6 +369,22 @@ func (s *Server) handleConflicts(w http.ResponseWriter, r *http.Request) {
 		}
 		open = append(open, c)
 	}
+	// Resolutions are stored by subject, outside the entity layer, so
+	// hidden devices' are dropped here (2.0 B1).
+	hidden, err := s.hiddenSubjects(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(hidden) > 0 {
+		kept := resolved[:0]
+		for _, rr := range resolved {
+			if !hidden[rr.Subject] {
+				kept = append(kept, rr)
+			}
+		}
+		resolved = kept
+	}
 	if resolved == nil {
 		resolved = []entity.ConflictResolution{}
 	}
@@ -366,6 +407,9 @@ func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []en
 		}
 	}
 	for _, sv := range services {
+		if !portrisk.Reviewable(host.DeviceClass, host.SuspectedDecoy) {
+			break
+		}
 		risk, ok := portrisk.Classify(sv.Port)
 		if !ok || suppressed[suppressionKey(host.StableID, sv.Proto, sv.Port)] {
 			continue
@@ -538,6 +582,16 @@ func (s *Server) withIcons(rows []HostRow) []HostRow {
 		rows[i].IconID, rows[i].IconURL = s.effectiveIcon(rows[i].Icon, rows[i].Vendor, rows[i].OSGuess, rows[i].DeviceClass, rows[i].Model)
 	}
 	return rows
+}
+
+// setKeys returns the members of a set, sorted.
+func setKeys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func findHost(snap entity.Snapshot, id string) (entity.Host, bool) {

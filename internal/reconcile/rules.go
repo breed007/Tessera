@@ -31,7 +31,7 @@ const (
 // RuleInfo names one inference rule and the signal it reads.
 type RuleInfo struct {
 	ID     string `json:"id"`
-	Signal string `json:"signal"` // port, vendor, hostname, apple, dhcp, banner, tcp
+	Signal string `json:"signal"` // port, os, vendor, hostname, apple, dhcp, banner, tcp
 }
 
 // ruleCatalog lists every rule inferIdentity can cast a vote for. The open-port
@@ -39,8 +39,11 @@ type RuleInfo struct {
 // TestRuleCatalogMatchesInference checks this list against every rule id in
 // inference.go, so a rule cannot be added without appearing in coverage.
 var ruleCatalog = func() []string {
-	ids := make([]string, 0, len(portRules)+48)
+	ids := make([]string, 0, len(portRules)+len(osRules)+48)
 	for _, r := range portRules {
+		ids = append(ids, r.name)
+	}
+	for _, r := range osRules {
 		ids = append(ids, r.name)
 	}
 	ids = append(ids,

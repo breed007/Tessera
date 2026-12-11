@@ -25,7 +25,7 @@ func auditPortRules(rules []portRule) []string {
 			return false
 		}
 		dev, os := voter{}, voter{}
-		votePorts(dev, os, rules, has)
+		votePorts(dev, os, rules, has, "")
 		if c, conf, _ := dev.winner(); conf >= observation.ConfidentBand {
 			problems = append(problems, fmt.Sprintf("%s: device class %q at %d from open ports alone", label, c, conf))
 		}

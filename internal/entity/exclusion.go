@@ -111,4 +111,21 @@ type ExclusionMark struct {
 	Reach  Reach  `json:"reach"`
 	Reason string `json:"reason,omitempty"`
 	Origin Origin `json:"origin"`
+	// Via says how the exclusion reaches a host it does not name. The only
+	// value is ViaLastKnownAddress: a MAC exclusion keeps probes off the
+	// addresses its device last held, and this host is on one of them. Such
+	// a mark is no-probe only, whatever the exclusion's own reach, because
+	// the host may be another device.
+	Via string `json:"via,omitempty"`
+	// FromHidden says the mark comes from a hidden exclusion, which a viewer
+	// must not learn of (2.0 B1). It is never serialized.
+	FromHidden bool `json:"-"`
 }
+
+// DecoyActor is who the decoy heuristic creates its suggestions as. A host on
+// an address with such a row, pending or approved, is a suspected decoy.
+const DecoyActor = "decoy-heuristic"
+
+// ViaLastKnownAddress marks a host excluded only because its address is in a
+// MAC exclusion's last-known address set.
+const ViaLastKnownAddress = "last-known-address"

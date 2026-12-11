@@ -35,8 +35,9 @@ type ObservationLog interface {
 	// observations page.
 	QueryObservations(ctx context.Context, f ObservationFilter) (rows []observation.Observation, total int, err error)
 	// ObservationFacets returns the distinct sources and attributes present, for
-	// populating the observation filter dropdowns.
-	ObservationFacets(ctx context.Context) (sources, attributes []string, err error)
+	// populating the observation filter dropdowns, leaving out rows about the
+	// exclude subjects as ObservationFilter.ExcludeSubjects does.
+	ObservationFacets(ctx context.Context, exclude []string) (sources, attributes []string, err error)
 	// ForSubjects returns observations whose subject is in subjects, newest
 	// first — the provenance trail behind an entity (§1 honest confidence).
 	ForSubjects(ctx context.Context, subjects []string) ([]observation.Observation, error)
@@ -55,6 +56,10 @@ type ObservationFilter struct {
 	Query     string
 	Limit     int
 	Offset    int
+	// ExcludeSubjects leaves out rows about these subjects, and rows whose
+	// value names one (an address bound to a MAC); the total counts what is
+	// left. The read API passes hidden devices' subjects (2.0 B1).
+	ExcludeSubjects []string
 }
 
 // EntityStore persists the reconciled entity layer (§3.2). Only the reconciler
@@ -170,6 +175,8 @@ type ExclusionStore interface {
 	GetExclusion(ctx context.Context, id int64) (entity.Exclusion, error)
 	AddExclusion(ctx context.Context, e entity.Exclusion) (int64, error)
 	DeleteExclusion(ctx context.Context, id int64) error
+	// ClearExclusionExpiry removes an exclusion's expiry in place.
+	ClearExclusionExpiry(ctx context.Context, id int64) error
 	ApproveExclusion(ctx context.Context, id int64, by string, at time.Time) error
 	// SetExclusionResolved records the addresses an FQDN target resolved to,
 	// so a restart with DNS down still excludes them.

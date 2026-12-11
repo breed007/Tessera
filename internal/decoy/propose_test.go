@@ -8,6 +8,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/decoy"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
@@ -46,7 +47,12 @@ var (
 
 func propose(t *testing.T, st *sqlite.Store, sus []decoy.Suspicion, auto bool, now time.Time) decoy.Result {
 	t.Helper()
-	res, err := decoy.Propose(context.Background(), st, sus, auto, now)
+	return proposeLift(t, st, sus, auto, nil, now)
+}
+
+func proposeLift(t *testing.T, st *sqlite.Store, sus []decoy.Suspicion, auto bool, lift decoy.Lift, now time.Time) decoy.Result {
+	t.Helper()
+	res, err := decoy.Propose(context.Background(), st, sus, auto, lift, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,29 +70,70 @@ func TestSuggestionWaitsForApproval(t *testing.T) {
 	}
 }
 
-func TestAutoExcludeApprovesAtOnceAndExpires(t *testing.T) {
+// An automatic exclusion is approved at once and never expires: time alone
+// would resume probing a real decoy. Only non-probe evidence of a device at
+// the address, newer than the exclusion, lifts it (2.0 B1).
+func TestAutoExcludeLiftsOnlyOnNonProbeEvidence(t *testing.T) {
 	st := openStore(t)
 	propose(t, st, suspect, true, day1)
 	got := suggestions(t, st)
-	if len(got) != 1 || !got[0].InEffect(day1) || got[0].ApprovedBy != decoy.AutoApprover || got[0].ExpiresAt == nil {
-		t.Fatalf("want one approved, expiring suggestion marked as automatic, got %+v", got)
+	if len(got) != 1 || !got[0].InEffect(day1) || got[0].ApprovedBy != decoy.AutoApprover || got[0].ExpiresAt != nil {
+		t.Fatalf("want one approved, non-expiring suggestion marked as automatic, got %+v", got)
 	}
+	target := suspect[0].Target
 
-	// While it applies, the host is excluded and no longer a suspect; it
-	// stays.
-	propose(t, st, nil, true, day1.Add(time.Hour))
-	if len(suggestions(t, st)) != 1 {
-		t.Fatal("an applied automatic exclusion was removed early")
+	// A year on, with the host no longer a suspect (excluded, so unprobed),
+	// it stays.
+	later := day1.AddDate(1, 0, 0)
+	if res := propose(t, st, nil, true, later); res.Changed() || len(suggestions(t, st)) != 1 || !suggestions(t, st)[0].InEffect(later) {
+		t.Fatalf("the clock lifted an automatic exclusion: %+v, rows %+v", res, suggestions(t, st))
 	}
-	// After expiry it is removed, so probing resumes and the host is
-	// re-checked on fresh evidence.
-	res := propose(t, st, nil, true, day1.Add(decoy.AutoExpiry+time.Hour))
-	if res.Expired != 1 || len(suggestions(t, st)) != 0 {
-		t.Fatalf("expired automatic exclusion: %+v, rows %+v", res, suggestions(t, st))
+	// A lease seen before the exclusion was made says nothing about now.
+	if res := proposeLift(t, st, nil, true, decoy.Lift{target: day1.Add(-time.Hour)}, later); res.Lifted != 0 {
+		t.Fatalf("an old lease lifted it: %+v", res)
 	}
-	// A new sweep proves it silent again: it is proposed again.
-	if res := propose(t, st, suspect, true, day1.Add(decoy.AutoExpiry+2*time.Hour)); res.Added != 1 {
-		t.Errorf("re-verified decoy was not excluded again: %+v", res)
+	// A lease or a controller client after it was made does.
+	res := proposeLift(t, st, nil, true, decoy.Lift{target: later.Add(-time.Minute)}, later)
+	if res.Lifted != 1 || len(suggestions(t, st)) != 0 {
+		t.Fatalf("lift: %+v, rows %+v", res, suggestions(t, st))
+	}
+}
+
+// An automatic exclusion an older build wrote with an expiry is rewritten
+// without one, even when the expiry has already passed.
+func TestOldAutoExclusionLosesItsExpiry(t *testing.T) {
+	ctx, st := context.Background(), openStore(t)
+	made := day1.Add(-20 * 24 * time.Hour)
+	expires := made.Add(14 * 24 * time.Hour)
+	id, err := st.AddExclusion(ctx, entity.Exclusion{
+		Target: "198.51.100.9", Kind: entity.TargetIP, Reach: entity.ReachNoProbe, Origin: entity.OriginSuggested,
+		CreatedAt: made, CreatedBy: decoy.Actor, ApprovedAt: &made, ApprovedBy: decoy.AutoApprover, ExpiresAt: &expires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := propose(t, st, nil, true, day1); res.Rewritten != 1 {
+		t.Fatalf("Propose = %+v", res)
+	}
+	got := suggestions(t, st)
+	if len(got) != 1 || got[0].ID != id || got[0].ExpiresAt != nil || !got[0].InEffect(day1) || !got[0].CreatedAt.Equal(made) {
+		t.Fatalf("rows = %+v, want the same row (#%d), in effect, with no expiry and its original creation time", got, id)
+	}
+}
+
+// Only a lease, or a binding from a source that sends no probe, is evidence.
+func TestLiftEvidenceIgnoresProbes(t *testing.T) {
+	at := day1.Add(time.Hour)
+	obs := []observation.Observation{
+		{Source: observation.SourceActiveARP, SubjectType: observation.SubjectMAC, Subject: "00:00:5e:00:53:01", Attribute: observation.AttrIPBinding, Value: "198.51.100.9", ObservedAt: at},
+		{Source: observation.SourceActiveICMP, SubjectType: observation.SubjectIPv4, Subject: "198.51.100.9", Attribute: observation.AttrLiveness, Value: "up", ObservedAt: at},
+		{Source: observation.SourceUniFi, SubjectType: observation.SubjectIPv4, Subject: "198.51.100.9", Attribute: observation.AttrDeviceClass, Value: "decoy", ObservedAt: at},
+		{Source: observation.SourceUniFi, SubjectType: observation.SubjectMAC, Subject: "00:00:5e:00:53:02", Attribute: observation.AttrIPBinding, Value: "198.51.100.10", ObservedAt: at},
+		{Source: observation.SourceDHCPLeases, SubjectType: observation.SubjectIPv4, Subject: "198.51.100.11", Attribute: observation.AttrDHCPLease, Value: "dynamic", ObservedAt: at},
+	}
+	got := decoy.LiftEvidence(obs)
+	if len(got) != 2 || !got["198.51.100.10"].Equal(at) || !got["198.51.100.11"].Equal(at) {
+		t.Errorf("lift = %v, want only the controller binding and the lease", got)
 	}
 }
 

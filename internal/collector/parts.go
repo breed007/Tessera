@@ -56,11 +56,25 @@ func (p *Parts) Report(h *Health, read map[string]Part, failed []string, err err
 	covered := func(key string) bool {
 		return slices.ContainsFunc(failed, func(f string) bool { return key == f || strings.HasPrefix(key, f+"/") })
 	}
+	// A device read this cycle under another key moved there (a guest
+	// migrated off a node that is down): it is counted where it was read,
+	// not again from the part that could not be (2.0 B1).
+	seen := map[string]bool{}
+	for _, r := range read {
+		for _, s := range r.Subjects {
+			if n := normSubject(s); n != "" {
+				seen[n] = true
+			}
+		}
+	}
+	movedAway := func(old Part) bool {
+		return slices.ContainsFunc(old.Subjects, func(s string) bool { return seen[normSubject(s)] })
+	}
 	var unread []string
 	next := map[string]Part{}
 	for key, old := range p.last {
-		if _, ok := read[key]; ok || !covered(key) {
-			continue // read again, or gone from a part that read fine
+		if _, ok := read[key]; ok || !covered(key) || movedAway(old) {
+			continue // read again, here or elsewhere, or gone from a part that read fine
 		}
 		next[key] = old
 		devices += old.Devices

@@ -330,15 +330,7 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 		case <-time.After(2 * time.Second):
 		}
 		p.log.Info("active sweep: thorough-wake pass", "targets", len(targets))
-		for _, ip := range targets {
-			if ctx.Err() != nil {
-				break
-			}
-			if p.limiter.wait(ctx) != nil {
-				break
-			}
-			_, _ = p.pinger.ping(ctx, p.send, ip, p.icmpTimeout)
-		}
+		p.wakePass(ctx, targets)
 		if p.arpTableOn {
 			p.harvestARP(ctx, targets, sink)
 		}
@@ -350,6 +342,32 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	if p.cycle != nil && ctx.Err() == nil {
 		p.cycle(p.Name(), collector.Cycle{Devices: live})
 	}
+}
+
+// wakePass sends one echo request to every target, for the thorough-wake
+// pass. The echoes go out at the probe rate, as before; what changed (2.0 B1)
+// is that the wait for each reply overlaps the next sends, up to the sweep's
+// concurrency. One at a time, every address that does not answer held the
+// pass for the full ICMP timeout: on the QA network, 761 addresses in three
+// /24s took over eleven minutes, almost all of it waiting on empty addresses.
+// Each target still gets exactly one echo, and the sender checks the
+// exclusions before each one.
+func (p *Prober) wakePass(ctx context.Context, targets []netip.Addr) {
+	sem := make(chan struct{}, max(p.concurrency, 1))
+	var wg sync.WaitGroup
+	for _, ip := range targets {
+		if ctx.Err() != nil || p.limiter.wait(ctx) != nil {
+			break
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(ip netip.Addr) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_, _ = p.pinger.ping(ctx, p.send, ip, p.icmpTimeout)
+		}(ip)
+	}
+	wg.Wait()
 }
 
 // refreshGuard re-resolves MAC and FQDN exclusions before a sweep or rescan.

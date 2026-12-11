@@ -235,6 +235,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 	}
 
 	a.alerts.SetAbsenceHold(a.holdAbsence)
+	a.alerts.SetCatchUp(a.health.Params().Window)
 
 	return a, nil
 }

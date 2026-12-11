@@ -284,6 +284,18 @@ func (s *Server) routes() http.Handler {
 	return securityHeaders(logRequests(s.log, limitBody(sameOrigin(v1Alias(s.authGate(mux))))))
 }
 
+// addrInUse is a taken listen address. It unwraps to the system error, so
+// errors.Is(err, syscall.EADDRINUSE) holds, without quoting it.
+type addrInUse struct {
+	addr string
+	err  error
+}
+
+func (e addrInUse) Error() string {
+	return fmt.Sprintf("api: %s is already in use, perhaps by another Tessera; stop it or change api.listen_addr", e.addr)
+}
+func (e addrInUse) Unwrap() error { return e.err }
+
 // Listen binds the listen address without serving yet. The daemon calls it
 // before it starts anything else, so a port that is already taken (another
 // Tessera, most often) stops the start with an error instead of leaving a
@@ -295,13 +307,17 @@ func (s *Server) Listen() error {
 	ln, err := net.Listen("tcp", s.http.Addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return fmt.Errorf("api: %s is already in use, perhaps by another Tessera; stop it or change api.listen_addr", s.http.Addr)
+			return addrInUse{addr: s.http.Addr, err: err}
 		}
 		return fmt.Errorf("api: listen %s: %w", s.http.Addr, err)
 	}
 	s.ln = ln
 	return nil
 }
+
+// UseListener hands the server a socket already bound to its listen
+// address, so the daemon can bind before it changes anything at start.
+func (s *Server) UseListener(ln net.Listener) { s.ln = ln }
 
 // ListenAndServe binds, if Listen has not, and serves (HTTP or HTTPS) until
 // ctx is canceled.

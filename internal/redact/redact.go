@@ -15,10 +15,12 @@
 //
 // What it leaves alone, so an error stays readable: a host and port that
 // happen to start with a secret's name ("dial tcp token:443"), a small
-// count after one ("sid 5 of 12"), and after "name: " a parenthetical
-// ("password: (none set)") or a lowercase word that starts a sentence
-// ("decode ticket: invalid character …"). A value of lowercase letters
-// alone that is followed by more words is the price of that last rule.
+// count after one ("sid 5 of 12"), and after "name: " a parenthetical of
+// words with no digits ("password: (none set)"). After "ticket: ",
+// "token: " or "sid: " only, a short lowercase word followed by more words
+// is read as a sentence ("decode ticket: invalid character …"); those names
+// head protocol messages, while a password, community or key is chosen by a
+// person and can be any word, so after those names every value is masked.
 //
 // What it cannot remove: a secret in a URL's path segments or host name, or
 // a bare secret with no name in front of it. Nothing can tell those from an
@@ -55,7 +57,7 @@ var (
 // Also named: SNMP communities, private keys, and the cookies and headers
 // the collectors' controllers use (Proxmox PVEAuthCookie and
 // CSRFPreventionToken, UniFi unifises and csrf_token).
-const secretName = `(?:access[_-]?token|api[_-]?key|apikey|api[_-]?token|auth[_-]?token|bearer|client[_-]?secret|community|csrf[_-]?token|csrfpreventiontoken|passwd|password|private[_ -]?key|pveauthcookie|pwd|secret|session[_-]?id|sid|ticket|token|unifises)`
+const secretName = `(?:access[_-]?token|api[_-]?key|apikey|api[_-]?token|auth[_-]?token|bearer|client[_-]?secret|community|csrf[_-]?token|csrfpreventiontoken|passphrase|passwd|password|private[_ -]?key|pveauthcookie|pwd|secret|session[_-]?id|sid|ticket|token|unifises)`
 
 // quoted is a quoted value, backslash escapes included, so `"ab\"cd"` is
 // one value and not "ab\" followed by cd.
@@ -69,9 +71,12 @@ var (
 	authRe = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization"?\s*[:=]\s*"?(?:basic|bearer|digest|negotiate|pveapitoken)[\s=]+)([^\s"',;]+)`)
 	// portRe is a port: "token:443" in "dial tcp token:443" is a host.
 	portRe = regexp.MustCompile(`^\d{1,5}:?$`)
-	// wordRe is a lowercase word; proseRe is what follows one in a sentence.
-	wordRe  = regexp.MustCompile(`^[a-z]+$`)
-	proseRe = regexp.MustCompile(`^ +[a-z(']`)
+	// wordRe is a short lowercase word; proseRe is what follows one in a
+	// sentence. A longer run of letters is more likely a generated value.
+	wordRe  = regexp.MustCompile(`^[a-z]{1,12}$`)
+	proseRe = regexp.MustCompile(`^ [a-z]`)
+	// sentenceNames are the names whose value may be a sentence instead.
+	sentenceNames = map[string]bool{"ticket": true, "token": true, "sid": true}
 )
 
 // Text returns s with credentials removed, as the package comment
@@ -103,8 +108,8 @@ func maskNamed(s string) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range idx {
-		sep, val, rest := s[m[4]:m[5]], s[m[6]:m[7]], s[m[7]:]
-		if notSecret(sep, val, rest) {
+		name, sep, val, rest := s[m[2]:m[3]], s[m[4]:m[5]], s[m[6]:m[7]], s[m[7]:]
+		if notSecret(strings.ToLower(name), sep, val, rest) {
 			continue
 		}
 		b.WriteString(s[last:m[6]])
@@ -115,10 +120,10 @@ func maskNamed(s string) string {
 	return b.String()
 }
 
-// notSecret reports whether a named value is ordinary text: a port, a
-// parenthetical, or a lowercase word that starts a sentence. Only a plain
-// ":" separator qualifies; "=" and a JSON key always mask.
-func notSecret(sep, val, rest string) bool {
+// notSecret reports whether a named value is ordinary text, as the package
+// comment describes. Only a plain ":" separator qualifies; "=", "%3D" and a
+// JSON key always mask.
+func notSecret(name, sep, val, rest string) bool {
 	if val == Mask || strings.ContainsAny(sep, `"=%`) {
 		return val == Mask
 	}
@@ -126,9 +131,20 @@ func notSecret(sep, val, rest string) bool {
 		return portRe.MatchString(val) && (rest == "" || rest[0] == ':' || rest[0] == ' ')
 	}
 	if strings.HasPrefix(val, "(") {
-		return true
+		return wordsInParens(val + rest)
 	}
-	return wordRe.MatchString(val) && proseRe.MatchString(rest)
+	return sentenceNames[name] && wordRe.MatchString(val) && proseRe.MatchString(rest)
+}
+
+// wordsInParens reports whether s starts with a parenthetical of at least
+// two words and no digits, such as "(none set)".
+func wordsInParens(s string) bool {
+	end := strings.IndexByte(s, ')')
+	if end < 0 {
+		return false
+	}
+	inner := s[1:end]
+	return strings.Contains(inner, " ") && !strings.ContainsAny(inner, "0123456789")
 }
 
 // looksSecret reports whether a value after a secret's name, separated by a

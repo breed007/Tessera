@@ -210,7 +210,9 @@ in the database. UI-entered credentials are **encrypted at rest** with a master 
 Settings that reconfigure collectors prompt a one-click **restart to apply**.
 
 The server **binds all interfaces by default** (set `api.listen_addr: 127.0.0.1:10404`
-for localhost-only). Set `api.tls: true` to serve over a self-signed certificate so
+for localhost-only). If the port or the data directory is already in use, most
+often by a second Tessera, `tessera run` changes nothing and exits with status
+78, which the systemd unit does not restart on; the journal says which one. Set `api.tls: true` to serve over a self-signed certificate so
 credentials aren't sent in cleartext. First-run setup needs the one-time setup
 token unless `api.require_setup_token: false`. Repeated failed sign-ins from one address
 are locked out with an increasing delay, and state-changing requests from another

@@ -47,6 +47,11 @@ func main() {
 		os.Exit(st.code)
 	}
 	fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
+	// Another Tessera holds the data directory or the port: a distinct
+	// status, which the systemd unit does not restart on.
+	if errors.Is(err, app.ErrInUse) {
+		os.Exit(app.ExitInUse)
+	}
 	os.Exit(1)
 }
 
@@ -133,7 +138,7 @@ func cmdRun(args []string) error {
 	defer cancel()
 
 	app.Version, app.Build = version, buildNumber
-	a, err := app.New(ctx, cfg, log)
+	a, err := app.NewDaemon(ctx, cfg, log)
 	if err != nil {
 		return err
 	}

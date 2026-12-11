@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/account"
@@ -32,6 +33,9 @@ func TestListenRefusesATakenPort(t *testing.T) {
 	err = srv.Listen()
 	if err == nil || !strings.Contains(err.Error(), "already in use") {
 		t.Fatalf("Listen on a taken port → %v, want an already-in-use error", err)
+	}
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("Listen error %v does not unwrap to EADDRINUSE; the daemon maps that to its in-use exit status", err)
 	}
 	if err := srv.ListenAndServe(context.Background()); err == nil {
 		t.Error("ListenAndServe on a taken port returned nil")

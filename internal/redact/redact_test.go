@@ -89,8 +89,18 @@ func TestTextHeadersCookiesAndEncodings(t *testing.T) {
 		`ticket: Ticket2026Q4 renewed`,
 		`password=hunter rejected`,
 		`dial tcp token:4433ZZSECRET`,
+		// A person picks a password, community or key, so any word can be one.
+		`password: zzsecret two`,
+		`community: zzsecret was refused`,
+		`api_key: zzsecret cafe`,
+		`private key: zzsecret def`,
+		`passphrase: zzsecret now`,
+		`password: (zzsecret2)`,
+		`password: (zzsecret2 is wrong)`,
+		// Too long to be a word.
+		`token: zzsecretabcdefghijklmnopqrstuvwx is invalid`,
 	} {
-		if out := Text(in); strings.Contains(out, "ZZSECRET") || strings.Contains(out, "Ticket2026Q4") || strings.Contains(out, "hunter") {
+		if out := Text(in); strings.Contains(strings.ToLower(out), "zzsecret") || strings.Contains(out, "Ticket2026Q4") || strings.Contains(out, "hunter") {
 			t.Errorf("Text(%q) = %q, still holds the secret", in, out)
 		}
 	}
@@ -104,7 +114,6 @@ func TestTextLeavesErrorsReadable(t *testing.T) {
 		"dial tcp token:443",
 		"sid 5 of 12 done",
 		"password: (none set)",
-		"secret: decrypt failed (wrong key?)",
 		"the token is invalid",
 		"basic auth failed",
 		"community string not set",

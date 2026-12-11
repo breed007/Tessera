@@ -654,7 +654,22 @@ as a moved `model` or `vendor`.
   value shown and the ranked one, so the override is visible and correctable;
   when the more specific value wins on rank anyway, a vaguer form opens no
   conflict. A manual model is exempt: an operator who shortens a model has
-  corrected it.
+  corrected it. The floor has hysteresis: a value reported more than once
+  keeps its claim down to a quarter of the floor (2.5), so a value from a
+  source that reports about weekly no longer flips back and forth with a
+  vaguer one as it decays between reports. A one-off report still needs the
+  full floor.
+- **A model is cleaned before it is folded.** Control and format characters
+  (a NUL, a line break, a bidi override, a zero-width joiner) become spaces,
+  and runs of white space collapse. A model that is nothing else is no
+  candidate.
+- **A module maker gives way to the device's maker.** A device built around a
+  radio module carries the module maker's OUI, so the registry names the
+  module maker as its vendor. When the device's model begins with the name of
+  a company the registry gives for another device on the same network (the
+  whole name, or its first word when the rest is a generic corporate word
+  such as "Technologies" and only one known company has that first word),
+  that company is shown as the vendor. Otherwise the module maker stays.
 
 ### The confidence ladder
 

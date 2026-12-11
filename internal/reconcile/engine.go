@@ -368,8 +368,15 @@ func (e *engine) hostAttr(h *hostAcc, obs observation.Observation) {
 	// naming the part. Dropped here, like an unclassifiable device_class, so
 	// the winner, the precedence setting and conflicts all see the same set.
 	// The log keeps the value; an operator who types one in is believed.
-	if obs.Attribute == observation.AttrModel && obs.Source != observation.SourceManual && naming.IsComponent(obs.Value) {
-		return
+	//
+	// A model is upstream text, so it is cleaned of control and format
+	// characters first (naming.Clean); one that is nothing else is no
+	// candidate either.
+	if obs.Attribute == observation.AttrModel {
+		obs.Value = naming.Clean(obs.Value)
+		if obs.Value == "" || (obs.Source != observation.SourceManual && naming.IsComponent(obs.Value)) {
+			return
+		}
 	}
 	r := h.attrs[obs.Attribute]
 	if r == nil {
@@ -788,6 +795,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		iface.OUIVendor = naming.Vendor(iface.OUIVendor)
 		snap.Interfaces = append(snap.Interfaces, iface)
 	}
+	e.deviceMakers(&snap)
 
 	// Addresses: sort by (version, ip).
 	addrIPs := sortedKeys(e.addrs)
@@ -859,6 +867,38 @@ func (e *engine) ageState(a *addrAcc) entity.AddressState {
 		return entity.StateStale
 	default:
 		return entity.StateFree
+	}
+}
+
+// deviceMakers replaces a radio-module maker shown as a device's vendor with
+// the device's own maker, where Tessera knows it (2.0 B1). A device built
+// around a Wi-Fi or cellular module carries the module maker's OUI, so the
+// registry names the module maker. When the device's model begins with the
+// name of a company the registry gives for another device on this network,
+// that company made it (naming.Maker). Otherwise the module maker stays: it
+// is what the registry says, and nothing better is known.
+func (e *engine) deviceMakers(snap *entity.Snapshot) {
+	var makers []string
+	seen := map[string]bool{}
+	for _, i := range snap.Interfaces {
+		if v := i.OUIVendor; v != "" && !seen[v] && !naming.IsComponent(v) {
+			seen[v] = true
+			makers = append(makers, v)
+		}
+	}
+	sort.Strings(makers)
+	model := map[int64]string{}
+	for _, h := range snap.Hosts {
+		model[h.ID] = h.Model
+	}
+	for i := range snap.Interfaces {
+		iface := &snap.Interfaces[i]
+		if iface.OUIVendor == "" || !naming.IsComponent(iface.OUIVendor) {
+			continue
+		}
+		if mk := naming.Maker(model[iface.HostID], makers); mk != "" {
+			iface.OUIVendor = mk
+		}
 	}
 }
 

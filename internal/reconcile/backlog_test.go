@@ -90,6 +90,91 @@ func TestStatedOSDoesNotOverruleARealClass(t *testing.T) {
 	}
 }
 
+// A device built around a radio module carries the module maker's OUI. When
+// its model names a company the registry gives for another device here, that
+// company is shown as the vendor; otherwise the module maker stays.
+func TestModuleDeviceShowsItsMaker(t *testing.T) {
+	l := newB1Log(t)
+	const (
+		other   = "00:00:5e:00:53:01" // the maker's own OUI
+		other2  = "00:00:5e:00:53:02"
+		plug    = "00:00:5e:00:53:03" // module inside, full maker name in the model
+		bulb    = "00:00:5e:00:53:04" // module inside, brand only in the model
+		unknown = "00:00:5e:00:53:05" // module inside, model names nobody known
+	)
+	vendor := func(mac, v string) {
+		l.rec(observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrOUIVendor, v, 90)
+	}
+	model := func(mac, v string) {
+		l.rec(observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrModel, v, 70)
+	}
+	vendor(other, "Example Labs, Inc.")
+	vendor(other2, "Sample Technologies Co., Ltd.")
+	vendor(plug, "Espressif Inc.")
+	model(plug, "Example Labs Smart Plug Mini")
+	vendor(bulb, "Espressif Inc.")
+	model(bulb, "Sample Bulb A19")
+	vendor(unknown, "Espressif Inc.")
+	model(unknown, "Widget Sensor")
+	snap := l.replay(time.Time{})
+	got := map[string]string{}
+	for _, i := range snap.Interfaces {
+		got[i.MAC] = i.OUIVendor
+	}
+	want := map[string]string{
+		other: "Example Labs", other2: "Sample Technologies",
+		plug: "Example Labs", bulb: "Sample Technologies", unknown: "Espressif",
+	}
+	for mac, w := range want {
+		if got[mac] != w {
+			t.Errorf("%s vendor = %q, want %q", mac, got[mac], w)
+		}
+	}
+}
+
+// A specific model from a source that reports about once a week must hold
+// against a vaguer one reported every hour, not flip back and forth as it
+// decays between reports. A one-off stale report still does not lock in
+// (TestStaleLongerModelDoesNotLockIn).
+func TestWeeklyModelSettles(t *testing.T) {
+	l := newB1Log(t)
+	const mac = "00:00:5e:00:53:10"
+	t0 := l.at
+	week := 7 * 24 * time.Hour
+	for _, at := range []time.Time{t0, t0.Add(week)} {
+		l.at = at
+		l.rec(observation.SourceFingerbank, observation.SubjectMAC, mac, observation.AttrModel, "Widget 4K (3rd generation)", 30)
+	}
+	// Hourly vague reports up to just before the next weekly one.
+	end := t0.Add(2*week - time.Hour)
+	for at := t0; at.Before(end); at = at.Add(time.Hour) {
+		l.at = at
+		l.rec(observation.SourceActiveMDNS, observation.SubjectMAC, mac, observation.AttrModel, "Widget 4K", 50)
+	}
+	for _, now := range []time.Time{t0.Add(week + 24*time.Hour), end} {
+		h := findHost(l.replay(now).Hosts, "mac:"+mac)
+		if h == nil || h.Model != "Widget 4K (3rd generation)" {
+			t.Errorf("at %s model = %v, want the specific value held", now.Sub(t0), h)
+		}
+	}
+}
+
+// Control and format characters in an upstream model string are removed
+// before the value is folded, so it never reaches a list or an export.
+func TestModelControlCharactersAreCleaned(t *testing.T) {
+	l := newB1Log(t)
+	const a, b = "00:00:5e:00:53:20", "00:00:5e:00:53:21"
+	l.rec(observation.SourceUniFi, observation.SubjectMAC, a, observation.AttrModel, "Widget\x00 4K\r\n‮(rev 2)\t", 70)
+	l.rec(observation.SourceUniFi, observation.SubjectMAC, b, observation.AttrModel, "\x1b​\n", 70)
+	snap := l.replay(time.Time{})
+	if h := findHost(snap.Hosts, "mac:"+a); h == nil || h.Model != "Widget 4K (rev 2)" {
+		t.Errorf("model = %+v, want %q", h, "Widget 4K (rev 2)")
+	}
+	if h := findHost(snap.Hosts, "mac:"+b); h == nil || h.Model != "" {
+		t.Errorf("a model of only control characters became %+v, want none", h)
+	}
+}
+
 // With only the open port logged (no class verdict), inference itself must
 // not call the device a phone against its stated OS.
 func TestInferredPortClassGivesWayToStatedOS(t *testing.T) {

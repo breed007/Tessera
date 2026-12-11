@@ -161,6 +161,11 @@ The `expect` block records **what Tessera does today**, not what it should do:
 Drop it in `internal/reconcile/testdata/fixtures/` and run
 `go test ./internal/reconcile/`.
 
+If you already corrected the device in Tessera, by setting its class, OS, model
+or hostname by hand, use **Report this** in its ledger instead. It downloads the
+same kind of redacted fixture with your corrections already in `expect`, and
+issue text that sets out what Tessera concluded and what you set.
+
 ### Proposing a new device class
 
 The class vocabulary is intentionally small and lives in

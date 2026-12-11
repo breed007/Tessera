@@ -58,18 +58,39 @@ type Fixture struct {
 	Note string `json:"note,omitempty"`
 
 	Observations []Observation `json:"observations"`
-	Expect       Expect        `json:"expect"`
+
+	// Merges are the operator's "these are the same device" links among the
+	// fixture's hosts. Without them a merged device replays as two hosts.
+	Merges []Merge `json:"merges,omitempty"`
+
+	Expect Expect `json:"expect"`
+}
+
+// Merge folds the host keyed Secondary into the host keyed Primary, as an
+// operator's merge does on a live install. Both are stable ids.
+type Merge struct {
+	Secondary string `json:"secondary"`
+	Primary   string `json:"primary"`
 }
 
 // Observation is one log entry with a relative time.
 type Observation struct {
-	OffsetSeconds int    `json:"offset_seconds"`
-	Source        string `json:"source"`
-	SubjectType   string `json:"subject_type"`
-	Subject       string `json:"subject"`
-	Attribute     string `json:"attribute"`
-	Value         string `json:"value"`
-	Confidence    int    `json:"confidence"`
+	OffsetSeconds int `json:"offset_seconds"`
+	// OffsetNanos is the sub-second part of the offset. Two reports from one
+	// sweep can land within the same second at equal confidence, and the
+	// later one wins; whole seconds alone would let a replay pick the other.
+	OffsetNanos int    `json:"offset_nanos,omitempty"`
+	Source      string `json:"source"`
+	SubjectType string `json:"subject_type"`
+	Subject     string `json:"subject"`
+	Attribute   string `json:"attribute"`
+	Value       string `json:"value"`
+	Confidence  int    `json:"confidence"`
+}
+
+// Offset is the observation's time after the fixture's t0.
+func (o Observation) Offset() time.Duration {
+	return time.Duration(o.OffsetSeconds)*time.Second + time.Duration(o.OffsetNanos)
 }
 
 // Expect is what the reconciler should produce.
@@ -132,7 +153,7 @@ func (f *Fixture) Replay(t0 time.Time) []observation.Observation {
 	out := make([]observation.Observation, 0, len(f.Observations))
 	for _, o := range f.Observations {
 		out = append(out, observation.Observation{
-			ObservedAt:  t0.Add(time.Duration(o.OffsetSeconds) * time.Second),
+			ObservedAt:  t0.Add(o.Offset()),
 			Source:      observation.Source(o.Source),
 			CollectorID: "fixture",
 			SubjectType: observation.SubjectType(o.SubjectType),
@@ -146,18 +167,27 @@ func (f *Fixture) Replay(t0 time.Time) []observation.Observation {
 }
 
 // FromObservations builds a fixture from a live log slice, converting absolute
-// timestamps to offsets from the earliest observation.
+// timestamps to offsets from the earliest observation. Observations keep the
+// log's own replay order, (observed_at, id), so a replay that assigns fresh
+// ids breaks every tie the way the live install did.
 func FromObservations(name string, obs []observation.Observation) *Fixture {
 	f := &Fixture{Name: name, CapturedAt: time.Now().UTC().Format("2006-01-02")}
 	if len(obs) == 0 {
 		return f
 	}
 	sorted := append([]observation.Observation(nil), obs...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ObservedAt.Before(sorted[j].ObservedAt) })
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if !sorted[i].ObservedAt.Equal(sorted[j].ObservedAt) {
+			return sorted[i].ObservedAt.Before(sorted[j].ObservedAt)
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
 	t0 := sorted[0].ObservedAt
 	for _, o := range sorted {
+		off := o.ObservedAt.Sub(t0)
 		f.Observations = append(f.Observations, Observation{
-			OffsetSeconds: int(o.ObservedAt.Sub(t0).Seconds()),
+			OffsetSeconds: int(off / time.Second),
+			OffsetNanos:   int(off % time.Second),
 			Source:        string(o.Source),
 			SubjectType:   string(o.SubjectType),
 			Subject:       o.Subject,

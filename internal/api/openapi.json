@@ -18,7 +18,8 @@
     { "name": "metrics", "description": "Counts, trends, Prometheus, system health" },
     { "name": "account", "description": "The caller's identity and interface preferences" },
     { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list. Exclusions govern discovery probes, not integrations: configured endpoints (UniFi controller, Proxmox hosts, DNS server, Fingerbank, webhooks) are contacted even if an exclusion covers their address." },
-    { "name": "coverage", "description": "What Tessera can and cannot see here: which identification rules and identity probes have fired, collector health, and the limits of this install" }
+    { "name": "coverage", "description": "What Tessera can and cannot see here: which identification rules and identity probes have fired, collector health, and the limits of this install" },
+    { "name": "corrections", "description": "Where an operator overrode what Tessera concluded about a device, and reports of those disagreements for an issue. Read-only; nothing is sent anywhere." }
   ],
   "paths": {
     "/me": {
@@ -187,6 +188,30 @@
         "tags": ["coverage"], "summary": "Every inference rule and identity probe with the hosts it currently matches, the hosts it helped decide, and when it last fired (one that has never fired has fired false); each polling collector's health, including collapse and outage warnings; and what this install cannot see, each with a plain reason",
         "responses": { "200": { "description": "Coverage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Coverage" } } } } }
       }
+    },
+    "/corrections": {
+      "get": {
+        "tags": ["corrections"], "summary": "Every device on which an operator's hand-set device class, OS, model or hostname overrides what Tessera concluded, with what Tessera would show without it (value, source, confidence and, for an inferred verdict, the rules), and the rules ranked by how often they are overridden. A verdict a collector reached on its own is ranked under its source with no rule. Hidden devices are never shown to a viewer; an operator sees them by id or with include_hidden.",
+        "parameters": [
+          { "name": "id", "in": "query", "schema": { "type": "string" }, "description": "Only this host (a stable id)" },
+          { "$ref": "#/components/parameters/IncludeHidden" }
+        ],
+        "responses": { "200": { "description": "Corrections", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Corrections" } } } } }
+      }
+    },
+    "/corrections/report": {
+      "get": {
+        "tags": ["corrections"], "summary": "A report of one device's disagreement for an issue: a redacted regression fixture whose expect block holds the operator's values, and Markdown issue text. Built on request and returned to the caller; nothing is sent anywhere.",
+        "parameters": [
+          { "name": "id", "in": "query", "required": true, "schema": { "type": "string" }, "description": "The host's stable id" },
+          { "name": "download", "in": "query", "schema": { "type": "string", "enum": ["fixture", "issue"] }, "description": "Return the fixture (JSON) or the issue text (Markdown) as a file instead of the whole report" }
+        ],
+        "responses": {
+          "200": { "description": "The report, or the requested part as an attachment", "content": { "application/json": { "schema": { "type": "object", "properties": { "name": { "type": "string" }, "fixture": { "type": "object" }, "corrections": { "type": "array", "items": { "type": "object" } }, "issue": { "type": "string" } } } }, "text/markdown": { "schema": { "type": "string" } } } },
+          "400": { "description": "No id, or an unknown download" },
+          "404": { "description": "No such host visible to the caller, or no override on it" }
+        }
+      }
     }
   },
   "components": {
@@ -341,6 +366,36 @@
           "expires_at": { "type": "string", "format": "date-time" },
           "expires_in_days": { "type": "integer", "minimum": 1 },
           "confirm_broad": { "type": "boolean", "description": "Required for a range wider than /16 (IPv4) or /48 (IPv6)" }
+        }
+      },
+      "Corrections": {
+        "type": "object",
+        "properties": {
+          "overrides": { "type": "integer", "description": "Overrides listed" },
+          "hosts": { "type": "array", "items": { "type": "object", "properties": {
+            "host_id": { "type": "integer" }, "stable_id": { "type": "string" }, "display_name": { "type": "string" },
+            "overrides": { "type": "array", "items": { "$ref": "#/components/schemas/Displaced" } } } } },
+          "rules": { "type": "array", "description": "Most overridden first", "items": { "type": "object", "properties": {
+            "rule": { "type": "string", "description": "Inference rule id; absent when a collector's own verdict was overridden" },
+            "source": { "type": "string" },
+            "overrides": { "type": "integer" },
+            "hosts": { "type": "integer" },
+            "attributes": { "type": "array", "items": { "type": "string" } } } } }
+        }
+      },
+      "Displaced": {
+        "type": "object",
+        "description": "What Tessera would show for one attribute had the operator not set it. Derived from the log on every rebuild; present only while the two disagree.",
+        "properties": {
+          "host_id": { "type": "integer" },
+          "stable_id": { "type": "string" },
+          "attribute": { "type": "string", "enum": ["device_class", "os_guess", "model", "hostname"] },
+          "manual": { "type": "string", "description": "The operator's value" },
+          "manual_at": { "type": "string", "format": "date-time" },
+          "value": { "type": "string", "description": "Tessera's value" },
+          "source": { "type": "string", "description": "The source that would have won; inferred for the inference layer" },
+          "confidence": { "type": "integer" },
+          "rules": { "type": "array", "items": { "type": "string" } }
         }
       },
       "EventsPage": {

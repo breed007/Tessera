@@ -400,11 +400,12 @@
 
   const joinAnd = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
 
-  // overrideText is one override as a sentence: what the operator set and
-  // what Tessera would conclude without it.
-  function overrideText(o) {
+  // overrideText is one override as a sentence: what was set by hand and
+  // what Tessera would conclude without it. canEdit addresses an operator or
+  // admin as the one who set it; a viewer did not, so it reads neutrally.
+  function overrideText(o, canEdit) {
     const rules = (o.rules || []).length ? ` (${o.rules.length === 1 ? "rule" : "rules"} ${joinAnd(o.rules)})` : "";
-    return `${attrLabel(o.attribute)}: you set “${o.manual}”; Tessera would say “${o.value}”, from ${sourcePhrase(o.source)}${rules}, confidence ${num(o.confidence)}.`;
+    return `${attrLabel(o.attribute)}: ${canEdit ? "you set" : "an operator set"} “${o.manual}”; Tessera would say “${o.value}”, from ${sourcePhrase(o.source)}${rules}, confidence ${num(o.confidence)}.`;
   }
 
   const reportURL = (id, part) => `/api/v1/corrections/report?id=${encodeURIComponent(id)}&download=${part}`;
@@ -418,9 +419,9 @@
 
   function hostName(h) { return h.display_name || h.stable_id; }
 
-  function correctionHostHTML(h, when) {
+  function correctionHostHTML(h, when, canEdit) {
     const name = hostName(h);
-    const items = (h.overrides || []).map((o) => `<li>${esc(overrideText(o))}` +
+    const items = (h.overrides || []).map((o) => `<li>${esc(overrideText(o, canEdit))}` +
       (zeroTime(o.manual_at) ? "" : ` <span class="ko-meta">Set ${timeHTML(o.manual_at, when)}.</span>`) + `</li>`).join("");
     return `<li class="ko sees-host"><h3><button type="button" class="ko-dev" data-open="${esc(h.stable_id)}">${esc(name)}</button></h3>` +
       `<ul class="sees-overrides">${items}</ul>${reportLinksHTML(h.stable_id, name)}</li>`;
@@ -435,16 +436,19 @@
   // correctionsHTML is the whole corrections screen below its heading.
   function correctionsHTML(c, opts) {
     const when = (opts && opts.when) || defaultWhen;
+    const canEdit = !!(opts && opts.canEdit);
     const hosts = c.hosts || [];
     if (!hosts.length) {
-      return `<div class="ko-empty"><p>Tessera agrees with every value you have set by hand. When you correct a claim on a device's ledger and Tessera, left to itself, would still conclude otherwise, the device is listed here with the rules behind its answer, and you can report it.</p>` +
+      return `<div class="ko-empty"><p>` + (canEdit
+        ? "Tessera agrees with every value you have set by hand. When you correct a claim on a device's ledger and Tessera, left to itself, would still conclude otherwise, the device is listed here with the rules behind its answer, and you can report it."
+        : "Tessera agrees with every value set by hand. When an operator corrects a claim on a device's ledger and Tessera, left to itself, would still conclude otherwise, the device is listed here with the rules behind its answer.") + `</p>` +
         `<a class="button" href="#devices">Open all devices</a></div>`;
     }
     const ranks = (c.rules || []).map((r) => { const t = rankText(r); return `<li><b class="ko-target">${esc(t.who)}</b> ${esc(t.line)}</li>`; }).join("");
-    return `<section class="ko-section" aria-labelledby="cor-hosts-h"><h2 id="cor-hosts-h">Devices where Tessera disagrees with you</h2>` +
+    return `<section class="ko-section" aria-labelledby="cor-hosts-h"><h2 id="cor-hosts-h">Devices where Tessera disagrees with ${canEdit ? "you" : "the operator"}</h2>` +
       `<p class="list-count">${plural(hosts.length, "device", "devices")}, ${plural(c.overrides || 0, "value", "values")} set by hand.</p>` +
       `<p class="ko-note">${esc(REPORT_NOTE)}</p>` +
-      `<ul class="ko-list">${hosts.map((h) => correctionHostHTML(h, when)).join("")}</ul></section>` +
+      `<ul class="ko-list">${hosts.map((h) => correctionHostHTML(h, when, canEdit)).join("")}</ul></section>` +
       `<section class="ko-section" aria-labelledby="cor-rules-h"><h2 id="cor-rules-h">Rules most often overridden</h2>` +
       `<ol class="sees-rank">${ranks}</ol></section>`;
   }

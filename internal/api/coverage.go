@@ -82,7 +82,7 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "coverage unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, coverageResponse{Report: rep, History: hist})
+	writeJSON(w, http.StatusOK, coverageResponse{Report: viewerCoverage(r, rep), History: hist})
 }
 
 // visibleExcluded is the cannot-see list's exclusion entries, built from

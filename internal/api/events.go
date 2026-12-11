@@ -55,5 +55,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if evs == nil {
 		evs = []entity.Event{}
 	}
+	for i := range evs {
+		evs[i] = eventFor(r, evs[i])
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": evs, "cursor": cursor})
 }

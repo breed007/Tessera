@@ -28,7 +28,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if out == nil {
 		out = []collector.Status{}
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, viewerStatuses(r, out))
 }
 
 // On-demand rescan: actively probe a single host's addresses or a whole subnet

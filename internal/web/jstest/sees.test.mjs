@@ -198,16 +198,16 @@ const corrections = {
 };
 
 test("an override reads as what you set and what Tessera would say", () => {
-  assert.equal(S.overrideText(corrections.hosts[0].overrides[0]),
+  assert.equal(S.overrideText(corrections.hosts[0].overrides[0], true),
     "Kind: you set “NAS”; Tessera would say “computer”, from a TCP probe (rules port:smb and port:ssh), confidence 60.");
-  assert.equal(S.overrideText(corrections.hosts[1].overrides[0]),
+  assert.equal(S.overrideText(corrections.hosts[1].overrides[0], true),
     "Model: you set “Model Q”; Tessera would say “Model P”, from the UniFi controller, confidence 80.");
   assert.equal(S.rankText(corrections.rules[0]).line, "Overridden 2 times on 1 device, for kind and operating system, from a TCP probe.");
   assert.equal(S.rankText(corrections.rules[1]).who, "UniFi controller, on its own");
 });
 
 test("the corrections screen links each device to its ledger and offers the report", () => {
-  const html = S.correctionsHTML(corrections, { when });
+  const html = S.correctionsHTML(corrections, { when, canEdit: true });
   assert.ok(html.includes('data-open="mac:00:00:5e:00:53:21">garage-nas</button>'));
   assert.ok(html.includes('data-open="mac:00:00:5e:00:53:22">mac:00:00:5e:00:53:22</button>'), "an unnamed device shows its stable id");
   assert.ok(html.includes('href="/api/v1/corrections/report?id=mac%3A00%3A00%3A5e%3A00%3A53%3A21&amp;download=fixture" download'));
@@ -222,7 +222,7 @@ test("the corrections screen links each device to its ledger and offers the repo
 });
 
 test("with no corrections the screen says how one arrives", () => {
-  const html = S.correctionsHTML({ overrides: 0, hosts: [], rules: [] });
+  const html = S.correctionsHTML({ overrides: 0, hosts: [], rules: [] }, { canEdit: true });
   assert.ok(text(html).startsWith("Tessera agrees with every value you have set by hand."));
   assert.ok(html.includes('href="#devices"'));
 });
@@ -249,4 +249,21 @@ test("a flapping source that just read fine does not repeat its last read", () =
   assert.ok(!m.lines.some((l) => l.startsWith("Last read successfully")));
   const down = S.sourceModel("dns", cov({ collectors: [health({ name: "dns", state: "unreachable" })], history: c.history }), [], NOW, when);
   assert.ok(down.lines.some((l) => l.startsWith("Last read successfully")));
+});
+
+test("a viewer is not told they set the values", () => {
+  assert.equal(S.overrideText(corrections.hosts[1].overrides[0], false),
+    "Model: an operator set “Model Q”; Tessera would say “Model P”, from the UniFi controller, confidence 80.");
+  const t = text(S.correctionsHTML(corrections, { when }));
+  assert.ok(t.includes("Devices where Tessera disagrees with the operator"));
+  assert.ok(!/\byou (set|have set)\b|disagrees with you/.test(t), t);
+  const empty = text(S.correctionsHTML({ overrides: 0, hosts: [], rules: [] }));
+  assert.ok(empty.startsWith("Tessera agrees with every value set by hand. When an operator corrects"));
+  assert.ok(!/\byou\b/.test(empty));
+});
+
+test("with no raw error from the server, a source shows none", () => {
+  const html = S.sourcesHTML(cov({ running: ["dhcp-leases"], collectors: [health({ name: "dhcp-leases", state: "unreachable", error: "" })] }), [], { now: NOW, when });
+  assert.ok(!html.includes("What the source said"));
+  assert.ok(text(html).includes("Cannot be read"));
 });

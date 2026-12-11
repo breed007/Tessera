@@ -416,6 +416,13 @@ explained in one line each.
   single devices excluded from probing leaves them out. Rule counts and a
   collector's device counts are totals and include hidden devices. Hiding
   a device removes only its own corrections from the list.
+- **Raw collector errors** name the configuration: a lease file's path, a
+  server's address. Every collector error has the credentials in any URL
+  removed before it is stored, logged or shown (`internal/redact`), and
+  operators and admins see the rest under "What the source said". A viewer
+  sees the state and the plain sentences only, on this screen and in the
+  API (coverage, status, events and the changes summary). Corrections speak
+  to an operator as "you" and to a viewer of "the operator".
 
 ---
 

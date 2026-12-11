@@ -516,7 +516,7 @@
           "holding_offline": { "type": "boolean", "description": "Devices only this collector saw are not reported offline now" },
           "hold_until": { "type": "string", "format": "date-time", "description": "End of the grace after a recovery" },
           "unread": { "type": "integer", "description": "Devices held because the part of the read that reported them failed (a partial read)" },
-          "error": { "type": "string", "description": "Why the last cycle could not read its devices" },
+          "error": { "type": "string", "description": "Why the last cycle could not read its devices, with credentials removed from any URL in it. Omitted for viewers, as are cannot_see details, status errors and the raw error on collector_unreachable events" },
           "reason": { "type": "string" }
         }
       },

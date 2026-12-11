@@ -1397,7 +1397,7 @@ async function ledgerCorrections(stableId) {
   try { c = await getJSON("/api/v1/corrections?id=" + encodeURIComponent(stableId)); } catch { return ""; }
   const host = (c.hosts || [])[0];
   if (!host || host.stable_id !== stableId || !(host.overrides || []).length) return "";
-  const items = host.overrides.map((o) => `<li>${esc(window.TesseraSees.overrideText(o))}</li>`).join("");
+  const items = host.overrides.map((o) => `<li>${esc(window.TesseraSees.overrideText(o, me.can_edit))}</li>`).join("");
   return `<h3>Corrections</h3><ul class="record">${items}</ul>` +
     window.TesseraSees.reportLinksHTML(stableId, host.display_name || stableId) +
     `<p class="note">${esc(window.TesseraSees.REPORT_NOTE)} <a href="#corrections">See every correction</a></p>`;
@@ -3007,7 +3007,7 @@ function openCorrections() {
     const dev = ev.target.closest(".ko-dev");
     if (dev) openHost(dev.dataset.open);
   };
-  return seesLoad("cor-body", "the corrections", () => getJSON("/api/v1/corrections"), (c) => SEES.correctionsHTML(c));
+  return seesLoad("cor-body", "the corrections", () => getJSON("/api/v1/corrections"), (c) => SEES.correctionsHTML(c, { canEdit: !!(me && me.can_edit) }));
 }
 
 // ── full-page views (router) ─────────────────────────────────────────────────

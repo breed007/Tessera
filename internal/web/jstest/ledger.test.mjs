@@ -158,6 +158,17 @@ test("a correction sends only what changed, and an emptied field is handed back"
   assert.deepEqual({ ...L.correction({ model: ["", "ES-1"] }) }, { model: "ES-1" });
 });
 
+test("a clear that found nothing of the operator's does not claim to hand anything back", () => {
+  const only = { clear: ["model"] };
+  assert.equal(L.clearResult(only, { cleared: 2 }, "Correction saved"), "Handed back to the sources");
+  assert.doesNotMatch(L.clearResult(only, { cleared: 0 }, "Correction saved"), /Handed back/);
+  assert.match(L.clearResult(only, {}, "Correction saved"), /^Nothing to hand back/);
+  const mixed = { model: "ES-1", clear: ["device_class"] };
+  assert.equal(L.clearResult(mixed, { cleared: 1 }, "Correction saved"), "Correction saved");
+  assert.match(L.clearResult(mixed, { cleared: 0 }, "Correction saved"), /^Correction saved\. Nothing to hand back/);
+  assert.equal(L.clearResult({ model: "ES-1" }, {}, "Correction saved"), "Correction saved");
+});
+
 test("a claim with no meter says why", () => {
   const row = (c) => L.render({ host: { device_class: "x" }, claims: [c] }, { mode: "aside" });
   assert.match(row({ kind: "kind", value: "printer", by: "manual", confidence: 100, sources: [] }), /<span class="conf-words">Set by you<\/span>/);

@@ -1324,7 +1324,9 @@ function ledgerExclusions(h, canEdit) {
 // noProbeReason says why a rescan would be refused (E2), or "" if it would not.
 function noProbeReason(h) {
   const x = exclList(h).find((m) => m.reach === "no-probe" || m.reach === "hidden");
-  return x ? `Rescan is off for this device: an exclusion on ${x.target} keeps Tessera from probing it.` : "";
+  // The words of the server's 409 (B1), so the button and a refused request
+  // name the same exclusion the same way.
+  return x ? `Rescan is off: this device is excluded from probing (exclusion ${x.id} on ${x.target}${x.reason ? ": " + x.reason : ""}).` : "";
 }
 
 function ledgerActions(d) {
@@ -1503,10 +1505,14 @@ function wireLedger(root, d, id) {
       if (opener) { opener.setAttribute("aria-expanded", "false"); opener.focus(); }
     };
   }
+  // done is the result message, or a function of the reply that returns it.
   const annotate = async (body, done) => {
     await mutate(async () => {
-      try { await post("/api/host/annotate", { stable_id: h.stable_id, ...body }); ledgerSay(done); await again(); }
-      catch (e) { ledgerSay(e.message); }
+      try {
+        const res = await post("/api/host/annotate", { stable_id: h.stable_id, ...body });
+        ledgerSay(typeof done === "function" ? done(res) : done);
+        await again();
+      } catch (e) { ledgerSay(e.message); }
     });
   };
   const on = (fid, fn) => { const f = root.querySelector("#" + fid); if (f) f.onsubmit = (e) => { e.preventDefault(); fn(f); }; };
@@ -1515,7 +1521,7 @@ function wireLedger(root, d, id) {
   const correct = (fields, done) => {
     const body = LEDGER.correction(fields);
     if (!body) { ledgerSay("Nothing changed"); return; }
-    annotate(body, body.clear && Object.keys(body).length === 1 ? "Handed back to the sources" : done);
+    annotate(body, (res) => LEDGER.clearResult(body, res, done));
   };
   on("lf-correct", (f) => correct({
     device_class: [h.device_class, f.querySelector("#lf-kind").value],

@@ -273,7 +273,7 @@ func TestClearHandsClaimsBack(t *testing.T) {
 		t.Errorf("model after clearing a resolution = %+v, want the open disagreement back", m)
 	}
 
-	post(map[string]any{"clear": []string{"os_guess"}}, 400)
+	post(map[string]any{"clear": []string{"notes"}}, 400)
 	post(map[string]any{"clear": []string{"model"}, "model": "ES-1"}, 400)
 }
 

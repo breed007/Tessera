@@ -35,7 +35,7 @@ type annotateRequest struct {
 	// conflict resolution, so the reconciler's own winner shows again.
 	// Recording an empty value does not do that: an empty kind is dropped
 	// and the older correction stays, and an empty model wins as "unknown".
-	Clear []string `json:"clear,omitempty"` // display_name | device_class | model
+	Clear []string `json:"clear,omitempty"` // display_name | device_class | model | os_guess
 }
 
 // clearable maps each claim an operator can hand back to the attributes their
@@ -45,31 +45,47 @@ var clearable = map[string][]observation.Attribute{
 	"display_name": {observation.AttrDisplayName, observation.AttrHostname},
 	"device_class": {observation.AttrDeviceClass},
 	"model":        {observation.AttrModel},
+	"os_guess":     {observation.AttrOSGuess},
 }
 
-// clearManual retracts the operator's own observations of attrs on the
-// device's subjects (its key and its hardware addresses) and any recorded
-// resolution, returning how many log rows were removed.
+// clearManual retracts the operator's own observations of attrs among the
+// rows the reconciler folds into the device (hostObservations: its key, its
+// hardware addresses, its addresses, a former identifier and the hosts merged
+// into it) and any resolution recorded under one of its keys, returning how
+// many log rows were removed.
 func (s *Server) clearManual(ctx context.Context, stableID string, attrs []observation.Attribute) (int64, error) {
-	subjects := []string{stableID, stableIDValue(stableID)}
-	if snap, err := s.entitiesAll(ctx); err == nil {
-		if h, ok := findHost(snap, stableID); ok {
-			for _, i := range snap.Interfaces {
-				if i.HostID == h.ID {
-					subjects = append(subjects, i.MAC)
-				}
+	keys := []string{stableID}
+	var obs []observation.Observation
+	snap, err := s.entitiesAll(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if h, ok := findHost(snap, stableID); ok {
+		var merged []string
+		if obs, merged, err = s.hostObservations(ctx, snap, h); err != nil {
+			return 0, err
+		}
+		keys = append(keys, merged...)
+		for _, i := range snap.Interfaces {
+			if i.HostID == h.ID {
+				keys = append(keys, "mac:"+i.MAC)
 			}
 		}
-	}
-	obs, err := s.store.ForSubjects(ctx, dedupe(subjects))
-	if err != nil {
+		for _, a := range snap.Addresses {
+			if a.HostID != nil && *a.HostID == h.ID {
+				keys = append(keys, "ip:"+a.IP)
+			}
+		}
+	} else if obs, err = s.store.ForSubjects(ctx, []string{stableID, stableIDValue(stableID)}); err != nil {
 		return 0, err
 	}
 	want := map[observation.Attribute]bool{}
 	for _, a := range attrs {
 		want[a] = true
-		if err := s.store.DeleteResolution(ctx, stableID, string(a)); err != nil {
-			return 0, err
+		for _, k := range dedupe(keys) {
+			if err := s.store.DeleteResolution(ctx, k, string(a)); err != nil {
+				return 0, err
+			}
 		}
 	}
 	var removed int64
@@ -116,7 +132,7 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	set := map[string]bool{"display_name": req.DisplayName != nil, "device_class": req.DeviceClass != nil, "model": req.Model != nil}
 	for _, c := range req.Clear {
 		if _, ok := clearable[c]; !ok {
-			writeErr(w, http.StatusBadRequest, fmt.Sprintf("clear: %q is not one of display_name, device_class, model", c))
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("clear: %q is not one of display_name, device_class, model, os_guess", c))
 			return
 		}
 		if set[c] {
@@ -150,8 +166,14 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		}
 		wrote = true
 	}
-	for _, c := range dedupe(append([]string(nil), req.Clear...)) {
-		if _, err := s.clearManual(ctx, req.StableID, clearable[c]); err != nil {
+	// cleared is how many of the operator's rows a clear removed. Zero means
+	// there was nothing of theirs to hand back, and the caller should say so.
+	var cleared int64
+	clearedNames := dedupe(append([]string(nil), req.Clear...))
+	for _, c := range clearedNames {
+		n, err := s.clearManual(ctx, req.StableID, clearable[c])
+		cleared += n
+		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -212,9 +234,19 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.auditf(ctx, who, "host.annotate", "%s", req.StableID)
+	if len(clearedNames) > 0 {
+		// Clearing deletes log rows (ARCHITECTURE.md §3.1), so the audit names
+		// what was handed back and how many rows went, without the values.
+		s.auditf(ctx, who, "host.annotate", "%s cleared %s (%d rows deleted)", req.StableID, strings.Join(clearedNames, ","), cleared)
+	} else {
+		s.auditf(ctx, who, "host.annotate", "%s", req.StableID)
+	}
 	s.reconcileNow(ctx)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "stable_id": req.StableID})
+	resp := map[string]any{"status": "ok", "stable_id": req.StableID}
+	if len(clearedNames) > 0 {
+		resp["cleared"] = cleared
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // reserveRequest is the body of POST /api/address/reserve.

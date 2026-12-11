@@ -69,8 +69,15 @@ One immutable assertion, in one shape, from every source:
 | `confidence` | 0–100, this source's confidence in **this specific assertion** |
 | `observed_at` | when the signal was seen, not when it was written |
 
-Append-only. Observations are never updated or deleted in place; a changed fact
-is a new observation, and disagreement is preserved rather than overwritten.
+Append-only. Observations are never updated in place; a changed fact is a new
+observation, and disagreement is preserved rather than overwritten. Rows leave
+the log in three ways only: compaction removes repeated sightings (§9),
+forgetting a device removes its rows, and an operator who clears a claim in
+the device ledger (`clear` on the annotate call) removes their own `manual`
+rows for it from every subject the reconciler folds into that device, so the
+sources' answer shows again. An operator's forget or clear writes an audit row
+with the number of rows removed; a clear's row names the claims, not the
+values.
 
 ### 3.2 The entity layer
 

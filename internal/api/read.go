@@ -157,15 +157,10 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail := HostDetail{Host: host}
-	subjects := []string{host.StableID}
-	if v := stableIDValue(host.StableID); v != "" {
-		subjects = append(subjects, v)
-	}
 	vendor := ""
 	for _, i := range snap.Interfaces {
 		if i.HostID == host.ID {
 			detail.Interfaces = append(detail.Interfaces, i)
-			subjects = append(subjects, i.MAC)
 			if vendor == "" {
 				vendor = i.OUIVendor
 			}
@@ -175,7 +170,6 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	for _, a := range snap.Addresses {
 		if a.HostID != nil && *a.HostID == host.ID {
 			detail.Addresses = append(detail.Addresses, a)
-			subjects = append(subjects, a.IP)
 		}
 	}
 	// Most-current first, so the detail header's primary IP is the address the
@@ -191,7 +185,18 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 			detail.Topology = append(detail.Topology, tp)
 		}
 	}
-	obs, _ := s.store.ForSubjects(r.Context(), dedupe(subjects))
+	obs, mergedFrom, _ := s.hostObservations(r.Context(), snap, host)
+	if !canSeeHidden(r) {
+		// A host now on a hidden device's last-known address would otherwise
+		// carry that device's rows into the raw record and the claims
+		// (2.0 B1): a viewer reads neither.
+		hidden, err := s.hiddenSubjects(r)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		obs = withoutSubjects(obs, hidden)
+	}
 	for _, o := range obs {
 		detail.Observations = append(detail.Observations, ObservationView{
 			ID: o.ID, ObservedAt: o.ObservedAt, Source: string(o.Source), Subject: o.Subject,
@@ -202,19 +207,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	if evs, err := s.store.AvailabilityForHost(r.Context(), host.StableID); err == nil {
 		detail.Availability = buildAvailability(evs, time.Now().UTC())
 	}
-	if ms, err := s.store.ListMerges(r.Context()); err == nil {
-		// The identifiers the reconciler resolves to this host now, not every
-		// identifier ever seen on its addresses: an address that changed hands
-		// carries the previous device's identifiers, and a shared identifier
-		// names no device at all (2.0 B1).
-		former := map[string]bool{}
-		for _, id := range host.DeviceIDs {
-			if id != host.StableID {
-				former[id] = true
-			}
-		}
-		detail.MergedFrom = mergedInto(ms, host.StableID, former)
-	}
+	detail.MergedFrom = mergedFrom
 	detail.SecHigh, detail.SecFindings, detail.OpenConflicts = s.hostIssues(r.Context(), host, detail.Services, snap)
 	detail.Family = string(deviceclass.FamilyOf(host.DeviceClass))
 	detail.Claims = buildClaims(host, detail.Interfaces, detail.Addresses, obs, s.openConflicts(r.Context(), snap))
@@ -592,6 +585,20 @@ func (s *Server) withIcons(rows []HostRow) []HostRow {
 	return rows
 }
 
+// withoutSubjects drops the observations about any subject in drop.
+func withoutSubjects(obs []observation.Observation, drop map[string]bool) []observation.Observation {
+	if len(drop) == 0 {
+		return obs
+	}
+	kept := obs[:0]
+	for _, o := range obs {
+		if !drop[o.Subject] {
+			kept = append(kept, o)
+		}
+	}
+	return kept
+}
+
 // setKeys returns the members of a set, sorted.
 func setKeys(set map[string]bool) []string {
 	out := make([]string, 0, len(set))
@@ -600,6 +607,94 @@ func setKeys(set map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// hostObservations loads the log rows the reconciler folds into host, newest
+// first, and the keys merged into it. They are the rows on its key, its
+// hardware addresses and its addresses, plus the annotations recorded against
+// a host key it no longer carries: an identifier it published before it gained
+// a MAC, or an identifier-keyed host merged into it. The device ledger reads
+// these rows, and clearing a claim removes the operator's among them, so what
+// the ledger shows as set by the operator is what a clear takes back.
+func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, host entity.Host) ([]observation.Observation, []string, error) {
+	subjects := []string{host.StableID, stableIDValue(host.StableID)}
+	for _, i := range snap.Interfaces {
+		if i.HostID == host.ID {
+			subjects = append(subjects, i.MAC)
+		}
+	}
+	for _, a := range snap.Addresses {
+		if a.HostID != nil && *a.HostID == host.ID {
+			subjects = append(subjects, a.IP)
+		}
+	}
+	subjects = dedupe(subjects)
+	obs, err := s.store.ForSubjects(ctx, subjects)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The identifiers the reconciler resolves to this host now, not every
+	// identifier ever seen on its addresses: an address that changed hands
+	// carries the previous device's identifiers, and a shared identifier
+	// names no device at all (2.0 B1).
+	former := map[string]bool{}
+	for _, id := range host.DeviceIDs {
+		if id != host.StableID {
+			former[id] = true
+		}
+	}
+	ms, err := s.store.ListMerges(ctx)
+	if err != nil {
+		return obs, nil, err
+	}
+	merged := mergedInto(ms, host.StableID, former)
+	// The ip: and mac: keys of a merged host already fold in through the
+	// addresses above; only an identifier key needs its own lookup.
+	have := map[string]bool{}
+	for _, k := range subjects {
+		have[k] = true
+	}
+	var keys []string
+	for k := range former {
+		keys = append(keys, k)
+	}
+	for _, k := range merged {
+		if observation.IsDeviceIDKey(k) {
+			if id, err := observation.NormalizeDeviceID(k); err == nil {
+				keys = append(keys, id)
+			}
+		}
+	}
+	var extra []string
+	for _, k := range dedupe(keys) {
+		if !have[k] {
+			extra = append(extra, k)
+		}
+	}
+	if len(extra) == 0 {
+		return obs, merged, nil
+	}
+	more, err := s.store.ForSubjects(ctx, extra)
+	if err != nil {
+		return obs, merged, err
+	}
+	added := false
+	for _, o := range more {
+		// Only annotations are recorded against a host key.
+		if o.SubjectType == observation.SubjectHost {
+			obs = append(obs, o)
+			added = true
+		}
+	}
+	if added {
+		sort.SliceStable(obs, func(i, j int) bool {
+			if !obs[i].ObservedAt.Equal(obs[j].ObservedAt) {
+				return obs[i].ObservedAt.After(obs[j].ObservedAt)
+			}
+			return obs[i].ID > obs[j].ID
+		})
+	}
+	return obs, merged, nil
 }
 
 func findHost(snap entity.Snapshot, id string) (entity.Host, bool) {

@@ -421,8 +421,23 @@
     return Object.keys(body).length ? body : null;
   }
 
+  // clearResult is what to tell the operator after a correction was saved.
+  // res.cleared counts the rows of theirs a clear removed; when it is zero
+  // nothing was handed back (the value came from the sources all along), and
+  // saying "handed back" would be false.
+  function clearResult(body, res, done) {
+    if (!body || !body.clear) return done;
+    const removed = Number(res && res.cleared) > 0;
+    const onlyClear = Object.keys(body).length === 1;
+    if (onlyClear) {
+      return removed ? "Handed back to the sources"
+        : "Nothing to hand back: you had not set it, so the sources' answer stays";
+    }
+    return removed ? done : `${done}. Nothing to hand back for the emptied field: you had not set it`;
+  }
+
   root.TesseraLedger = {
-    correction,
+    correction, clearResult,
     SOURCE_LABELS, sourceLabel, sourcePhrase, CLAIM_LABEL, fmtDay, join,
     whyLine, otherAnswers, conflicts, conflictSentence, conflictTitle, claimValue,
     identified, title, render, historyList, confLabel,

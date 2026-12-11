@@ -279,8 +279,13 @@ explained in one line each.
 - **Correct a claim and Rename** send only the fields the operator changed.
   Emptying a field hands it back: the operator's own answers for it on this
   device, including a settled disagreement, are retracted (`clear` on the
-  annotate call), and the sources' winner shows again. Recording an empty
-  value instead would pin "unknown" over every source.
+  annotate call), and the sources' winner shows again. That covers answers
+  recorded while the device had another key: an address it was known by, an
+  identifier it published before it had a MAC, or a host merged into it. The
+  reply counts the rows removed; with none, the ledger says there was nothing
+  to hand back instead of claiming it did. A settled OS disagreement can be
+  cleared the same way (`os_guess`). Recording an empty value instead would
+  pin "unknown" over every source.
 - **Disagreements** are a sentence each ("According to the controller, its
   model is ..."), disagreements about what the device is first. An operator
   can settle one in place by keeping either answer; a settled one leaves the

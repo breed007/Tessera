@@ -1,12 +1,15 @@
 package api
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // sqliteMagic is the 16-byte header every SQLite database file starts with.
@@ -102,6 +105,20 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "not a SQLite database file")
 		return
 	}
+	// Refuse a file this build cannot take over now, while the operator is
+	// looking, rather than at the restart where only the log would say so.
+	// The start checks again before swapping (app.validateRestore).
+	switch err := sqlite.CheckRestore(r.Context(), tmp); {
+	case errors.Is(err, sqlite.ErrNewerSchema):
+		writeErr(w, http.StatusBadRequest, "this backup was made by a newer version of Tessera; restore it with that version or a later one. Nothing was changed")
+		cleanSidecars(tmp)
+		return
+	case err != nil:
+		writeErr(w, http.StatusBadRequest, "this file is not a Tessera backup. Nothing was changed")
+		cleanSidecars(tmp)
+		return
+	}
+	cleanSidecars(tmp)
 	if err := os.Rename(tmp, s.dsn+".restore"); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -111,6 +128,12 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	if s.onRestart != nil {
 		go s.onRestart()
 	}
+}
+
+// cleanSidecars removes the WAL files opening a database may leave beside it.
+func cleanSidecars(path string) {
+	_ = os.Remove(path + "-wal")
+	_ = os.Remove(path + "-shm")
 }
 
 // hasSQLiteHeader reports whether the file starts with the SQLite magic.

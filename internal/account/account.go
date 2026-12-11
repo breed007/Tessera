@@ -63,10 +63,10 @@ type Store interface {
 	UserPreferences(ctx context.Context, userID int64) (Preferences, bool, error)
 	SetUserPreferences(ctx context.Context, userID int64, p Preferences) error
 
-	CreateSession(ctx context.Context, token, username string, role Role, expires time.Time) error
-	Session(ctx context.Context, token string) (username string, role Role, ok bool, err error)
+	CreateSession(ctx context.Context, token string, userID int64, username string, role Role, expires time.Time) error
+	Session(ctx context.Context, token string) (userID int64, ok bool, err error)
 	DeleteSession(ctx context.Context, token string) error
-	DeleteSessionsForUser(ctx context.Context, username string) error
+	DeleteSessionsForUser(ctx context.Context, userID int64, keep string) error
 	PruneSessions(ctx context.Context, now time.Time) error
 
 	Audit(ctx context.Context, username, action, detail string) error
@@ -90,6 +90,8 @@ type APIToken struct {
 	CreatedAt  time.Time `json:"created_at"`
 	CreatedBy  string    `json:"created_by,omitempty"`
 	LastUsedAt time.Time `json:"last_used_at"`
+	// ExpiresAt is when the token stops working; nil means never (2.0 U7).
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // AuditEntry is one recorded action in the audit trail.
@@ -104,6 +106,7 @@ var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrLastAdmin          = errors.New("cannot remove the last admin")
 	ErrUserExists         = errors.New("username already exists")
+	ErrNoSession          = errors.New("not a user session")
 )
 
 // Manager is the account service.
@@ -181,7 +184,7 @@ func (m *Manager) Login(ctx context.Context, username, password string) (string,
 		return "", User{}, ErrInvalidCredentials
 	}
 	token := randomToken()
-	if err := m.store.CreateSession(ctx, token, u.Username, u.Role, m.now().Add(m.sessionTTL)); err != nil {
+	if err := m.store.CreateSession(ctx, token, u.ID, u.Username, u.Role, m.now().Add(m.sessionTTL)); err != nil {
 		return "", User{}, err
 	}
 	return token, u, nil
@@ -197,13 +200,15 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 	if token == "" {
 		return "", "", false
 	}
-	user, _, ok, err := m.store.Session(ctx, token)
+	id, ok, err := m.store.Session(ctx, token)
 	if err != nil || !ok {
 		return "", "", false
 	}
-	u, found, err := m.store.UserByName(ctx, user)
+	// By id, not name: a renamed account keeps its sessions, and an account
+	// created later under an old name gets none of them.
+	u, found, err := m.store.UserByID(ctx, id)
 	if err != nil || !found {
-		// Account deleted (or renamed) — the session dies with it.
+		// Account deleted — the session dies with it.
 		_ = m.store.DeleteSession(ctx, token)
 		return "", "", false
 	}
@@ -212,6 +217,19 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 
 func (m *Manager) Logout(ctx context.Context, token string) error {
 	return m.store.DeleteSession(ctx, token)
+}
+
+// LogoutOthers ends every session of the signed-in account except this one
+// ("Sign out everywhere else").
+func (m *Manager) LogoutOthers(ctx context.Context, token string) error {
+	id, ok, err := m.store.Session(ctx, token)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoSession
+	}
+	return m.store.DeleteSessionsForUser(ctx, id, token)
 }
 
 // CreateUser adds a user (admin action).
@@ -270,7 +288,7 @@ func (m *Manager) UpdateUser(ctx context.Context, actor string, id int64, userna
 	}
 	// Log the user out everywhere: a role change (or password reset) must take
 	// effect now, not whenever their current session happens to expire.
-	_ = m.store.DeleteSessionsForUser(ctx, u.Username)
+	_ = m.store.DeleteSessionsForUser(ctx, u.ID, "")
 	_ = m.store.Audit(ctx, actor, "user.update", username)
 	return nil
 }
@@ -288,13 +306,15 @@ func (m *Manager) DeleteUser(ctx context.Context, actor string, id int64) error 
 	if err := m.store.DeleteUser(ctx, id); err != nil {
 		return err
 	}
-	_ = m.store.DeleteSessionsForUser(ctx, u.Username)
+	_ = m.store.DeleteSessionsForUser(ctx, u.ID, "")
 	_ = m.store.Audit(ctx, actor, "user.delete", u.Username)
 	return nil
 }
 
-// ChangePassword updates the calling user's own password.
-func (m *Manager) ChangePassword(ctx context.Context, username, current, next string) error {
+// ChangePassword updates the calling user's own password and signs that
+// account out of every other session, so a password changed because it
+// leaked locks out whoever had it. keep is the caller's own session token.
+func (m *Manager) ChangePassword(ctx context.Context, username, keep, current, next string) error {
 	u, ok, err := m.store.UserByName(ctx, username)
 	if err != nil || !ok {
 		return errors.New("user not found")
@@ -313,6 +333,9 @@ func (m *Manager) ChangePassword(ctx context.Context, username, current, next st
 	if err := m.store.UpdateUser(ctx, u); err != nil {
 		return err
 	}
+	if err := m.store.DeleteSessionsForUser(ctx, u.ID, keep); err != nil {
+		return err
+	}
 	_ = m.store.Audit(ctx, username, "user.password", "self")
 	return nil
 }
@@ -324,9 +347,14 @@ func (m *Manager) Audit(ctx context.Context, username, action, detail string) er
 
 // CreateAPIToken generates a new token, stores its hash, and returns the
 // plaintext ONCE (never recoverable afterward). Format: "tsk_" + 32 random bytes.
-func (m *Manager) CreateAPIToken(ctx context.Context, name string, role Role, createdBy string) (plaintext string, t APIToken, err error) {
+//
+// expires, when not nil, is the moment the token stops working.
+func (m *Manager) CreateAPIToken(ctx context.Context, name string, role Role, createdBy string, expires *time.Time) (plaintext string, t APIToken, err error) {
 	if !ValidRole(role) {
 		return "", APIToken{}, fmt.Errorf("invalid role")
+	}
+	if expires != nil && !expires.After(m.now()) {
+		return "", APIToken{}, errors.New("a token's expiry must be in the future")
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -334,6 +362,10 @@ func (m *Manager) CreateAPIToken(ctx context.Context, name string, role Role, cr
 	}
 	plaintext = "tsk_" + hex.EncodeToString(buf)
 	t = APIToken{Name: name, Role: role, Hash: hashToken(plaintext), CreatedAt: m.now().UTC(), CreatedBy: createdBy}
+	if expires != nil {
+		e := expires.UTC()
+		t.ExpiresAt = &e
+	}
 	id, err := m.store.CreateAPIToken(ctx, t)
 	if err != nil {
 		return "", APIToken{}, err
@@ -365,6 +397,11 @@ func (m *Manager) VerifyAPIToken(ctx context.Context, presented string) (name st
 	}
 	t, found, err := m.store.LookupAPIToken(ctx, hashToken(presented))
 	if err != nil || !found {
+		return "", "", false
+	}
+	// An expired token is refused like an unknown one. It stays listed so
+	// the administrator can see it ended and revoke it.
+	if t.ExpiresAt != nil && !m.now().Before(*t.ExpiresAt) {
 		return "", "", false
 	}
 	if m.now().Sub(t.LastUsedAt) > time.Minute {

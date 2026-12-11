@@ -70,6 +70,7 @@ async function showAuth() {
   $("setup-form").classList.toggle("hidden", !st.first_run);
   $("login-form").classList.toggle("hidden", st.first_run);
   $("su-token-row").classList.toggle("hidden", !st.token_required);
+  $("su-token-hint").innerHTML = window.TesseraSettings.SETUP_TOKEN_HINT;
   (st.first_run ? (st.token_required ? $("su-token") : $("su-user")) : $("login-user")).focus();
 }
 function showLogin() { showAuth(); }
@@ -87,17 +88,32 @@ $("login-form").onsubmit = async (e) => {
   } catch { $("login-error").textContent = "Invalid username or password"; }
 };
 
+// First-run setup (U7): the one-time token when the install asks for one,
+// then the first administrator. Each refusal says what to do next.
 $("setup-form").onsubmit = async (e) => {
   e.preventDefault();
-  $("setup-error").textContent = "";
+  const err = $("setup-error");
+  err.textContent = "";
+  const needToken = !$("su-token-row").classList.contains("hidden");
+  const token = $("su-token").value.trim(), user = $("su-user").value.trim(), pass = $("su-pass").value;
+  const stop = (msg, id) => { err.textContent = msg; $(id).focus(); };
+  if (needToken && !token) return stop("Enter the setup token from the server.", "su-token");
+  if (!user) return stop("Enter a user name for the administrator.", "su-user");
+  if (pass.length < 8) return stop("The password needs at least 8 characters.", "su-pass");
+  if (pass !== $("su-pass2").value) return stop("The two passwords differ. Type it the same way twice.", "su-pass2");
+  let r;
   try {
-    const r = await fetch("/api/setup", {
+    r = await fetch("/api/setup", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: $("su-token").value.trim(), username: $("su-user").value.trim(), password: $("su-pass").value }),
+      body: JSON.stringify({ token, username: user, password: pass }),
     });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "setup failed");
-    location.reload();
-  } catch (err) { $("setup-error").textContent = err.message; }
+  } catch { return stop("Tessera did not answer. Check that the service is running, then try again.", "su-user"); }
+  if (r.status === 401) return stop("That setup token is not the one this server printed. Copy it again from the log or the setup-token file; it changes each time the service restarts before setup.", "su-token");
+  if (r.status === 410) { location.reload(); return; } // someone finished setup already: sign in
+  if (!r.ok) return stop(`Not set up: ${(await r.json().catch(() => ({}))).error || r.statusText}.`, "su-user");
+  // Signed in as the new administrator: the guided start comes next.
+  location.hash = "#welcome";
+  location.reload();
 };
 
 function renderUserbar() {
@@ -1650,464 +1666,594 @@ async function openHost(id) {
   openPanel("detail");
 }
 
-// ── settings ─────────────────────────────────────────────────────────────────
+// ── settings, users, API tokens, backup (design §7, U7) ─────────────────────
+// settings.js holds the words and the HTML; this wires them to the API.
+// Every write goes through api(), which the server checks for the role and
+// the origin; the page only hides what a role cannot use.
 
-async function openSettings() {
-  const [s, users, allIcons, statuses, auditResp, tokens] = await Promise.all([
-    getJSON("/api/settings"), getJSON("/api/users"), loadIcons(true), getJSON("/api/status").catch(() => []),
-    getJSON("/api/audit").catch(() => ({ entries: [] })), getJSON("/api/tokens").catch(() => []),
-  ]);
-  const audit = auditResp.entries || [];
-  const customIcons = allIcons.filter((i) => i.source === "custom");
-  const e = s.editable, flags = s.secrets_set, canSec = s.can_store_secrets;
-  const statusByName = {};
-  for (const st of statuses || []) statusByName[st.name] = st;
-  const statusBadge = (name) => {
-    const st = statusByName[name];
-    if (!st) return "";
-    const cls = st.state === "ok" ? "ok" : st.state === "error" ? "err" : "idle";
-    const dot = st.state === "idle" ? "○" : "●";
-    const when = st.last_run && !st.last_run.startsWith("0001") ? " · " + fmtTime(st.last_run) : "";
-    const detail = (st.state === "error" ? (st.err || "error") : (st.detail || st.state)) + when;
-    return `<span class="status-badge ${cls}" title="${esc(detail)}">${dot} ${esc(st.state)}</span>`;
-  };
-  const secField = (id, label, isSet) => `
-    <div class="field"><label>${label} ${isSet ? '<span class="conf">(set — leave blank to keep)</span>' : ""}</label>
-      <input type="password" id="${id}" placeholder="${isSet ? "••••••••" : "not set"}" ${canSec ? "" : "disabled"}></div>`;
-  const txt = (id, label, val) => `<div class="field"><label>${label}</label><input type="text" id="${id}" value="${esc(val ?? "")}"></div>`;
-  const chk = (id, label, on) => `<div class="field row"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><label>${label}</label></div>`;
+const SET = window.TesseraSettings;
+const st = { s: null, section: "appearance", seq: 0 };
 
-  // Proxmox VE: up to 5 instances, each with its own URL + auth (token OR user/pass).
-  const pxInstances = e.proxmox_instances || [];
-  const pxTokFlags = flags.proxmox_tokens_set || [];
-  const pxPassFlags = flags.proxmox_passwords_set || [];
-  // Mirror app.go's index-based collector naming (unique regardless of label) so
-  // the status badge resolves and duplicate labels never collapse to one badge.
-  const pxName = (i) => (i === 0 ? "proxmox" : "proxmox:" + (i + 1));
-  const pxSlot = (i) => {
-    const inst = pxInstances[i] || {};
-    const mode = inst.auth_mode || "token";
-    const hidden = i > 0 && !inst.base_url; // slot 0 always shown; extras revealed via "Add"
-    const heading = `Instance ${i + 1}${i === 0 ? " · primary" : ""}${inst.name ? " — " + esc(inst.name) : ""}`;
-    return `<div class="px-inst" data-px="${i}" ${hidden ? 'style="display:none"' : ""}>
-      <div class="px-inst-head">${heading} ${statusBadge(pxName(i))}</div>
-      ${txt(`set-px-name-${i}`, "Label (optional)", inst.name)}
-      ${txt(`set-px-url-${i}`, "Base URL (https://proxmox.lan:8006)", inst.base_url)}
-      ${chk(`set-px-verify-${i}`, "Verify TLS", inst.verify_tls)}
-      <div class="field"><label>Authentication</label><select id="set-px-auth-${i}" class="px-auth" data-px="${i}">
-        <option value="token" ${mode === "token" ? "selected" : ""}>API token</option>
-        <option value="password" ${mode === "password" ? "selected" : ""}>Username + password</option></select></div>
-      <div class="px-tok-${i}" ${mode === "password" ? 'style="display:none"' : ""}>
-        ${secField(`set-px-token-${i}`, "API token (user@realm!tokenid=secret)", pxTokFlags[i])}</div>
-      <div class="px-pass-${i}" ${mode === "token" ? 'style="display:none"' : ""}>
-        ${txt(`set-px-user-${i}`, "Username (user@realm, e.g. root@pam)", inst.username)}
-        ${secField(`set-px-pass-${i}`, "Password", pxPassFlags[i])}</div>
-      <button class="btn" id="btn-test-px-${i}">Test</button><span class="test-result" id="tr-px-${i}"></span>
-    </div>`;
-  };
-  const pxSlots = [0, 1, 2, 3, 4].map(pxSlot).join("");
-
-  $("settings-body").innerHTML = `
-    <h2>Settings</h2>
-    ${s.restart_pending ? `<div class="restart-banner"><span>A change needs a restart to apply.</span><button class="btn" id="btn-restart">Restart now</button></div>` : ""}
-    ${s.secret_decrypt_failures ? `<div class="restart-banner warn"><span>⚠ ${s.secret_decrypt_failures} stored secret(s) could not be decrypted — usually a backup restored onto a server with a different <code>secret.key</code>. Re-enter the affected credentials, or restore <code>secret.key</code> from the original server.</span></div>` : ""}
-
-    <div class="settings-section"><h3>Server</h3>
-      ${txt("set-listen", "Listen address (host:port)", e.api_listen_addr)}
-      ${chk("set-tls", "Serve over HTTPS (self-signed)", e.tls_enabled)}
-      <p class="muted-note">Changing the bind/port needs a restart.</p>
-    </div>
-
-    <div class="settings-section"><h3>UniFi controller ${statusBadge("unifi")}</h3>
-      ${chk("set-unifi-en", "Enabled", e.unifi_enabled)}
-      ${txt("set-unifi-url", "Base URL (e.g. https://192.168.1.1)", e.unifi_base_url)}
-      <p class="muted-note">UniFi OS console (UDM/UDR/Cloud Key): keep path prefix <code>/proxy/network</code>. Software controller on :8443: blank prefix. Use a <b>local</b> admin account, not a UI.com cloud login (MFA breaks it).</p>
-      ${txt("set-unifi-prefix", "Path prefix", e.unifi_path_prefix)}
-      ${txt("set-unifi-site", "Site", e.unifi_site)}
-      ${chk("set-unifi-verify", "Verify TLS", e.unifi_verify_tls)}
-      ${secField("set-unifi-user", "Username", flags.unifi_username_set)}
-      ${secField("set-unifi-pass", "Password", flags.unifi_password_set)}
-      ${secField("set-unifi-key", "API key (alternative to user/pass)", flags.unifi_api_key_set)}
-      <button class="btn" id="btn-test-unifi">Test connection</button><span class="test-result" id="tr-unifi"></span>
-    </div>
-
-    <div class="settings-section"><h3>Proxmox VE</h3>
-      ${chk("set-px-en", "Enabled", e.proxmox_enabled)}
-      <p class="muted-note">Pulls VM/CT inventory so guests get named + classified from the hypervisor. Up to 5 clusters/nodes, each with its own auth. Read-only either way — an API token (Datacenter → API Tokens, grant <code>PVEAuditor</code> on <code>/</code>) or a username+password (<code>user@realm</code>, e.g. <code>root@pam</code>).</p>
-      ${pxSlots}
-      <button class="ghost" id="btn-px-add">+ Add Proxmox instance</button>
-    </div>
-
-    <div class="settings-section"><h3>SNMP</h3>
-      ${txt("set-snmp-comms", "Community strings (comma-separated, tried in order)", (e.snmp_communities || []).join(", "))}
-      <div class="field"><label>Test against device IP</label><input type="text" id="set-snmp-ip" placeholder="10.0.0.1"></div>
-      <button class="btn" id="btn-test-snmp">Test SNMP</button><span class="test-result" id="tr-snmp"></span>
-      <p class="muted-note">Visible by design — SNMP community strings are low-sensitivity. The active prober tries each in order; the first a device answers wins. A legacy <code>TESSERA_SNMP_COMMUNITY</code> env value still works and is merged in.</p>
-    </div>
-
-    <div class="settings-section"><h3>Fingerbank ${statusBadge("fingerbank")}</h3>
-      ${chk("set-fb-en", "Enabled (sends DHCP fingerprints to a third party)", e.fingerbank_enabled)}
-      <div class="field"><label>Mode</label><select id="set-fb-mode">
-        <option value="api" ${e.fingerbank_mode === "api" ? "selected" : ""}>api</option>
-        <option value="local_db" ${e.fingerbank_mode === "local_db" ? "selected" : ""}>local_db</option>
-        <option value="off" ${e.fingerbank_mode === "off" ? "selected" : ""}>off</option></select></div>
-      ${secField("set-fb-key", "API key", flags.fingerbank_key_set)}
-      <button class="btn" id="btn-test-fb">Test API key</button><span class="test-result" id="tr-fb"></span>
-    </div>
-
-    <div class="settings-section"><h3>Alerts</h3>
-      ${chk("set-al-en", "Enabled — notify on network changes", e.alerts_enabled)}
-      <div class="field"><label>Destination</label><select id="set-al-kind">
-        ${["webhook", "slack", "discord", "ntfy"].map((k) => `<option value="${k}" ${e.alerts_kind === k ? "selected" : ""}>${k}</option>`).join("")}
-      </select></div>
-      ${secField("set-al-url", "Webhook / ntfy URL", flags.alert_url_set)}
-      <p class="muted-note">Slack/Discord: paste the channel's incoming-webhook URL. ntfy: the topic URL (e.g. https://ntfy.sh/my-topic). webhook: any endpoint that accepts a JSON POST.</p>
-      <div class="tech-grid">
-        ${chk("set-al-new", "New device", e.alert_new_device)}
-        ${chk("set-al-off", "Device offline", e.alert_offline)}
-        ${chk("set-al-on", "Device back online", e.alert_online)}
-        ${chk("set-al-ip", "IP changed", e.alert_ip_changed)}
-        ${chk("set-al-cf", "New conflict", e.alert_conflict)}
-        ${chk("set-al-risk", "Risky service appeared", e.alert_risky_service)}
-      </div>
-      <button class="btn" id="btn-test-alert">Send test alert</button><span class="test-result" id="tr-alert"></span>
-      <p class="muted-note">Changes apply after a restart. The first run after enabling learns the current devices silently (no flood).</p>
-    </div>
-
-    <div class="settings-section"><h3>Active prober</h3>
-      ${chk("set-ap-en", "Enabled", e.active_probe_enabled)}
-      ${txt("set-ap-subnets", "Subnets (comma-separated CIDRs)", (e.active_probe_subnets || []).join(", "))}
-      ${txt("set-ap-ports", "TCP ports to scan (comma-separated)", (e.active_probe_tcp_ports || []).join(", "))}
-      ${txt("set-ap-uports", "UDP ports to scan (comma-separated)", (e.active_probe_udp_ports || []).join(", "))}
-      <p class="muted-note">Only the ports you list here are probed, and an identity probe never runs on a port the scan did not find: 445 or 3389 for the Windows release, 8006 for Proxmox VE, 62078 for the iOS family, and 7000/49152 for an Apple device's exact model and OS build. Clearing this field restores the defaults (22, 80, 443, 445, 3389, 161, 5000, 7000, 8006, 49152, 62078) — to scan no TCP ports at all, turn off <em>TCP connect scan</em> under Discovery. Leave UDP blank to skip UDP scanning. Common UDP services: 53 (DNS), 123 (NTP), 161 (SNMP), 500 (IKE), 1900 (SSDP), 5353 (mDNS).</p>
-      ${txt("set-ap-iface", "Egress interface (blank = default route)", e.active_probe_interface)}
-    </div>
-
-    <div class="settings-section"><h3>DHCP lease ingestion</h3>
-      ${chk("set-dhcp-en", "Read DHCP server lease files", e.dhcp_enabled)}
-      ${txt("set-dhcp-files", "Lease file paths (comma-separated)", (e.dhcp_lease_files || []).join(", "))}
-      <p class="muted-note">dnsmasq-family lease files (dnsmasq, Pi-hole, OpenWrt) readable on this host — e.g. <code>/var/lib/misc/dnsmasq.leases</code> or <code>/etc/pihole/dhcp.leases</code>. Leases sharpen IP↔MAC↔hostname and mark addresses reserved vs dynamic. UniFi reservations are ingested automatically by the UniFi poller. Applies after a restart.</p>
-    </div>
-
-    <div class="settings-section"><h3>DNS records ${statusBadge("dns")}</h3>
-      ${chk("set-dns-en", "Ingest authoritative name↔IP records", e.dns_enabled)}
-      <p class="muted-note">Names devices from your local DNS. Two source kinds — files and/or one DNS-server API. DNS names help name devices; if they disagree with UniFi/rDNS, add a "prefer dns for hostname" rule in Conflicts.</p>
-      ${txt("set-dns-files", "Local DNS file paths (comma-separated)", (e.dns_hosts_files || []).join(", "))}
-      <p class="muted-note">Hosts-format or Unbound files readable on this host — Pi-hole <code>/etc/pihole/custom.list</code>, dnsmasq addn-hosts, Unbound <code>local-data</code> configs, <code>/etc/hosts</code>. Covers dnsmasq, Unbound, and Pi-hole with no API.</p>
-      <div class="field"><label>DNS server API (optional)</label><select id="set-dns-type">
-        <option value="" ${!e.dns_server_type ? "selected" : ""}>— none (files only) —</option>
-        <option value="adguard" ${e.dns_server_type === "adguard" ? "selected" : ""}>AdGuard Home</option>
-        <option value="pihole" ${e.dns_server_type === "pihole" ? "selected" : ""}>Pi-hole (v6)</option>
-        <option value="technitium" ${e.dns_server_type === "technitium" ? "selected" : ""}>Technitium</option></select></div>
-      ${txt("set-dns-url", "Server URL", e.dns_server_url)}
-      ${txt("set-dns-user", "AdGuard user (AdGuard only)", e.dns_server_user)}
-      ${secField("set-dns-token", "Password / API token", flags.dns_server_token_set)}
-      <p class="muted-note">AdGuard: base URL + admin user/password (pulls DNS rewrites). Pi-hole v6: URL + app password (Settings → Web interface / API → app password). Technitium: URL (e.g. <code>http://dns.lan:5380</code>) + API token (pulls zone A/AAAA records).</p>
-      <button class="btn" id="btn-test-dns">Test server</button><span class="test-result" id="tr-dns"></span>
-    </div>
-
-    <div class="settings-section"><h3>Discovery &amp; scanning techniques</h3>
-      <p class="muted-note">Every technique is on by default — uncheck any you don't want. Passive techniques run only when the sensor is enabled; active techniques only when the active prober is. All scanning is read-only toward the network.</p>
-      <h4 class="sub">Passive (capture)</h4>
-      <div class="tech-grid">
-        ${chk("disc-p-arp", "ARP / NDP <span class='th'>L2 bindings</span>", e.disc_passive_arp)}
-        ${chk("disc-p-dhcp", "DHCP <span class='th'>hostnames, fingerprints</span>", e.disc_passive_dhcp)}
-        ${chk("disc-p-mdns", "mDNS / Bonjour <span class='th'>names, services</span>", e.disc_passive_mdns)}
-        ${chk("disc-p-ssdp", "SSDP / UPnP <span class='th'>device class, OS</span>", e.disc_passive_ssdp)}
-        ${chk("disc-p-nb", "NetBIOS <span class='th'>Windows names</span>", e.disc_passive_netbios)}
-      </div>
-      <h4 class="sub">Active (prober)</h4>
-      <div class="tech-grid">
-        ${chk("disc-a-icmp", "ICMP echo <span class='th'>liveness</span>", e.disc_active_icmp)}
-        ${chk("disc-a-tcp", "TCP connect scan <span class='th'>listed TCP ports</span>", e.disc_active_tcp)}
-        ${chk("disc-a-udp", "UDP service scan <span class='th'>listed UDP ports</span>", e.disc_active_udp)}
-        ${chk("disc-a-ban", "Service banners <span class='th'>on open ports</span>", e.disc_active_banners)}
-        ${chk("disc-a-rdns", "Reverse DNS <span class='th'>PTR names</span>", e.disc_active_reverse_dns)}
-        ${chk("disc-a-arp", "ARP-table harvest <span class='th'>MAC↔IP</span>", e.disc_active_arp_table)}
-        ${chk("disc-a-snmp", "SNMP <span class='th'>sysName/sysDescr</span>", e.disc_active_snmp)}
-        ${chk("disc-a-mdns", "mDNS query <span class='th'>Fire TV · Apple TV · Cast · Ring — service types + model</span>", e.disc_active_mdns)}
-        ${chk("disc-a-media", "Media probes <span class='th'>AirPlay :49152 · Cast :8008 — exact model · needs mDNS query on</span>", e.disc_active_media)}
-        ${chk("disc-a-ntlm", "Windows identity <span class='th'>NTLM challenge on SMB :445 / RDP :3389 — release + build · no credentials sent</span>", e.disc_active_ntlm)}
-        ${chk("disc-a-pve", "Proxmox VE <span class='th'>login page :8006 — hypervisor identity + version · unauthenticated</span>", e.disc_active_proxmox)}
-        ${chk("disc-a-esph", "ESPHome <span class='th'>/events — device name + entity set · needs mDNS query on</span>", e.disc_active_esphome)}
-        ${chk("disc-a-ident", "Identity without a MAC <span class='th'>SSH host key :22 · self-signed TLS certificate · UPnP UDN — keys routed devices · no credentials sent</span>", e.disc_active_identity !== false)}
-        ${chk("disc-a-tcpbeh", "TCP behavioral scan <span class='th'>OS / firewall fingerprint</span>", e.disc_tcp_behavioral)}
-        ${chk("disc-a-wake", "Thorough Wake <span class='th'>extra pass for sleepy devices · slower</span>", e.disc_thorough_wake)}
-      </div>
-    </div>
-
-    <div class="settings-section"><h3>Maintenance</h3>
-      ${chk("set-prune-en", "Auto-forget dormant devices", e.forget_dormant_enabled)}
-      <div class="field"><label>Forget after (days not seen on the network)</label><input type="number" id="set-prune-days" min="1" value="${e.forget_dormant_days || 30}" style="width:100px"></div>
-      <p class="muted-note">When enabled, a device not seen for this many days is automatically forgotten — its history and annotations are deleted, and it returns as a new device only if it reappears. Off by default; applies after a restart. Manual “Forget” is always available per device (card + detail page). Devices that were only ever entered by hand are never auto-pruned.</p>
-    </div>
-
-    <div class="settings-section"><h3>Backup &amp; restore</h3>
-      <p class="muted-note">A backup is a full snapshot of the database — inventory, settings, users, and history. Secrets stay encrypted with this server's key, so restore to the same server (or copy <code>secret.key</code> from the data dir too).</p>
-      <div class="field row">
-        <a class="btn" href="/api/backup" download>⤓ Download backup</a>
-      </div>
-      <div class="field row" style="margin-top:10px">
-        <input type="file" id="restore-file" accept=".db,.sqlite,application/octet-stream" style="flex:1">
-        <button class="btn danger" id="btn-restore">Restore…</button>
-      </div>
-      <p class="muted-note">Restoring replaces ALL current data and restarts the server. The replaced database is kept as <code>&lt;db&gt;.prev</code> for one generation.</p>
-    </div>
-
-    <div class="settings-section" id="settings-exclusions"><h3>Exclusions</h3>
-      <p class="muted-note">Exclusions and suggested decoy exclusions are managed on their own screen, which operators can use too. <a href="#exclusions">Open exclusions</a></p>
-    </div>
-
-    <div class="settings-section"><h3>API tokens</h3>
-      <p class="muted-note">Named tokens for API consumers (dashboards, documentation generators, inventory sync jobs, scripts). Send as <code>Authorization: Bearer &lt;token&gt;</code> or <code>X-API-Token</code>. Viewer = read-only (recommended). Pin the stable <code>/api/v1</code> base for integrations; the contract is at <a href="/api/openapi.json" target="_blank">/api/openapi.json</a>. Poll <code>/api/v1/events?since=&lt;cursor&gt;</code> to sync just what changed.</p>
-      <div id="token-new"></div>
-      <div id="token-list">${(tokens || []).map(tokenRow).join("") || `<p class="muted-note">No tokens yet.</p>`}</div>
-      <div class="field row" style="margin-top:10px">
-        <input type="text" id="tok-name" placeholder="token name (e.g. grafana)" style="flex:1">
-        <select id="tok-role"><option value="viewer">viewer (read-only — reporting)</option><option value="operator">operator (curate inventory)</option><option value="admin">admin</option></select>
-        <button class="btn" id="btn-add-token">Create token</button>
-      </div>
-    </div>
-
-    <div class="settings-section"><h3>Audit log</h3>
-      ${audit.length ? `<table class="obs"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead>
-        <tbody>${audit.map((a) => `<tr><td>${fmtTime(a.at)}</td><td>${esc(a.username)}</td><td class="mono">${esc(a.action)}</td><td>${esc(a.detail || "")}</td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted-note">No audit entries yet. Settings changes, user management, and restores are recorded here.</p>`}
-    </div>
-
-    <div class="settings-section"><h3>Users</h3>
-      <p class="muted-note"><b>admin</b> — everything, including this Settings page (which holds your UniFi/Proxmox/DNS credentials), users, API tokens, backup &amp; restore. <b>operator</b> — curates the inventory (rename, tag, merge, resolve conflicts, accept findings, manage exclusions, rescan, forget a device) but never sees Settings or credentials. <b>viewer</b> — read-only, for dashboards and reporting tokens. Bulk Forget is admin-only.</p>
-      <div id="user-list">${users.map(userRow).join("")}</div>
-      <div class="field row" style="margin-top:10px">
-        <input type="text" id="nu-name" placeholder="username" style="flex:1">
-        <input type="password" id="nu-pass" placeholder="password (8+)" style="flex:1">
-        <select id="nu-role"><option value="viewer">viewer (read-only)</option><option value="operator">operator (no settings/credentials)</option><option value="admin">admin</option></select>
-        <button class="btn" id="btn-add-user">Add</button>
-      </div>
-    </div>
-
-    <div class="settings-section"><h3>Device icons</h3>
-      <p class="muted-note">${allIcons.length} icons available (${customIcons.length} custom). Icons auto-assign by vendor/OS/type; override per device on its detail page.</p>
-      <div class="icon-grid">${allIcons.map((i) => `<div class="icon-cell" title="${esc(i.id)} (${i.source})"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span>${i.source === "custom" ? `<button class="icon-del" data-icon="${esc(i.id)}">×</button>` : ""}<span class="lbl">${esc(i.id)}</span></div>`).join("")}</div>
-      <div class="field row" style="margin-top:10px">
-        <input type="text" id="ic-id" placeholder="icon id (e.g. plex)" style="width:160px">
-        <input type="text" id="ic-svg" placeholder="paste SVG markup" style="flex:1">
-        <button class="btn" id="btn-add-icon">Add icon</button>
-      </div>
-      <p class="muted-note">SVGs using <code>currentColor</code> match the theme. Sources: simpleicons.org (CC0), tabler.io (MIT).</p>
-    </div>
-
-    <div class="settings-section"><h3>Change my password</h3>
-      ${secFieldless("pw-cur", "Current password")}${secFieldless("pw-new", "New password (8+)")}
-      <button class="btn" id="btn-change-pw">Update password</button><span class="test-result" id="tr-pw"></span>
-    </div>
-
-    <button class="primary" id="btn-save-settings">Save settings</button>`;
-
-  wireSettings(canSec);
+function setSay(msg) {
+  const live = $("page-live");
+  live.textContent = "";
+  setTimeout(() => { live.textContent = msg; }, 30);
 }
 
-function secFieldless(id, label) {
-  return `<div class="field"><label>${label}</label><input type="password" id="${id}"></div>`;
-}
-function userRow(u) {
-  return `<div class="user-row" data-id="${u.id}">
-    <span class="grow"><b>${esc(u.username)}</b> <span class="role">${esc(u.role)}</span></span>
-    <button class="btn" data-act="pw">Reset pw</button>
-    <button class="btn danger" data-act="del">Delete</button></div>`;
-}
+// errText turns a server refusal into the end of a sentence.
+const errText = (e) => String(e && e.message || e).replace(/^invalid settings: /, "").replace(/\.$/, "");
 
-function tokenRow(t) {
-  const used = t.last_used_at && !String(t.last_used_at).startsWith("0001") ? "last used " + fmtTime(t.last_used_at) : "never used";
-  return `<div class="token-row" data-id="${t.id}">
-    <span class="grow"><b>${esc(t.name)}</b> <span class="role">${esc(t.role)}</span> <span class="muted-note">· ${esc(used)}</span></span>
-    <button class="btn danger tok-revoke" data-id="${t.id}">Revoke</button></div>`;
-}
-
-function wireTokenRows() {
-  for (const b of document.querySelectorAll(".tok-revoke")) {
-    b.onclick = async () => {
-      if (!confirm("Revoke this token? Anything using it stops working immediately.")) return;
-      try { await api("DELETE", "/api/tokens/" + b.dataset.id); b.closest(".token-row").remove(); toast("Revoked"); }
-      catch (e) { toast(e.message); }
-    };
+async function openSettings(params) {
+  const isAdmin = !!(me && me.is_admin);
+  const want = SET.sectionFor(params && params.get("section"), isAdmin);
+  const fromNav = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest("#set-nav"));
+  st.section = want.id;
+  const seq = ++st.seq;
+  $("set-nav").innerHTML = SET.navHTML(want.id, isAdmin);
+  const host = $("set-body");
+  host.setAttribute("aria-busy", "true");
+  // A fresh element per visit, so a section's listeners leave with it.
+  const body = document.createElement("div");
+  try {
+    if (isAdmin) st.s = await getJSON("/api/settings");
+    if (seq !== st.seq) return;
+    host.replaceChildren(body);
+    const sec = SET.SECTIONS.find((x) => x.id === want.id);
+    const head = `<h2 id="set-h" tabindex="-1">${esc(sec.name)}</h2>` +
+      (want.refused ? `<p class="set-note">${esc(want.refused)} is open to administrators only.</p>` : "");
+    await SECTION_RENDER[want.id](body, head, params || new URLSearchParams());
+    // Moving between sections from the list takes focus to the new heading.
+    if (fromNav && $("set-h")) $("set-h").focus();
+  } catch (e) {
+    if (seq !== st.seq) return;
+    host.innerHTML = `<p class="set-error">Could not load this section: ${esc(errText(e))}. Reload the page to try again.</p>`;
+  } finally {
+    if (seq === st.seq) host.removeAttribute("aria-busy");
   }
+  renderRestartBanner();
 }
 
-function val(id) { return $(id).value.trim(); }
-function checked(id) { return $(id).checked; }
-function secInput(id) { const v = $(id).value; return v ? v : undefined; }
+function renderRestartBanner() {
+  const pending = !!(me && me.is_admin && st.s && st.s.restart_pending);
+  $("set-banner").innerHTML = SET.restartBannerHTML(pending) +
+    (me && me.is_admin && st.s && st.s.secret_decrypt_failures
+      ? `<div class="set-banner"><p>${esc(plural(st.s.secret_decrypt_failures, "stored credential", "stored credentials"))} could not be decrypted, usually because a backup was restored onto a server with a different secret.key. Enter them again under Sources and Notifications, or put the original secret.key back.</p></div>` : "");
+  const b = $("banner-restart");
+  if (b) b.onclick = () => restartTessera(b);
+}
 
-function wireSettings(canSec) {
-  if ($("btn-restart")) $("btn-restart").onclick = async () => { await post("/api/restart"); toast("Restarting…"); setTimeout(() => location.reload(), 4000); };
+// restartTessera asks the server to restart, waits until it answers again,
+// and reloads the page.
+async function restartTessera(btn) {
+  if (btn) btn.disabled = true;
+  try { await post("/api/restart"); } catch (e) { setSay(`Not restarted: ${errText(e)}.`); if (btn) btn.disabled = false; return; }
+  setSay("Restarting. This page reloads when Tessera is back.");
+  if (btn) btn.textContent = "Restarting…";
+  await sleepMs(1500);
+  for (let i = 0; i < 40; i++) {
+    try { const r = await fetch("/api/version", { cache: "no-store" }); if (r.ok) break; } catch { /* still down */ }
+    await sleepMs(1000);
+  }
+  location.reload();
+}
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  if ($("btn-restore")) $("btn-restore").onclick = async () => {
-    const f = $("restore-file").files[0];
-    if (!f) { toast("Choose a backup file first"); return; }
-    if (!confirm("Restore the database from this file?\n\nThis REPLACES all current data and restarts the server. The current database is kept as <db>.prev for one generation.")) return;
-    try {
-      const res = await fetch("/api/restore", { method: "POST", body: f, credentials: "same-origin" });
-      if (!res.ok) { let m = res.statusText; try { m = (await res.json()).error || m; } catch {} throw new Error(m); }
-      toast("Restore staged — server restarting…");
-      setTimeout(() => location.reload(), 5000);
-    } catch (e) { toast(e.message); }
-  };
+// saveSettings sends the whole editable document with this section's
+// changes on top, as the API expects. A newly added wide scan range takes a
+// second yes, as a wide exclusion does.
+async function saveSettings(patch, secrets, errEl, said) {
+  errEl.textContent = "";
+  const body = { editable: { ...st.s.editable, ...patch }, secrets: secrets || {} };
+  try { await api("PUT", "/api/settings", body); }
+  catch (e) {
+    if (!/confirm_broad/.test(e.message)) { errEl.textContent = `Not saved: ${errText(e)}.`; return false; }
+    const what = e.message.replace(/^confirm_broad: /, "").replace(/; resend with confirm_broad.*$/, "");
+    if (!confirm(`${what}. Scan all of it?`)) { errEl.textContent = "Not saved. Narrow the range, or save again and confirm it."; return false; }
+    try { await api("PUT", "/api/settings", { ...body, confirm_broad: true }); }
+    catch (e2) { errEl.textContent = `Not saved: ${errText(e2)}.`; return false; }
+  }
+  st.s = await getJSON("/api/settings");
+  renderRestartBanner();
+  setSay(said + " It takes effect when Tessera restarts.");
+  return true;
+}
 
-  $("btn-test-unifi").onclick = () => runTest("/api/test/unifi", "tr-unifi", {
-    base_url: val("set-unifi-url"), path_prefix: val("set-unifi-prefix"), site: val("set-unifi-site"),
-    verify_tls: checked("set-unifi-verify"), username: $("set-unifi-user").value, password: $("set-unifi-pass").value, api_key: $("set-unifi-key").value,
+// Secret fields: Replace reveals an input, Clear marks the stored value for
+// removal. Only those two states send anything.
+function wireSecrets(root) {
+  root.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-secret-act]");
+    if (!b) return;
+    const box = b.closest(".secret");
+    const word = box.querySelector(".secret-word");
+    const input = box.querySelector("input");
+    const newBox = box.querySelector(".secret-new");
+    const [replace, clear] = box.querySelectorAll("[data-secret-act]");
+    if (b.dataset.secretAct === "replace") {
+      const opening = box.dataset.state !== "replace";
+      box.dataset.state = opening ? "replace" : "set";
+      newBox.classList.toggle("hidden", !opening);
+      replace.textContent = opening ? "Keep the saved one" : "Replace";
+      replace.setAttribute("aria-expanded", String(opening));
+      clear.textContent = "Clear";
+      word.textContent = SET.SECRET_WORDS.set;
+      if (opening) input.focus(); else input.value = "";
+    } else {
+      const clearing = box.dataset.state !== "clear";
+      box.dataset.state = clearing ? "clear" : "set";
+      newBox.classList.add("hidden");
+      input.value = "";
+      replace.textContent = "Replace";
+      replace.setAttribute("aria-expanded", "false");
+      clear.textContent = clearing ? "Undo" : "Clear";
+      const clearWords = box.dataset.env ? SET.SECRET_WORDS.clearEnv : SET.SECRET_WORDS.clear;
+      word.textContent = clearing ? clearWords : SET.SECRET_WORDS.set;
+      setSay(clearing ? clearWords : "Kept.");
+    }
   });
-  for (let i = 0; i < 5; i++) {
-    const tb = $(`btn-test-px-${i}`);
-    if (tb) tb.onclick = () => runTest("/api/test/proxmox", `tr-px-${i}`, {
-      index: i, base_url: val(`set-px-url-${i}`), verify_tls: checked(`set-px-verify-${i}`),
-      auth_mode: val(`set-px-auth-${i}`), username: val(`set-px-user-${i}`),
-      token: $(`set-px-token-${i}`).value, password: $(`set-px-pass-${i}`).value,
+}
+
+// typedSecret is what a test should send for a secret: what was typed, or
+// nothing (the server then tests with the saved one).
+function typedSecret(root, name) {
+  const box = root.querySelector(`.secret[data-secret="${name}"]`);
+  if (!box || (box.dataset.state !== "replace" && box.dataset.state !== "unset")) return "";
+  return box.querySelector("input").value;
+}
+
+function collectSecrets(root) {
+  const out = {};
+  const px = { proxmox_tokens: [null, null, null, null, null], proxmox_passwords: [null, null, null, null, null] };
+  const any = {};
+  for (const box of root.querySelectorAll(".secret")) {
+    let v;
+    if (box.dataset.state === "clear") v = "";
+    else if (box.dataset.state === "replace" || box.dataset.state === "unset") {
+      const typed = box.querySelector("input").value;
+      if (typed) v = typed;
+    }
+    if (v === undefined) continue;
+    const m = /^(proxmox_tokens|proxmox_passwords)\.(\d)$/.exec(box.dataset.secret);
+    if (m) { px[m[1]][Number(m[2])] = v; any[m[1]] = true; } else out[box.dataset.secret] = v;
+  }
+  for (const k of Object.keys(any)) out[k] = px[k];
+  return out;
+}
+
+async function runSettingsTest(btn, path, body) {
+  const out = $(btn.id + "-result");
+  btn.disabled = true;
+  out.textContent = "Testing…";
+  try { out.textContent = SET.testSaid(await post(path, body)); }
+  catch (e) { out.textContent = `Not tested: ${errText(e)}.`; }
+  finally { btn.disabled = false; }
+}
+
+const fval = (id) => ($(id) ? $(id).value.trim() : "");
+const fchk = (id) => !!($(id) && $(id).checked);
+const flines = (id) => fval(id).split(/\n+/).map((x) => x.trim()).filter(Boolean);
+const fports = (id) => fval(id).split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 65536);
+
+// wireSave runs save() on the section form's submit, once at a time.
+function wireSave(form, save) {
+  form.onsubmit = (ev) => { ev.preventDefault(); mutate(save); };
+}
+
+const SECTION_RENDER = {
+  appearance(body, head) {
+    const A = window.TesseraAppearance;
+    body.innerHTML = head + SET.appearanceHTML(A.get());
+    body.addEventListener("change", (ev) => {
+      const fs = ev.target.closest("[data-pref]");
+      if (!fs || ev.target.type !== "radio") return;
+      A.apply({ [fs.dataset.pref]: ev.target.value });
+      savePrefs(A.get());
+      setSay(SET.prefSaid(fs.dataset.pref, ev.target.value));
     });
-    const as = $(`set-px-auth-${i}`);
-    if (as) as.onchange = () => {
-      const pw = as.value === "password";
-      const tok = document.querySelector(`.px-tok-${i}`), pass = document.querySelector(`.px-pass-${i}`);
-      if (tok) tok.style.display = pw ? "none" : "";
-      if (pass) pass.style.display = pw ? "" : "none";
-    };
-  }
-  if ($("btn-px-add")) $("btn-px-add").onclick = () => {
-    for (const slot of document.querySelectorAll(".px-inst")) {
-      if (slot.style.display === "none") { slot.style.display = ""; return; }
-    }
-    toast("Up to 5 Proxmox instances");
-  };
-  if ($("btn-test-dns")) $("btn-test-dns").onclick = () => runTest("/api/test/dns", "tr-dns", {
-    type: val("set-dns-type"), url: val("set-dns-url"), user: val("set-dns-user"), token: $("set-dns-token").value,
-  });
-  $("btn-test-snmp").onclick = () => runTest("/api/test/snmp", "tr-snmp", { ip: val("set-snmp-ip"), community: splitList(val("set-snmp-comms"))[0] || "" });
-  $("btn-test-fb").onclick = () => runTest("/api/test/fingerbank", "tr-fb", { key: $("set-fb-key").value });
-  $("btn-test-alert").onclick = () => runTest("/api/test/alert", "tr-alert", { kind: $("set-al-kind").value, url: $("set-al-url").value });
+  },
 
-  $("btn-add-user").onclick = async () => {
-    try { await post("/api/users", { username: val("nu-name"), password: $("nu-pass").value, role: $("nu-role").value }); toast("User added"); openSettings(); }
-    catch (e) { toast(e.message); }
-  };
-  for (const row of document.querySelectorAll(".user-row")) {
-    const id = row.dataset.id;
-    row.querySelector('[data-act=del]').onclick = async () => {
-      if (!confirm("Delete this user?")) return;
-      try { await api("DELETE", "/api/users/" + id); openSettings(); } catch (e) { toast(e.message); }
-    };
-    row.querySelector('[data-act=pw]').onclick = async () => {
-      const pw = prompt("New password (8+ chars):"); if (!pw) return;
-      const name = row.querySelector("b").textContent, role = row.querySelector(".role").textContent;
-      try { await api("PUT", "/api/users/" + id, { username: name, role, password: pw }); toast("Password reset"); } catch (e) { toast(e.message); }
-    };
-  }
-
-  if ($("btn-add-token")) $("btn-add-token").onclick = async () => {
-    const name = val("tok-name");
-    if (!name) { toast("Name the token first"); return; }
-    try {
-      const r = await post("/api/tokens", { name, role: $("tok-role").value });
-      $("token-new").innerHTML = `<div class="restart-banner warn"><span>New token <b>${esc(r.name)}</b> — copy it now, it won't be shown again:</span>
-        <code class="tok-secret">${esc(r.token)}</code><button class="btn" id="tok-copy">Copy</button></div>`;
-      $("tok-copy").onclick = () => { navigator.clipboard?.writeText(r.token); toast("Copied"); };
-      const list = $("token-list");
-      // re-fetch the list without wiping the just-shown secret
-      const toks = await getJSON("/api/tokens").catch(() => []);
-      list.innerHTML = (toks || []).map(tokenRow).join("") || `<p class="muted-note">No tokens yet.</p>`;
-      wireTokenRows();
-      $("tok-name").value = "";
-    } catch (e) { toast(e.message); }
-  };
-  wireTokenRows();
-
-  $("btn-add-icon").onclick = async () => {
-    try { await post("/api/icons", { id: val("ic-id"), svg: $("ic-svg").value }); toast("Icon added"); openSettings(); }
-    catch (e) { toast(e.message); }
-  };
-  for (const b of document.querySelectorAll(".icon-del")) {
-    b.onclick = async () => { try { await api("DELETE", "/api/icons/" + b.dataset.icon); openSettings(); } catch (e) { toast(e.message); } };
-  }
-
-  $("btn-change-pw").onclick = async () => {
-    try { await post("/api/me/password", { current: $("pw-cur").value, new: $("pw-new").value }); setText("tr-pw", "updated", true); }
-    catch (e) { setText("tr-pw", e.message, false); }
-  };
-
-  $("btn-save-settings").onclick = async () => {
-    const editable = {
-      api_listen_addr: val("set-listen"), tls_enabled: checked("set-tls"),
-      unifi_enabled: checked("set-unifi-en"), unifi_base_url: val("set-unifi-url"), unifi_path_prefix: val("set-unifi-prefix"),
-      unifi_site: val("set-unifi-site"), unifi_verify_tls: checked("set-unifi-verify"),
-      proxmox_enabled: checked("set-px-en"),
-      // Positional: per-instance secrets are stored by SLOT index, and app.go
-      // reads Secrets[i] by instance index — so instance[i] MUST stay aligned to
-      // slot i. Never compact interior gaps (that would shift a later instance
-      // onto an earlier instance's stored token). Trim only trailing empties.
-      proxmox_instances: (() => {
-        const a = [0, 1, 2, 3, 4].map((i) => ({
-          name: val(`set-px-name-${i}`), base_url: val(`set-px-url-${i}`), verify_tls: checked(`set-px-verify-${i}`),
-          auth_mode: val(`set-px-auth-${i}`) || "token", username: val(`set-px-user-${i}`),
-        }));
-        let n = a.length;
-        while (n > 0 && !a[n - 1].base_url) n--;
-        return a.slice(0, n);
-      })(),
-      fingerbank_enabled: checked("set-fb-en"), fingerbank_mode: $("set-fb-mode").value,
-      active_probe_enabled: checked("set-ap-en"),
-      active_probe_subnets: splitList(val("set-ap-subnets")),
-      active_probe_tcp_ports: splitList(val("set-ap-ports")).map(Number).filter((n) => n > 0),
-      active_probe_udp_ports: splitList(val("set-ap-uports")).map(Number).filter((n) => n > 0),
-      active_probe_icmp: checked("disc-a-icmp"), active_probe_interface: val("set-ap-iface"),
-      snmp_communities: splitList(val("set-snmp-comms")),
-      disc_passive_arp: checked("disc-p-arp"), disc_passive_dhcp: checked("disc-p-dhcp"),
-      disc_passive_mdns: checked("disc-p-mdns"), disc_passive_ssdp: checked("disc-p-ssdp"),
-      disc_passive_netbios: checked("disc-p-nb"),
-      disc_active_icmp: checked("disc-a-icmp"), disc_active_tcp: checked("disc-a-tcp"),
-      disc_active_udp: checked("disc-a-udp"),
-      disc_active_banners: checked("disc-a-ban"), disc_active_reverse_dns: checked("disc-a-rdns"),
-      disc_active_arp_table: checked("disc-a-arp"), disc_active_snmp: checked("disc-a-snmp"),
-      disc_active_mdns: checked("disc-a-mdns"), disc_active_media: checked("disc-a-media"),
-      disc_active_ntlm: checked("disc-a-ntlm"), disc_active_proxmox: checked("disc-a-pve"),
-      disc_active_esphome: checked("disc-a-esph"), disc_active_identity: checked("disc-a-ident"),
-      disc_tcp_behavioral: checked("disc-a-tcpbeh"), disc_thorough_wake: checked("disc-a-wake"),
-      alerts_enabled: checked("set-al-en"), alerts_kind: $("set-al-kind").value,
-      alert_new_device: checked("set-al-new"), alert_offline: checked("set-al-off"),
-      alert_online: checked("set-al-on"), alert_ip_changed: checked("set-al-ip"), alert_conflict: checked("set-al-cf"),
-      alert_risky_service: checked("set-al-risk"),
-      forget_dormant_enabled: checked("set-prune-en"), forget_dormant_days: +val("set-prune-days") || 30,
-      dhcp_enabled: checked("set-dhcp-en"), dhcp_lease_files: splitList(val("set-dhcp-files")),
-      dns_enabled: checked("set-dns-en"), dns_hosts_files: splitList(val("set-dns-files")),
-      dns_server_type: val("set-dns-type"), dns_server_url: val("set-dns-url"), dns_server_user: val("set-dns-user"),
-    };
-    const secrets = {};
-    if (canSec) {
-      const add = (k, id) => { const v = secInput(id); if (v !== undefined) secrets[k] = v; };
-      add("unifi_username", "set-unifi-user"); add("unifi_password", "set-unifi-pass"); add("unifi_api_key", "set-unifi-key");
-      const pxTokens = [], pxPasswords = [];
-      let anyTok = false, anyPass = false;
-      for (let i = 0; i < 5; i++) {
-        const t = secInput(`set-px-token-${i}`); pxTokens[i] = t === undefined ? null : t; if (t !== undefined) anyTok = true;
-        const p = secInput(`set-px-pass-${i}`); pxPasswords[i] = p === undefined ? null : p; if (p !== undefined) anyPass = true;
+  account(body, head) {
+    body.innerHTML = head + SET.accountHTML(me.username, me.role);
+    const form = $("st-password"), err = $("pw-error");
+    wireSave(form, async () => {
+      err.textContent = "";
+      const cur = $("pw-cur").value, next = $("pw-new").value, again = $("pw-again").value;
+      if (!cur) { err.textContent = "Enter your current password."; $("pw-cur").focus(); return; }
+      if (next.length < 8) { err.textContent = "The new password needs at least 8 characters."; $("pw-new").focus(); return; }
+      if (next !== again) { err.textContent = "The two new passwords differ. Type it the same way twice."; $("pw-again").focus(); return; }
+      try { await post("/api/me/password", { current: cur, new: next }); }
+      catch (e) {
+        err.textContent = /invalid username or password/.test(e.message) ? "The current password is not right. Try again." : `Not changed: ${errText(e)}.`;
+        return;
       }
-      if (anyTok) secrets.proxmox_tokens = pxTokens;
-      if (anyPass) secrets.proxmox_passwords = pxPasswords;
-      add("dns_server_token", "set-dns-token");
-      add("fingerbank_key", "set-fb-key"); add("alert_url", "set-al-url");
+      form.reset();
+      setSay(SET.PASSWORD_SAID);
+    });
+    $("so-go").addEventListener("click", async () => {
+      const out = $("so-result");
+      out.textContent = "";
+      try { await post("/api/me/logout-others", {}); }
+      catch (e) { out.textContent = `Not done: ${errText(e)}. Try again.`; return; }
+      out.textContent = SET.OTHERS_SAID;
+    });
+  },
+
+  async scanning(body, head) {
+    const e = st.s.editable;
+    const nets = await getJSON("/api/setup/networks").then((r) => r.networks || []).catch(() => []);
+    body.innerHTML = head + SET.scanningHTML(e, { networks: nets, savedWarnings: st.s.scan_warnings });
+    const form = $("st-form");
+    const update = () => {
+      const chk = SET.scanCheck($("scan-ranges").value, e.active_probe_subnets);
+      $("scan-warn").innerHTML = SET.scanWarnings(chk).map((w) => `<li>${esc(w)}</li>`).join("");
+      $("scan-sentence").textContent = SET.scanSentence(fchk("active_probe_enabled"), chk, Number(fval("scan-interval")));
+      $("scan-ranges").setAttribute("aria-invalid", String(chk.bad.length + chk.tooWide.length > 0));
+    };
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    form.addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-add-range]");
+      if (!b) return;
+      const ta = $("scan-ranges");
+      ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + b.dataset.addRange;
+      b.closest("li").remove();
+      update();
+      ta.focus();
+      setSay(`Added ${b.dataset.addRange}. Save to keep it.`);
+    });
+    wireSave(form, async () => {
+      const patch = {
+        active_probe_enabled: fchk("active_probe_enabled"),
+        active_probe_subnets: SET.ranges($("scan-ranges").value),
+        active_probe_interval_minutes: Number(fval("scan-interval")),
+        active_probe_tcp_ports: fports("scan-tcp"),
+        active_probe_udp_ports: fports("scan-udp"),
+        active_probe_interface: fval("scan-iface"),
+        sensor_enabled: fchk("sensor_enabled"),
+      };
+      for (const group of Object.values(SET.TECHNIQUES)) for (const [k] of group) patch[k] = fchk(k);
+      patch.active_probe_icmp = patch.disc_active_icmp;
+      if (await saveSettings(patch, {}, $("st-error"), "Scanning saved.")) await openSettings(new URLSearchParams("section=scanning"));
+    });
+  },
+
+  sources(body, head, params) {
+    body.innerHTML = head + SET.sourcesHTML(st.s.editable, SET.secretStates(st.s.secrets_set, st.s.secrets_env), st.s.can_store_secrets);
+    const form = $("st-form");
+    wireSecrets(form);
+    form.addEventListener("change", (ev) => {
+      const m = /^px-auth-(\d)$/.exec(ev.target.id || "");
+      if (!m) return;
+      const slot = form.querySelector(`[data-px="${m[1]}"]`);
+      slot.querySelector(".px-token").classList.toggle("hidden", ev.target.value === "password");
+      slot.querySelector(".px-password").classList.toggle("hidden", ev.target.value !== "password");
+    });
+    $("px-add").onclick = () => {
+      const next = form.querySelector(".set-slot.hidden");
+      if (!next) { setSay(`Tessera reads up to ${SET.PROXMOX_SLOTS} Proxmox VE servers.`); return; }
+      next.classList.remove("hidden");
+      next.querySelector("input").focus();
+    };
+    $("unifi-test").onclick = (ev) => runSettingsTest(ev.currentTarget, "/api/test/unifi", {
+      base_url: fval("unifi-url"), path_prefix: fval("unifi-prefix"), site: fval("unifi-site"), verify_tls: fchk("unifi_verify_tls"),
+      username: typedSecret(form, "unifi_username"), password: typedSecret(form, "unifi_password"), api_key: typedSecret(form, "unifi_api_key"),
+    });
+    for (let i = 0; i < SET.PROXMOX_SLOTS; i++) {
+      $(`px-test-${i}`).onclick = (ev) => runSettingsTest(ev.currentTarget, "/api/test/proxmox", {
+        index: i, base_url: fval(`px-url-${i}`), verify_tls: fchk(`px-verify-${i}`), auth_mode: fval(`px-auth-${i}`),
+        username: fval(`px-user-${i}`), token: typedSecret(form, `proxmox_tokens.${i}`), password: typedSecret(form, `proxmox_passwords.${i}`),
+      });
     }
-    try { await api("PUT", "/api/settings", { editable, secrets }); toast("Saved — restart to apply"); openSettings(); }
-    catch (e) { toast(e.message); }
-  };
+    $("dns-test").onclick = (ev) => runSettingsTest(ev.currentTarget, "/api/test/dns", {
+      type: fval("dns-type"), url: fval("dns-url"), user: fval("dns-user"), token: typedSecret(form, "dns_server_token"),
+    });
+    $("snmp-test").onclick = (ev) => {
+      if (!fval("snmp-ip")) { $("snmp-test-result").textContent = "Enter the address of a device that answers SNMP, then test."; $("snmp-ip").focus(); return; }
+      runSettingsTest(ev.currentTarget, "/api/test/snmp", { ip: fval("snmp-ip"), community: flines("snmp-communities")[0] || "" });
+    };
+    $("lookup-test").onclick = (ev) => runSettingsTest(ev.currentTarget, "/api/test/fingerbank", { key: typedSecret(form, "fingerbank_key") });
+    wireSave(form, async () => {
+      // Proxmox servers are kept by position: each one's stored credential
+      // is filed under its slot, so a gap is kept and only trailing empty
+      // slots are dropped.
+      const px = Array.from({ length: SET.PROXMOX_SLOTS }, (_, i) => ({
+        name: fval(`px-name-${i}`), base_url: fval(`px-url-${i}`), verify_tls: fchk(`px-verify-${i}`),
+        auth_mode: fval(`px-auth-${i}`) || "token", username: fval(`px-user-${i}`),
+      }));
+      let n = px.length;
+      while (n > 0 && !px[n - 1].base_url) n--;
+      const patch = {
+        unifi_enabled: fchk("unifi_enabled"), unifi_base_url: fval("unifi-url"), unifi_path_prefix: fval("unifi-prefix"),
+        unifi_site: fval("unifi-site"), unifi_verify_tls: fchk("unifi_verify_tls"),
+        proxmox_enabled: fchk("proxmox_enabled"), proxmox_instances: px.slice(0, n),
+        dns_enabled: fchk("dns_enabled"), dns_hosts_files: flines("dns-files"), dns_server_type: fval("dns-type"),
+        dns_server_url: fval("dns-url"), dns_server_user: fval("dns-user"),
+        dhcp_enabled: fchk("dhcp_enabled"), dhcp_lease_files: flines("dhcp-files"),
+        snmp_communities: flines("snmp-communities"),
+        fingerbank_enabled: fchk("fingerbank_enabled"), fingerbank_mode: fval("lookup-mode"),
+      };
+      if (await saveSettings(patch, collectSecrets(form), $("st-error"), "Sources saved.")) await openSettings(new URLSearchParams("section=sources"));
+    });
+    const to = params.get("to") && $("src-" + params.get("to"));
+    if (to) { to.scrollIntoView({ block: "start" }); to.querySelector("input, select").focus(); }
+  },
+
+  notifications(body, head) {
+    body.innerHTML = head + SET.notificationsHTML(st.s.editable, SET.secretStates(st.s.secrets_set, st.s.secrets_env), st.s.can_store_secrets);
+    const form = $("st-form");
+    wireSecrets(form);
+    $("alert-test").onclick = (ev) => runSettingsTest(ev.currentTarget, "/api/test/alert", { kind: fval("alert-kind"), url: typedSecret(form, "alert_url") });
+    wireSave(form, async () => {
+      const patch = { alerts_enabled: fchk("alerts_enabled"), alerts_kind: fval("alert-kind") };
+      for (const [k] of SET.ALERT_EVENTS) patch[k] = fchk(k);
+      if (await saveSettings(patch, collectSecrets(form), $("st-error"), "Notifications saved.")) await openSettings(new URLSearchParams("section=notifications"));
+    });
+  },
+
+  async users(body, head) {
+    const [users, audit] = await Promise.all([getJSON("/api/users"), getJSON("/api/audit?limit=50").then((r) => r.entries || []).catch(() => [])]);
+    body.innerHTML = head + SET.usersHTML(users, me.username, audit);
+    wireToggleForm($("user-add-btn"), $("user-add"), "nu-name");
+    $("user-add").onsubmit = (ev) => {
+      ev.preventDefault();
+      mutate(async () => {
+        const err = $("nu-error");
+        err.textContent = "";
+        const name = fval("nu-name"), pass = $("nu-pass").value;
+        const role = (body.querySelector('[name="nu-role"]:checked') || {}).value || "viewer";
+        if (!name) { err.textContent = "Enter a user name."; $("nu-name").focus(); return; }
+        if (pass.length < 8) { err.textContent = "The password needs at least 8 characters."; $("nu-pass").focus(); return; }
+        try { await post("/api/users", { username: name, password: pass, role }); }
+        catch (e) { err.textContent = /already exists/.test(e.message) ? `There is already a user called ${name}. Choose another name.` : `Not added: ${errText(e)}.`; return; }
+        setSay(`Added ${name}, ${SET.roleName(role).toLowerCase()}.`);
+        await reopenUsers(name);
+      });
+    };
+    $("user-list").addEventListener("click", (ev) => {
+      const b = ev.target.closest("[data-user-act], [data-cancel]");
+      if (!b) return;
+      const li = b.closest(".set-user");
+      const { id, name } = li.dataset;
+      if (b.hasAttribute("data-cancel")) {
+        const form = b.closest("form");
+        form.classList.add("hidden");
+        const opener = li.querySelector(`[aria-controls="${form.id}"]`);
+        if (opener) { opener.setAttribute("aria-expanded", "false"); opener.focus(); }
+        return;
+      }
+      const act = b.dataset.userAct;
+      if (act === "remove") {
+        if (!confirm(`Remove ${name}? They are signed out at once and can no longer sign in.`)) return;
+        mutate(async () => {
+          try { await api("DELETE", "/api/users/" + id); }
+          catch (e) { setSay(`Not removed: ${errText(e)}.`); return; }
+          setSay(`Removed ${name}.`);
+          await reopenUsers(null);
+        });
+        return;
+      }
+      const form = $(`user-${act === "role" ? "role" : "pw"}-${id}`);
+      const open = form.classList.contains("hidden");
+      for (const f of li.querySelectorAll("form")) f.classList.add("hidden");
+      for (const o of li.querySelectorAll("[aria-expanded]")) o.setAttribute("aria-expanded", "false");
+      form.classList.toggle("hidden", !open);
+      b.setAttribute("aria-expanded", String(open));
+      if (open) (form.querySelector("input:checked") || form.querySelector("input")).focus();
+    });
+    $("user-list").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const form = ev.target;
+      const li = form.closest(".set-user");
+      const { id, name, role } = li.dataset;
+      const err = form.querySelector(".ko-error");
+      err.textContent = "";
+      mutate(async () => {
+        if (form.dataset.form === "role") {
+          const next = form.querySelector("input:checked").value;
+          if (next === role) { err.textContent = `${name} is already ${SET.roleName(role).toLowerCase()}.`; return; }
+          const self = name === me.username;
+          if (self && !confirm("Give yourself another role? You lose Settings and are signed out now.")) return;
+          try { await api("PUT", "/api/users/" + id, { username: name, role: next }); }
+          catch (e) { err.textContent = `Not changed: ${errText(e)}.`; return; }
+          if (self) { location.reload(); return; }
+          setSay(`${name} is now ${SET.roleName(next).toLowerCase()}.`);
+          await reopenUsers(name);
+        } else {
+          const pw = form.querySelector('input[type="password"]').value;
+          if (pw.length < 8) { err.textContent = "The password needs at least 8 characters."; return; }
+          try { await api("PUT", "/api/users/" + id, { username: name, role, password: pw }); }
+          catch (e) { err.textContent = `Not reset: ${errText(e)}.`; return; }
+          if (name === me.username) { location.reload(); return; }
+          setSay(`Reset the password for ${name}. They are signed out everywhere.`);
+          await reopenUsers(name);
+        }
+      });
+    });
+  },
+
+  async tokens(body, head) {
+    const tokens = await getJSON("/api/tokens");
+    body.innerHTML = head + SET.tokensHTML(tokens);
+    wireToggleForm($("token-add-btn"), $("token-add"), "tk-name");
+    $("token-add").onsubmit = (ev) => {
+      ev.preventDefault();
+      mutate(async () => {
+        const err = $("tk-error");
+        err.textContent = "";
+        const name = fval("tk-name");
+        if (!name) { err.textContent = "Name the token after what will use it."; $("tk-name").focus(); return; }
+        const req = { name, role: (body.querySelector('[name="tk-role"]:checked') || {}).value || "viewer" };
+        if (fval("tk-ends")) req.expires_in_days = Number(fval("tk-ends"));
+        let made;
+        try { made = await post("/api/tokens", req); }
+        catch (e) { err.textContent = `Not created: ${errText(e)}.`; return; }
+        // Redraw the list, then show the token once above it. It is held in
+        // this closure only, and gone from the page when Done is pressed or
+        // the section is left.
+        await SECTION_RENDER.tokens(body, head);
+        $("token-made").innerHTML = SET.tokenMadeHTML(made);
+        const box = $("token-made").firstElementChild;
+        box.focus();
+        $("token-copy").onclick = async () => {
+          let ok = false;
+          try { await navigator.clipboard.writeText(made.token); ok = true; } catch { /* no clipboard: select it instead */ }
+          if (!ok) { $("token-value").select(); }
+          $("token-copy-result").textContent = ok ? "Copied." : "Selected. Copy it with your keyboard.";
+        };
+        $("token-done").onclick = () => { $("token-made").innerHTML = ""; made = null; $("token-add-btn").focus(); };
+        setSay(`Created the token ${name}. Copy it now; it is shown only once.`);
+      });
+    };
+    const list = $("token-list");
+    if (list) list.addEventListener("click", (ev) => {
+      const b = ev.target.closest('[data-token-act="revoke"]');
+      if (!b) return;
+      const li = b.closest(".set-token");
+      if (!confirm(`Revoke ${li.dataset.name}? Anything using it stops working at once.`)) return;
+      mutate(async () => {
+        try { await api("DELETE", "/api/tokens/" + li.dataset.id); }
+        catch (e) { setSay(`Not revoked: ${errText(e)}.`); return; }
+        setSay(`Revoked ${li.dataset.name}.`);
+        await SECTION_RENDER.tokens(body, head);
+        $("set-h").focus();
+      });
+    });
+  },
+
+  backup(body, head) {
+    body.innerHTML = head + SET.backupHTML();
+    const confirmBox = $("restore-confirm");
+    $("restore-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const err = $("restore-error");
+      err.textContent = "";
+      const f = $("restore-file").files[0];
+      if (!f) { err.textContent = "Choose a backup file first."; $("restore-file").focus(); return; }
+      confirmBox.innerHTML = SET.restoreConfirmHTML(f.name, f.size);
+      confirmBox.firstElementChild.focus();
+      $("rc-cancel").onclick = () => { confirmBox.innerHTML = ""; $("restore-file").focus(); setSay("Nothing was restored."); };
+      $("rc-go").onclick = () => mutate(async () => {
+        $("rc-go").disabled = true;
+        setSay(`Sending ${f.name}…`);
+        try {
+          const r = await fetch("/api/restore", { method: "POST", body: f, credentials: "same-origin" });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+        } catch (e) {
+          confirmBox.innerHTML = "";
+          err.textContent = `Not restored: ${errText(e)}. The current data is untouched.`;
+          return;
+        }
+        confirmBox.innerHTML = `<p class="set-sentence" role="status">Restoring. Tessera is restarting; this page reloads when it is back, and you sign in with an account from the backup.</p>`;
+        await sleepMs(2000);
+        for (let i = 0; i < 60; i++) {
+          try { const r = await fetch("/api/version", { cache: "no-store" }); if (r.ok) break; } catch { /* still down */ }
+          await sleepMs(1000);
+        }
+        location.reload();
+      });
+    };
+  },
+
+  server(body, head) {
+    body.innerHTML = head + SET.serverHTML(st.s.editable);
+    $("srv-restart").onclick = (ev) => {
+      if (!confirm("Restart Tessera now? It is back within a few seconds.")) return;
+      restartTessera(ev.currentTarget);
+    };
+    wireSave($("st-form"), async () => {
+      const days = Number(fval("srv-forget-days"));
+      if (!Number.isInteger(days) || days < 1) { $("st-error").textContent = "Enter a whole number of days, 1 or more."; $("srv-forget-days").focus(); return; }
+      const patch = { api_listen_addr: fval("srv-listen"), forget_dormant_enabled: fchk("forget_dormant_enabled"), forget_dormant_days: days };
+      if (await saveSettings(patch, {}, $("st-error"), "Server settings saved.")) await openSettings(new URLSearchParams("section=server"));
+    });
+  },
+
+  async icons(body, head) {
+    const icons = await loadIcons(true);
+    body.innerHTML = head + SET.iconsHTML(icons);
+    const list = $("icon-list");
+    if (list) list.addEventListener("click", (ev) => {
+      const b = ev.target.closest('[data-icon-act="remove"]');
+      if (!b) return;
+      const id = b.closest("[data-icon]").dataset.icon;
+      if (!confirm(`Remove the icon ${id}? Devices using it go back to their automatic icon.`)) return;
+      mutate(async () => {
+        try { await api("DELETE", "/api/icons/" + encodeURIComponent(id)); }
+        catch (e) { setSay(`Not removed: ${errText(e)}.`); return; }
+        setSay(`Removed the icon ${id}.`);
+        await SECTION_RENDER.icons(body, head);
+        $("set-h").focus();
+      });
+    });
+    wireSave($("icon-add"), async () => {
+      const err = $("ic-error");
+      err.textContent = "";
+      if (!fval("ic-id") || !fval("ic-svg")) { err.textContent = "Enter a name and paste the SVG."; $(fval("ic-id") ? "ic-svg" : "ic-id").focus(); return; }
+      try { await post("/api/icons", { id: fval("ic-id"), svg: $("ic-svg").value }); }
+      catch (e) { err.textContent = `Not added: ${errText(e)}.`; return; }
+      setSay(`Added the icon ${fval("ic-id")}.`);
+      await SECTION_RENDER.icons(body, head);
+    });
+  },
+
+  async about(body, head) {
+    const v = await getJSON("/api/version").catch(() => null);
+    body.innerHTML = head + SET.aboutHTML(v, st.s, !!me.is_admin);
+  },
+};
+
+async function reopenUsers(focusName) {
+  await openSettings(new URLSearchParams("section=users"));
+  const li = focusName && document.querySelector(`.set-user[data-name="${CSS.escape(focusName)}"]`);
+  (li || $("set-h")).focus();
 }
 
-async function runTest(path, resultId, body) {
-  setText(resultId, "testing…", null);
-  try { const r = await post(path, body); setText(resultId, r.ok ? r.detail : r.error, r.ok); }
-  catch (e) { setText(resultId, e.message, false); }
+// wireToggleForm makes a button open and close a form below it.
+function wireToggleForm(btn, form, focusId) {
+  btn.onclick = () => {
+    const open = form.classList.contains("hidden");
+    form.classList.toggle("hidden", !open);
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) $(focusId).focus();
+  };
+  const cancel = form.querySelector("[data-cancel]");
+  if (cancel) cancel.onclick = () => { form.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); btn.focus(); };
 }
-function setText(id, text, ok) {
-  const el = $(id); el.textContent = text;
-  el.className = "test-result" + (ok === true ? " ok" : ok === false ? " err" : "");
+
+// ── the guided start after first-run setup (U7) ──
+// Nothing is scanned until the operator ticks or types a range and presses
+// Scan; until then the sweep stays off, as a new install starts.
+async function openWelcome() {
+  const body = $("wl-body");
+  if (!me.is_admin) { body.innerHTML = `<p>The guided start is for administrators. <a href="#network">Open the networks</a>.</p>`; return; }
+  let saved = false;
+  const [nets, s] = await Promise.all([
+    getJSON("/api/setup/networks").then((r) => r.networks || []).catch(() => []),
+    getJSON("/api/settings"),
+  ]);
+  st.s = s;
+  body.innerHTML = SET.welcomeHTML(nets);
+  const chosen = () => Array.from(body.querySelectorAll('#wl-form input[type="checkbox"]:checked')).map((c) => c.value);
+  const update = () => { $("wl-sentence").textContent = SET.welcomeSentence(chosen(), $("wl-ranges").value); };
+  $("wl-form").addEventListener("input", update);
+  $("wl-form").addEventListener("change", update);
+  const done = () => {
+    $("wl-restart").classList.toggle("hidden", !saved);
+    $("wl-done-say").textContent = saved ? "Scanning starts when Tessera restarts, and any sources you connected with it." : "Nothing to start yet. You can choose networks and sources later, under Settings.";
+  };
+  done();
+  $("wl-form").onsubmit = (ev) => {
+    ev.preventDefault();
+    mutate(async () => {
+      const list = chosen().concat(SET.ranges($("wl-ranges").value));
+      if (!list.length) { $("wl-error").textContent = "Tick a network or type a range first. To scan nothing for now, skip this step."; return; }
+      const ok = await saveSettings({ active_probe_enabled: true, active_probe_subnets: list }, {}, $("wl-error"), `Saved ${plural(list.length, "range", "ranges")} to scan.`);
+      if (ok) { saved = true; $("wl-sentence").textContent = `Saved. ${SET.welcomeSentence(st.s.editable.active_probe_subnets, "")}`; done(); }
+    });
+  };
+  $("wl-restart").onclick = (ev) => restartTessera(ev.currentTarget);
 }
+
 const splitList = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 // ── networks: the rail, the mosaic floor and the list (design §3, §5) ───────
@@ -3011,7 +3157,7 @@ function openCorrections() {
 }
 
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["network", "changes", "exclusions", "accepted", "sources", "coverage", "corrections", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
+const VIEWS = ["network", "changes", "exclusions", "accepted", "sources", "coverage", "corrections", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "welcome", "design"];
 // 1.x bookmarks: the dashboard's content is now All devices.
 const VIEW_ALIASES = { dashboard: "devices" };
 let currentView = "";
@@ -3033,7 +3179,9 @@ function showView(name, params) {
   currentView = name;
   for (const v of VIEWS) $("view-" + v).classList.toggle("hidden", v !== name);
   for (const a of document.querySelectorAll("#rail a[data-view]")) {
-    const here = a.dataset.view === name && (a.dataset.section || "") === (params.get("section") || "");
+    // A link without data-section stands for the whole view (Settings and
+    // its sections); one with it, for that section only.
+    const here = a.dataset.view === name && (a.dataset.section === undefined || a.dataset.section === (params.get("section") || ""));
     if (here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   if (route().name !== name) {
@@ -3049,10 +3197,8 @@ function showView(name, params) {
   else if (name === "coverage") openCoverage();
   else if (name === "corrections") openCorrections();
   else if (name === "topology") renderTopology();
-  else if (name === "settings") openSettings().then(() => {
-    const sec = params.get("section") && document.getElementById("settings-" + params.get("section"));
-    if (sec) sec.scrollIntoView({ block: "start" });
-  });
+  else if (name === "settings") openSettings(params);
+  else if (name === "welcome") openWelcome();
   else if (name === "observations") renderObservations(true);
   else if (name === "security") renderSecurity();
   else if (name === "ports") renderPortmap();

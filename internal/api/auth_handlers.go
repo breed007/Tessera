@@ -117,8 +117,11 @@ func (s *Server) handlePutPreferences(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	// Only a signed-in user has a password to change. A named API token
+	// carries "token:<name>" and the open mode "insecure", neither of which
+	// is an account, so the check is on the session, not on the name.
 	p, ok := principalFrom(r.Context())
-	if !ok || p.username == "api-token" {
+	if !ok || !p.session {
 		writeErr(w, http.StatusForbidden, "not a user session")
 		return
 	}
@@ -127,9 +130,35 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	if err := s.accounts.ChangePassword(r.Context(), p.username, req.Current, req.New); err != nil {
+	if err := s.accounts.ChangePassword(r.Context(), p.username, sessionToken(r), req.Current, req.New); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "other_sessions_ended": true})
+}
+
+// handleLogoutOthers ends every session of the signed-in account except the
+// one making the request ("Sign out everywhere else" in Your account). There
+// is no session list to pick from; this is the whole-account answer to a
+// browser left signed in somewhere.
+func (s *Server) handleLogoutOthers(w http.ResponseWriter, r *http.Request) {
+	p, ok := principalFrom(r.Context())
+	if !ok || !p.session {
+		writeErr(w, http.StatusForbidden, "not a user session")
+		return
+	}
+	if err := s.accounts.LogoutOthers(r.Context(), sessionToken(r)); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	s.auditf(r.Context(), p, "user.logout_others", "self")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// sessionToken is the request's session cookie, or "" without one.
+func sessionToken(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		return c.Value
+	}
+	return ""
 }

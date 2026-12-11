@@ -424,6 +424,38 @@ explained in one line each.
   API (coverage, status, events and the changes summary). Corrections speak
   to an operator as "you" and to a viewer of "the operator".
 
+**As built in U7.** These choices fill in what the table leaves open:
+
+- **Settings is one screen with a list of sections**, grouped by what
+  people change: Appearance, Your account, Scanning, Sources,
+  Notifications, Users, API tokens, Backup and restore, Server, Device
+  icons and About. Every signed-in user reaches Settings from the rail;
+  operators and viewers see Appearance, Your account (their password) and
+  About. The words live in `settings.js`.
+- **Each section saves on its own**, and says that the change takes
+  effect when Tessera restarts; a banner offers the restart. Appearance
+  applies at once and needs no save.
+- **Credentials are write-only.** A stored one reads "Set" with Replace and
+  Clear, and is never sent back. A connection test with a blank field
+  uses the saved one.
+- **Scan ranges** are checked as they are typed and again on save: a range
+  the sweep cannot use (not IPv4, host bits set, wider than a /16, more
+  than 65,536 addresses in all) is refused with what to write instead,
+  and a newly added range wider than a /22 takes a second yes, as a wide
+  exclusion does. One sentence under the box says what the sweep will do.
+- **Users** shows what each role can see and do beside the choice. The
+  only administrator has no Remove or Change role, and nobody can remove
+  their own account; the server refuses both regardless.
+- **An API token** can end after 7, 30, 90 or 365 days. It is shown once,
+  above the list, with Copy and Done; leaving the section drops it. An
+  expired token stays listed until revoked.
+- **Restore** names what it replaces, that Tessera restarts and checks the
+  file as it starts, and where the replaced data is kept, before anything
+  is sent.
+- **First-run setup** asks for the one-time token by default, then opens a
+  guided start: tick or type the networks to scan (none is ticked for
+  you), links into Sources, and a restart. Skipping leaves the sweep off.
+
 ---
 
 ## 8. Rules for the interface

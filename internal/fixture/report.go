@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/observation"
 )
 
@@ -59,8 +60,12 @@ type ReportInput struct {
 	// Known is every other hostname and display name the install knows. A
 	// banner on this device can quote a neighbor's name, which the fixture's
 	// own evidence never registers.
-	Known   []string
-	Version string // the running build, quoted in the issue
+	Known []string
+	// Vocabulary is the install's classification values (OS, model, vendor,
+	// class, firmware). A neighbor named like a word in one is treated as
+	// that word, not as a name (Redactor.KnowOthers).
+	Vocabulary []string
+	Version    string // the running build, quoted in the issue
 }
 
 // NewReport builds a correction report for one host. The same input always
@@ -99,7 +104,8 @@ func NewReport(in ReportInput) Report {
 
 	r := NewRedactor()
 	r.Know(ownNames...)
-	r.Know(sortedUnique(in.Known)...)
+	r.KnowOthers(sortedUnique(in.Known)...)
+	r.Vocabulary(in.Vocabulary...)
 	r.Redact(f)
 
 	// The operator's values are read back from the redacted expectation;
@@ -128,6 +134,20 @@ func NewReport(in ReportInput) Report {
 		Corrections: redacted,
 		Issue:       issueText(f.Name, redacted, in.Version),
 	}
+}
+
+// SnapshotVocabulary returns the install's classification values: every
+// host's class, OS, OS version, model and firmware, and every interface's
+// vendor, sorted and without repeats. See Redactor.Vocabulary.
+func SnapshotVocabulary(snap entity.Snapshot) []string {
+	var out []string
+	for _, h := range snap.Hosts {
+		out = append(out, h.DeviceClass, h.OSGuess, h.OSVersion, h.Model, h.Firmware)
+	}
+	for _, i := range snap.Interfaces {
+		out = append(out, i.OUIVendor)
+	}
+	return sortedUnique(out)
 }
 
 func sortedUnique(in []string) []string {

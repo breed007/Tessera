@@ -173,6 +173,131 @@ func TestReportRemovesNeighborAndDisplayNames(t *testing.T) {
 	}
 }
 
+// overRedactionInput is evidence full of words a network may also use as
+// device names, plus a banner that names two neighbors by their FQDNs.
+func overRedactionInput(known []string) ReportInput {
+	const mac = "00:00:5e:00:53:01"
+	o := func(id int64, src observation.Source, st observation.SubjectType, s string, a observation.Attribute, v string) observation.Observation {
+		return observation.Observation{ID: id, ObservedAt: reportT0, Source: src, SubjectType: st, Subject: s, Attribute: a, Value: v, Confidence: 80}
+	}
+	return ReportInput{
+		StableID: "mac:" + mac,
+		Observations: []observation.Observation{
+			o(1, observation.SourceActiveARP, observation.SubjectMAC, mac, observation.AttrIPBinding, "192.0.2.10"),
+			o(2, observation.SourcePassiveDHCP, observation.SubjectMAC, mac, observation.AttrHostname, "porchcam"),
+			o(3, observation.SourceManual, observation.SubjectMAC, mac, observation.AttrHostname, "zebulon-laptop"),
+			o(4, observation.SourceActiveTCP, observation.SubjectIPv4, "192.0.2.10", observation.AttrServiceBanner, "tcp/22|SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1"),
+			o(5, observation.SourceActiveTCP, observation.SubjectIPv4, "192.0.2.10", observation.AttrOSGuess, "Linux"),
+			o(6, observation.SourceActiveMDNS, observation.SubjectMAC, mac, observation.AttrModel, "Synology DS920+"),
+			o(7, observation.SourceActiveMDNS, observation.SubjectMAC, mac, observation.AttrDeviceClass, "nas"),
+			o(8, observation.SourceActiveTCP, observation.SubjectIPv4, "192.0.2.10", observation.AttrServiceBanner, "tcp/873|peers nas-02.home and linux.home, also nas-02"),
+		},
+		Known: known,
+		Corrections: []Correction{
+			{Attribute: "hostname", Operator: "zebulon-laptop", Tessera: "porchcam", Source: "passive_dhcp", Confidence: 80},
+			{Attribute: "model", Operator: "zebulon-laptop MacBook", Tessera: "Synology DS920+", Source: "active_mdns", Confidence: 80},
+			{Attribute: "os_guess", Operator: "Ubuntu on zebulon-laptop", Tessera: "Linux", Source: "active_tcp", Confidence: 60},
+		},
+		Version: "test",
+	}
+}
+
+// A neighbor named like a protocol, an OS, a vendor, a model word or this
+// product is not a reason to rewrite evidence or answers: "Linux" stays
+// Linux and "tcp/22" stays parseable. The same neighbors' names are still
+// removed where they are written as hostnames with a domain, and a
+// neighbor's ordinary name is removed wherever it appears.
+func TestReportDoesNotRedactVocabularyNamedNeighbors(t *testing.T) {
+	want := map[string]string{
+		"banner":       "tcp/22|SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.1",
+		"os_guess":     "Linux",
+		"model":        "Synology DS920+",
+		"device_class": "nas",
+	}
+	for _, known := range []string{"ubuntu", "linux", "nas", "synology", "openssh", "tessera", "tcp", "ssh", "macbook", "Living Room TV"} {
+		t.Run(known, func(t *testing.T) {
+			rep := NewReport(overRedactionInput([]string{known, "nas-02"}))
+			got := map[string]string{}
+			var peers string
+			for _, o := range rep.Fixture.Observations {
+				switch {
+				case o.Attribute == "service_banner" && strings.HasPrefix(o.Value, "tcp/22|"):
+					got["banner"] = o.Value
+				case o.Attribute == "service_banner":
+					peers = o.Value
+				case o.Attribute == "os_guess" || o.Attribute == "model" || o.Attribute == "device_class":
+					got[o.Attribute] = o.Value
+				}
+			}
+			for k, v := range want {
+				if got[k] != v {
+					t.Errorf("%s = %q, want %q", k, got[k], v)
+				}
+			}
+			e := rep.Fixture.Expect.Hosts[0]
+			if !strings.HasPrefix(e["os_guess"], "Ubuntu on host-") || !strings.HasSuffix(e["model"], " MacBook") {
+				t.Errorf("operator's values rewritten: os %q, model %q", e["os_guess"], e["model"])
+			}
+			if !strings.Contains(rep.Fixture.Description, "Tessera") || strings.Contains(rep.Issue, "| `Synology") == false {
+				t.Errorf("fixed text or Tessera's value rewritten:\n%s\n%s", rep.Fixture.Description, rep.Issue)
+			}
+			b := strings.ToLower(string(mustJSON(t, rep)))
+			bads := []string{"zebulon", "nas-02"}
+			if known == "linux" {
+				bads = append(bads, "linux.home") // the neighbor, written as a hostname
+			}
+			for _, bad := range bads {
+				if strings.Contains(b, bad) {
+					t.Errorf("report leaks %q: %s", bad, peers)
+				}
+			}
+		})
+	}
+}
+
+// A device left with its installer's default hostname still has that
+// hostname replaced, but the OS words in its evidence are left alone.
+func TestDefaultHostnameDoesNotRewriteItsOS(t *testing.T) {
+	in := overRedactionInput(nil)
+	in.Observations[1].Value = "ubuntu"
+	rep := NewReport(in)
+	for _, o := range rep.Fixture.Observations {
+		switch o.Attribute {
+		case "hostname":
+			if !strings.HasPrefix(o.Value, "host-") {
+				t.Errorf("hostname = %q, want it replaced", o.Value)
+			}
+		case "service_banner":
+			if strings.HasPrefix(o.Value, "tcp/22|") && !strings.Contains(o.Value, "Ubuntu-3ubuntu0.1") {
+				t.Errorf("banner = %q, want the OS words kept", o.Value)
+			}
+		}
+	}
+	if e := rep.Fixture.Expect.Hosts[0]["os_guess"]; !strings.HasPrefix(e, "Ubuntu on host-") {
+		t.Errorf("operator's OS = %q", e)
+	}
+
+	// The same holds for a name that is a word of the device's own OS
+	// answer, even one no list anticipates; a word only a model carries is
+	// still a name.
+	in = overRedactionInput(nil)
+	in.Observations[4].Value = "Quartzline OS 3"
+	in.Observations[1].Value = "quartzline"
+	in.Corrections[2].Operator = "Quartzline OS 4"
+	rep = NewReport(in)
+	if e := rep.Fixture.Expect.Hosts[0]["os_guess"]; e != "Quartzline OS 4" {
+		t.Errorf("operator's OS = %q, want it kept", e)
+	}
+	in = overRedactionInput(nil)
+	in.Observations[1].Value = "synology"
+	rep = NewReport(in)
+	for _, o := range rep.Fixture.Observations {
+		if o.Attribute == "model" && o.Value == "Synology DS920+" {
+			t.Errorf("a hostname that only a model uses was kept in the model: %q", o.Value)
+		}
+	}
+}
+
 // The issue text is pasted into a tracker: no control or bidirectional
 // characters reach it, and values sit in code spans, where no HTML renders
 // and no @mention notifies anyone.

@@ -262,6 +262,7 @@ func (s *Server) handleCorrectionReport(w http.ResponseWriter, r *http.Request) 
 		Merges:       mergesFor(host, snap.SubjectsForHost(host.ID), merges),
 		Corrections:  cs,
 		Known:        known,
+		Vocabulary:   fixture.SnapshotVocabulary(all),
 		Version:      s.version,
 	})
 

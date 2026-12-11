@@ -7,6 +7,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector/active"
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/decoy"
+	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/store"
@@ -76,7 +77,13 @@ func (a *App) proposeDecoys(ctx context.Context) {
 	}
 	now := time.Now()
 	auto := a.cfg.ActiveProbe.AutoExcludeSuspectedDecoys
-	res, err := decoy.Propose(ctx, a.decoys, decoy.Suspects(snap, silent, now), auto, now)
+	lift, err := a.decoyLift(ctx)
+	if err != nil {
+		// Without the evidence nothing is lifted this round, which is the
+		// safe direction: the address stays unprobed.
+		a.log.Warn("decoy heuristic: could not read lease and client evidence", "err", err)
+	}
+	res, err := decoy.Propose(ctx, a.decoys, decoy.Suspects(snap, silent, now), auto, lift, now)
 	if err != nil {
 		a.log.Warn("decoy heuristic: could not update suggestions", "err", err)
 	}
@@ -89,12 +96,54 @@ func (a *App) proposeDecoys(ctx context.Context) {
 	case res.Added > 0:
 		a.log.Info("decoy heuristic: suggested excluding suspected decoys; approve them under Exclusions", "count", res.Added)
 	}
-	if res.Withdrawn+res.Expired > 0 {
-		a.log.Info("decoy heuristic: withdrew suggestions that no longer hold", "withdrawn", res.Withdrawn, "expired", res.Expired)
+	if res.Withdrawn > 0 {
+		a.log.Info("decoy heuristic: withdrew suggestions that no longer hold", "withdrawn", res.Withdrawn)
+	}
+	if res.Lifted > 0 {
+		a.log.Info("decoy heuristic: lifted automatic exclusions; a DHCP lease or the controller's client list shows a device there", "lifted", res.Lifted)
 	}
 	if err := a.exclusions.Load(ctx); err != nil {
 		a.log.Warn("decoy heuristic: could not reload exclusions", "err", err)
 	}
+}
+
+// decoyLift reads the non-probe evidence for the addresses the heuristic
+// excluded automatically: DHCP leases on them, and bindings of a MAC to them
+// from the controller or DHCP (decoy.LiftEvidence keeps only those).
+func (a *App) decoyLift(ctx context.Context) (decoy.Lift, error) {
+	rows, err := a.store.ListExclusions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var targets []string
+	for _, e := range rows {
+		if e.Origin == entity.OriginSuggested && e.CreatedBy == decoy.Actor && e.ApprovedBy == decoy.AutoApprover {
+			targets = append(targets, e.Target)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	obs, err := a.store.ForSubjects(ctx, targets)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range targets {
+		// Bindings name the MAC as subject and the address as value; the
+		// query matches by substring, and LiftEvidence keeps exact values.
+		rows, _, err := a.store.QueryObservations(ctx, store.ObservationFilter{
+			Attribute: string(observation.AttrIPBinding), Query: t, Limit: 1000,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range rows {
+			if o.Value == t {
+				obs = append(obs, o)
+			}
+		}
+	}
+	return decoy.LiftEvidence(obs), nil
 }
 
 // probeReady reports, without waiting, whether probes may go out: the

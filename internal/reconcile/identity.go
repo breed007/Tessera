@@ -55,8 +55,13 @@ import (
 //     order). Failing that it stays "ip:". An identifier stops claiming an
 //     address once another device answers there: something answered a probe
 //     on it after the identifier's last sighting, and the identifier has
-//     since been seen elsewhere or went unseen there for longer than
-//     StaleAfter (claimEnded).
+//     since been seen on another address; or a confident source now names
+//     the address differently than while the identifier was there; or the
+//     address has answered for claimCeiling (a week) without presenting it
+//     (claimEnded). StaleAfter alone ends no claim: a device that keeps
+//     answering but stops presenting its identifier for a day or two (a
+//     probe that is off, filtered or failing) is still the same device, and
+//     splitting it off as a new host after StaleAfter was wrong (2.0 B1).
 //
 // Annotations and merges follow the key. An annotation made on an identifier
 // key is recorded against that key (a "host" subject), and an operator merge
@@ -91,13 +96,14 @@ type identities struct {
 	sightings map[string]map[string][]time.Time // id -> ip -> times
 	episodes  map[string]map[string][]episode   // id -> ip -> episodes, time-ordered
 	shared    map[string]bool
-	parent    map[string]string    // union-find over unshared ids
-	highs     map[string][]string  // root -> distinct high-tier ids in the group
-	groups    map[string]*idGroup  // root -> group
-	ipLatest  map[string][]string  // ip -> ids that still claim the address (rule 5)
-	ipGroup   map[string]*idGroup  // ip -> group keying the address (no-owner or anchored)
-	answered  map[string]time.Time // ip -> latest time something answered a probe there
-	marked    map[string]bool      // ids a previous rebuild recorded as shared
+	parent    map[string]string     // union-find over unshared ids
+	highs     map[string][]string   // root -> distinct high-tier ids in the group
+	groups    map[string]*idGroup   // root -> group
+	ipLatest  map[string][]string   // ip -> ids that still claim the address (rule 5)
+	ipGroup   map[string]*idGroup   // ip -> group keying the address (no-owner or anchored)
+	answered  map[string]time.Time  // ip -> latest time something answered a probe there
+	marked    map[string]bool       // ids a previous rebuild recorded as shared
+	names     map[string][]nameSeen // ip -> confident hostnames seen there (claimEnded)
 }
 
 func newIdentities() *identities {
@@ -112,6 +118,7 @@ func newIdentities() *identities {
 		ipGroup:   map[string]*idGroup{},
 		answered:  map[string]time.Time{},
 		marked:    map[string]bool{},
+		names:     map[string][]nameSeen{},
 	}
 }
 
@@ -126,7 +133,8 @@ func (e *engine) observeIdentity(obs observation.Observation) {
 		}
 		return
 	}
-	if obs.Attribute != observation.AttrDeviceID && obs.Attribute != observation.AttrLiveness {
+	name := obs.Attribute == observation.AttrHostname && obs.Confidence >= observation.ConfidentBand
+	if obs.Attribute != observation.AttrDeviceID && obs.Attribute != observation.AttrLiveness && !name {
 		return
 	}
 	if obs.SubjectType != observation.SubjectIPv4 && obs.SubjectType != observation.SubjectIPv6 {
@@ -134,6 +142,12 @@ func (e *engine) observeIdentity(obs observation.Observation) {
 	}
 	ip, _, err := netid.NormalizeIP(obs.Subject)
 	if err != nil {
+		return
+	}
+	if name {
+		if v := strings.ToLower(strings.TrimSpace(obs.Value)); v != "" {
+			e.ids.names[ip] = append(e.ids.names[ip], nameSeen{obs.ObservedAt, v})
+		}
 		return
 	}
 	if obs.Attribute == observation.AttrLiveness {
@@ -300,7 +314,7 @@ func (e *engine) resolveIdentities() {
 			if last.Before(newest[ip].Add(-coWindow)) {
 				continue
 			}
-			if ids.claimEnded(id, ip, last, gap) {
+			if ids.claimEnded(id, ip, last) {
 				continue
 			}
 			ids.ipLatest[ip] = append(ids.ipLatest[ip], id)
@@ -325,17 +339,26 @@ func (e *engine) resolveIdentities() {
 // claimEnded reports whether something other than the identifier's device
 // answers on ip now. The identifier was last seen there at last; an answer on
 // the address after that (beyond the same pass) is someone else's when the
-// identifier has since been seen on another address (its device moved), or
-// when it is more than gap later (the identifier went stale there while the
-// address stayed live). A device that misses one identifier probe and stays
-// put keeps the address; one that moves keeps its old address as history
-// until another device answers on it.
-func (ids *identities) claimEnded(id, ip string, last time.Time, gap time.Duration) bool {
+// identifier has since been seen on another address: its device moved. A
+// device that stays put keeps the address however long it goes without
+// presenting the identifier; one that moves keeps its old address as history
+// until another device answers on it. (Another device that presents an
+// identifier of its own takes the address through the newest-pass rule in
+// resolveIdentities, not here.)
+//
+// Two more signs end a claim (2.0 B1), so a device that leaves for good does
+// not keep the address, and absorb the next device's facts, forever:
+//
+//   - A different name. A confident source named the address while the
+//     identifier was presented there, and names it something else since.
+//   - claimCeiling. Something has answered on the address for that long
+//     without presenting the identifier once.
+func (ids *identities) claimEnded(id, ip string, last time.Time) bool {
 	answered := ids.answered[ip]
 	if !answered.After(last.Add(coWindow)) {
 		return false
 	}
-	if answered.Sub(last) > gap {
+	if answered.Sub(last) > claimCeiling {
 		return true
 	}
 	for other, ts := range ids.sightings[id] {
@@ -343,7 +366,42 @@ func (ids *identities) claimEnded(id, ip string, last time.Time, gap time.Durati
 			return true
 		}
 	}
-	return false
+	return ids.renamed(id, ip, last)
+}
+
+// claimCeiling is how long an address can answer without presenting the
+// identifier that claims it before the claim ends. A device whose identifier
+// probe fails for a day or two (2.0 B1 item 5) keeps its host; a week of
+// silence from the identifier while the address answers is another device,
+// or one that no longer identifies itself, and either way the address is
+// keyed as any address with no identifier is.
+const claimCeiling = 7 * 24 * time.Hour
+
+// renamed reports whether a confident source named ip during the
+// identifier's claim and has named it something else since.
+func (ids *identities) renamed(id, ip string, last time.Time) bool {
+	names := ids.names[ip]
+	if len(names) == 0 {
+		return false
+	}
+	first := ids.sightings[id][ip][0]
+	during := map[string]bool{}
+	var latest nameSeen
+	for _, n := range names {
+		if !n.at.Before(first.Add(-coWindow)) && !n.at.After(last.Add(coWindow)) {
+			during[n.name] = true
+		}
+		if n.at.After(last.Add(coWindow)) && n.at.After(latest.at) {
+			latest = n
+		}
+	}
+	return len(during) > 0 && latest.name != "" && !during[latest.name]
+}
+
+// nameSeen is a confident hostname observed on an address.
+type nameSeen struct {
+	at   time.Time
+	name string
 }
 
 // anchorFor returns the MAC that held ip while the identifier was seen there:
@@ -555,6 +613,26 @@ func (e *engine) ipKey(ip string) string {
 		return k
 	}
 	return "ip:" + ip
+}
+
+// hostDeviceIDs maps each host key to the identifiers that resolve to it now,
+// sorted: every unshared identifier in a usable group, under the group's key
+// after the operator's merges. A shared or ambiguous identifier belongs to no
+// host, and an identifier seen only on an address another device has since
+// taken belongs to the device it describes, not to the address's new owner.
+func (e *engine) hostDeviceIDs() map[string][]string {
+	out := map[string][]string{}
+	for _, id := range sortedKeys(e.ids.parent) {
+		g := e.ids.groupOf(id)
+		if g == nil {
+			continue
+		}
+		k := e.canonical(g.groupKey())
+		if _, ok := e.hosts[k]; ok {
+			out[k] = append(out[k], id)
+		}
+	}
+	return out
 }
 
 // sharedIDs lists the identifiers that are shared, sorted.

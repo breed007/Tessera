@@ -22,7 +22,7 @@ func TestRuleCatalogMatchesInference(t *testing.T) {
 		t.Fatal(err)
 	}
 	inSource := map[string]bool{}
-	for _, m := range regexp.MustCompile(`"((?:port|vendor|hostname|apple|dhcp|banner|tcp):[a-z0-9-]+)"`).FindAllStringSubmatch(string(src), -1) {
+	for _, m := range regexp.MustCompile(`"((?:port|os|vendor|hostname|apple|dhcp|banner|tcp):[a-z0-9-]+)"`).FindAllStringSubmatch(string(src), -1) {
 		inSource[m[1]] = true
 	}
 	inCatalog := map[string]bool{}

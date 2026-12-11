@@ -3,6 +3,7 @@ package active
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -333,25 +334,99 @@ func TestProbeOnceHonorsExclusions(t *testing.T) {
 	}
 }
 
-// The source-level half of the guarantee: outside sender.go, nothing in this
-// package may open a socket, build an HTTP client or transport, or resolve a
-// name. A new technique that dials on its own fails here before it can send a
-// packet the guard never saw.
+// The source-level half of the guarantee: outside sender.go, nothing in the
+// collectors may open a socket, build an HTTP client or transport, or resolve
+// a name. A new technique that dials on its own fails here before it can send
+// a packet the guard never saw.
 func TestNoTechniqueBypassesTheSender(t *testing.T) {
-	// Packages that talk only to endpoints the operator configured by name
-	// (a controller, hypervisors, a DNS server, Fingerbank). Exclusions govern
-	// discovery probes, not integrations, so these are outside the guard by
-	// design (ARCHITECTURE §4.4). Webhook alerts live outside the collectors.
-	configuredEndpoints := map[string]string{
-		"unifi":      "the configured UniFi controller",
-		"proxmox":    "the configured Proxmox hypervisors",
-		"dns":        "the configured DNS server",
-		"fingerbank": "the Fingerbank API",
+	n, found := senderBypasses(t, "..")
+	if n < 20 {
+		t.Fatalf("scanned only %d files; the walk is broken", n)
 	}
+	for _, f := range found {
+		t.Error(f)
+	}
+}
+
+// The thorough-wake pass overlaps its waits for replies (2.0 B1): addresses
+// that never answer no longer cost a full timeout each, one after another.
+// Each target still gets exactly one echo, and an excluded one gets none.
+func TestWakePassOverlapsWaitsWithoutExtraProbes(t *testing.T) {
+	blocked := netip.MustParseAddr("192.0.2.200")
+	g := &setGuard{set: map[netip.Addr]bool{blocked: true}}
+	w := newWire()
+	p := NewProber(Config{Subnets: []string{"192.0.2.0/24"}, Guard: g, ICMP: true, ThoroughWake: true, MaxProbesPerSec: 100000}.WithTechniques(), nil)
+	p.icmpTimeout = 100 * time.Millisecond
+	p.pinger = w.pinger()
+	defer p.pinger.Close()
+
+	var targets []netip.Addr
+	for i := 1; i <= 64; i++ {
+		targets = append(targets, netip.AddrFrom4([4]byte{192, 0, 2, byte(i)}))
+	}
+	targets = append(targets, blocked)
+	start := time.Now()
+	p.wakePass(context.Background(), targets)
+	// One at a time this is 6.5 s of timeouts; overlapped, a few hundred ms.
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("wake pass over %d silent targets took %s", len(targets), d)
+	}
+	for _, ip := range targets[:64] {
+		if n := w.count(ip); n != 1 {
+			t.Errorf("%s got %d echoes, want 1", ip, n)
+		}
+	}
+	if n := w.count(blocked); n != 0 {
+		t.Errorf("the excluded target got %d echoes", n)
+	}
+}
+
+// The integrations are exempt function by function, not as packages: a probe
+// planted in an integration package's directory, beside its exempt client
+// constructor, is caught (2.0 B1).
+func TestSenderBypassCatchesAProbeInAnIntegrationPackage(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("unifi/client.go", "package unifi\nimport \"net/http\"\nfunc New() *http.Client { return &http.Client{Transport: &http.Transport{}} }\n")
+	write("unifi/sweep.go", "package unifi\nimport \"net\"\nfunc Sweep() { _, _ = net.Dial(\"tcp\", \"192.0.2.1:22\") }\n")
+	write("unifi/helper.go", "package unifi\nimport \"net/http\"\nfunc helper() *http.Client { return &http.Client{} }\n")
+	_, found := senderBypasses(t, root)
+	if len(found) != 2 || !strings.Contains(found[0]+found[1], "net.Dial") || !strings.Contains(found[0]+found[1], "http.Client") {
+		t.Errorf("found = %q, want the planted dial and the client built outside New", found)
+	}
+}
+
+// senderBypasses scans every non-test Go file under root and returns how many
+// it read and every send it found outside the exceptions.
+func senderBypasses(t *testing.T, root string) (int, []string) {
+	t.Helper()
+	var found []string
 	// Each exception is a send the guard cannot apply to, scoped to the
 	// function that makes it, with the reason. A file mapped to nil is
-	// skipped entirely.
+	// skipped entirely; only the sender itself is.
+	//
+	// The integrations talk only to endpoints the operator configured by
+	// name (a controller, hypervisors, a DNS server, Fingerbank). Exclusions
+	// govern discovery probes, not integrations, so their clients are
+	// outside the guard by design (ARCHITECTURE §4.4). Each is exempt in the
+	// one constructor that builds it, not as a package, so a probe added to
+	// one of those packages later is caught like any other. Webhook alerts
+	// live outside the collectors.
 	allowed := map[string]map[string][]string{
+		"unifi/client.go":    {"New": {"http.Client", "http.Transport"}}, // the configured UniFi controller
+		"proxmox/client.go":  {"New": {"http.Client", "http.Transport"}}, // the configured Proxmox hypervisors
+		"dns/dns.go":         {"New": {"http.Client"}},                   // the configured DNS server's API
+		"fingerbank/api.go":  {"NewAPI": {"http.Client"}},                // the Fingerbank API
+		"fingerbank/test.go": {"TestKey": {"http.Client"}},               // Settings: test a Fingerbank key
+
 		"active/sender.go": nil, // the seam itself
 		// A UDP "connect" to a public address asks the kernel which source
 		// address it would use. A UDP connect sends nothing.
@@ -384,16 +459,12 @@ func TestNoTechniqueBypassesTheSender(t *testing.T) {
 		"Syscall": true, "Syscall6": true, "RawSyscall": true, "RawSyscall6": true,
 	}
 
-	root := ".."
 	var files []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if _, ok := configuredEndpoints[d.Name()]; ok {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
@@ -403,9 +474,6 @@ func TestNoTechniqueBypassesTheSender(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(files) < 20 {
-		t.Fatalf("scanned only %d files; the walk is broken", len(files))
 	}
 	fset := token.NewFileSet()
 	for _, path := range files {
@@ -460,7 +528,7 @@ func TestNoTechniqueBypassesTheSender(t *testing.T) {
 						name = id.Name + "." + n.Sel.Name
 					}
 					if raw[pkg] && rawSends[n.Sel.Name] {
-						t.Errorf("%s: %s uses a raw socket package outside the sender", fset.Position(n.Pos()), name)
+						found = append(found, fmt.Sprintf("%s: %s uses a raw socket package outside the sender", fset.Position(n.Pos()), name))
 						return true
 					}
 					if !forbidden[n.Sel.Name] && !forbiddenQualified[name] {
@@ -469,12 +537,13 @@ func TestNoTechniqueBypassesTheSender(t *testing.T) {
 					if ok(scope, name) || ok(scope, "."+n.Sel.Name) {
 						return true
 					}
-					t.Errorf("%s: %s sends or resolves outside the sender", fset.Position(n.Pos()), name)
+					found = append(found, fmt.Sprintf("%s: %s sends or resolves outside the sender", fset.Position(n.Pos()), name))
 				case *ast.CompositeLit:
 					if sel, isSel := n.Type.(*ast.SelectorExpr); isSel {
 						if id, isIdent := sel.X.(*ast.Ident); isIdent && ((id.Name == "net" && (sel.Sel.Name == "Dialer" || sel.Sel.Name == "Resolver")) ||
-							(id.Name == "http" && (sel.Sel.Name == "Client" || sel.Sel.Name == "Transport"))) {
-							t.Errorf("%s: %s.%s built outside the sender", fset.Position(n.Pos()), id.Name, sel.Sel.Name)
+							(id.Name == "http" && (sel.Sel.Name == "Client" || sel.Sel.Name == "Transport"))) &&
+							!ok(scope, id.Name+"."+sel.Sel.Name) {
+							found = append(found, fmt.Sprintf("%s: %s.%s built outside the sender", fset.Position(n.Pos()), id.Name, sel.Sel.Name))
 						}
 					}
 				}
@@ -482,6 +551,7 @@ func TestNoTechniqueBypassesTheSender(t *testing.T) {
 			})
 		}
 	}
+	return len(files), found
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }

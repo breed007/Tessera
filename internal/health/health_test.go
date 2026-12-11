@@ -251,6 +251,7 @@ func newRig(t *testing.T) *rig {
 	r.ctl.SetCycleObserver(func(name string, c collector.Cycle) { r.tr.Observe(name, c) })
 	r.rc = reconcile.New(r.st, nil, reconcile.Params{Now: r.c.now})
 	r.al = alert.New(r.st, alert.Config{Enabled: true, Kind: "webhook", URL: srv.URL, Offline: true, Online: true}, nil)
+	r.al.SetClock(r.c.now)
 	r.al.SetAbsenceHold(func(ctx context.Context, snap entity.Snapshot, h entity.Host) bool {
 		return r.tr.Holds(ctx, r.st.CollectorsForSubjects, snap, h)
 	})
@@ -630,6 +631,58 @@ func TestPartialReadHoldsOnlyTheUnreadPart(t *testing.T) {
 	if hooks := r.webhooks(); len(hooks) != 2 || hooks[1].Subject != "" {
 		t.Fatalf("webhooks = %+v, want a summary for the five", hooks)
 	}
+}
+
+// Downtime (or a clock jump) longer than the window in the middle of a
+// collapse ends every hold at once. The devices the collapse was hiding each
+// get their event, and the webhook gets one summary, not one per device.
+func TestLongGapMidCollapseSendsOneSummary(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	r.run(6*time.Hour, always(span(1, 2)), 0)
+	before := len(r.webhooks())
+	r.c.t = r.c.t.Add(72 * time.Hour)
+	r.restart()
+	r.run(30*time.Minute, always(span(1, 2)), 18)
+	if n := r.events(alert.TypeOffline); n != 18 {
+		t.Fatalf("%d device_offline events, want 18", n)
+	}
+	hooks := r.webhooks()[before:]
+	var offline []alert.Event
+	for _, h := range hooks {
+		if h.Type == alert.TypeOffline {
+			offline = append(offline, h)
+		}
+	}
+	if len(offline) != 1 || offline[0].Subject != "" {
+		t.Fatalf("offline webhooks = %+v, want one summary", offline)
+	}
+}
+
+// A restart in the middle of a long partial read keeps the unread part held.
+// The restarted collector reports a failed cycle until it has read every part
+// once, and the partial samples before the restart count as full cycles, so
+// without the stored unread set those devices went offline at stale_after
+// instead of at the bound.
+func TestRestartDuringAPartialReadKeepsTheUnreadPartHeld(t *testing.T) {
+	r := newRig(t)
+	r.history(576)
+	var unread []string
+	for i := 16; i <= 20; i++ {
+		unread = append(unread, mac(i))
+	}
+	for range 12 * 12 {
+		r.c.t = r.c.t.Add(5 * time.Minute)
+		r.ctl.partial(t, r.c.t, span(1, 15), unread)
+		if r.c.t.Minute()%30 == 0 {
+			r.step()
+		}
+	}
+	r.restart()
+	if s := r.tr.State("stubctl"); s.Unread != 5 {
+		t.Fatalf("after the restart: %+v, want the five unread devices held", s)
+	}
+	r.run(24*time.Hour, always(nil), 0)
 }
 
 // A clock set back extends neither the grace after a recovery nor the hold:

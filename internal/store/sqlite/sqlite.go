@@ -293,6 +293,10 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 		like := "%" + q + "%"
 		args = append(args, like, like)
 	}
+	if c, a := excludeSubjects(f.ExcludeSubjects); c != "" {
+		where = append(where, c)
+		args = append(args, a...)
+	}
 	clause := ""
 	if len(where) > 0 {
 		clause = "WHERE " + strings.Join(where, " AND ")
@@ -343,9 +347,29 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 }
 
 // ObservationFacets returns the distinct sources and attributes present.
-func (s *Store) ObservationFacets(ctx context.Context) ([]string, []string, error) {
+// excludeSubjects is the WHERE condition leaving out rows about subjects, or
+// whose value names one (an address bound to a MAC), with its arguments.
+func excludeSubjects(subjects []string) (string, []any) {
+	if len(subjects) == 0 {
+		return "", nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(subjects)), ",")
+	args := make([]any, 0, 2*len(subjects))
+	for range 2 {
+		for _, s := range subjects {
+			args = append(args, s)
+		}
+	}
+	return "subject NOT IN (" + marks + ") AND value NOT IN (" + marks + ")", args
+}
+
+func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]string, []string, error) {
+	clause, args := excludeSubjects(exclude)
+	if clause != "" {
+		clause = " WHERE " + clause
+	}
 	distinct := func(col string) ([]string, error) {
-		rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT "+col+" FROM observations ORDER BY "+col)
+		rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT "+col+" FROM observations"+clause+" ORDER BY "+col, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -470,11 +494,12 @@ func (s *Store) ReplaceEntities(ctx context.Context, snap entity.Snapshot) error
 		if _, err := tx.ExecContext(ctx, `INSERT INTO hosts
 			(id, stable_id, display_name, device_class, os_guess, os_version, model, firmware, confidence,
 			 device_class_by, device_class_rules, os_guess_by, os_guess_rules,
-			 is_expected, ignored, tags, icon, notes, first_seen, last_seen)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 is_expected, ignored, tags, icon, notes, first_seen, last_seen, device_ids)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			h.ID, h.StableID, h.DisplayName, h.DeviceClass, h.OSGuess, h.OSVersion, h.Model, h.Firmware, h.Confidence,
 			h.DeviceClassBy, strings.Join(h.DeviceClassRules, ","), h.OSGuessBy, strings.Join(h.OSGuessRules, ","),
-			b2i(h.IsExpected), b2i(h.Ignored), strings.Join(h.Tags, ","), h.Icon, h.Notes, ft(h.FirstSeen), ft(h.LastSeen)); err != nil {
+			b2i(h.IsExpected), b2i(h.Ignored), strings.Join(h.Tags, ","), h.Icon, h.Notes, ft(h.FirstSeen), ft(h.LastSeen),
+			strings.Join(h.DeviceIDs, ",")); err != nil {
 			return fmt.Errorf("sqlite: insert host: %w", err)
 		}
 	}
@@ -512,11 +537,11 @@ func (s *Store) ReplaceEntities(ctx context.Context, snap entity.Snapshot) error
 	}
 	for _, c := range snap.Conflicts {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO conflicts
-			(id, subject, attribute, value_a, source_a, count_a, last_seen_a, value_b, source_b, count_b, last_seen_b, opened_at, resolved)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, subject, attribute, value_a, source_a, count_a, last_seen_a, value_b, source_b, count_b, last_seen_b, opened_at, resolved, conf_a, conf_b)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.Subject, c.Attribute, c.ValueA, c.SourceA, c.CountA, ft(c.LastSeenA),
 			c.ValueB, c.SourceB, c.CountB, ft(c.LastSeenB),
-			ft(c.OpenedAt), b2i(c.Resolved)); err != nil {
+			ft(c.OpenedAt), b2i(c.Resolved), c.ConfA, c.ConfB); err != nil {
 			return fmt.Errorf("sqlite: insert conflict: %w", err)
 		}
 	}
@@ -577,7 +602,7 @@ func (s *Store) loadSubnets(ctx context.Context) ([]entity.Subnet, error) {
 func (s *Store) loadHosts(ctx context.Context) ([]entity.Host, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, stable_id, display_name, device_class, os_guess, os_version, model, firmware, confidence,
 		device_class_by, device_class_rules, os_guess_by, os_guess_rules,
-		is_expected, ignored, tags, icon, notes, first_seen, last_seen FROM hosts ORDER BY id`)
+		is_expected, ignored, tags, icon, notes, first_seen, last_seen, device_ids FROM hosts ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -586,11 +611,14 @@ func (s *Store) loadHosts(ctx context.Context) ([]entity.Host, error) {
 	for rows.Next() {
 		var v entity.Host
 		var exp, ign int
-		var fs, ls, tags, dcRules, osRules string
+		var fs, ls, tags, dcRules, osRules, ids string
 		if err := rows.Scan(&v.ID, &v.StableID, &v.DisplayName, &v.DeviceClass, &v.OSGuess, &v.OSVersion, &v.Model, &v.Firmware, &v.Confidence,
 			&v.DeviceClassBy, &dcRules, &v.OSGuessBy, &osRules,
-			&exp, &ign, &tags, &v.Icon, &v.Notes, &fs, &ls); err != nil {
+			&exp, &ign, &tags, &v.Icon, &v.Notes, &fs, &ls, &ids); err != nil {
 			return nil, err
+		}
+		if ids != "" {
+			v.DeviceIDs = strings.Split(ids, ",")
 		}
 		if dcRules != "" {
 			v.DeviceClassRules = strings.Split(dcRules, ",")
@@ -696,7 +724,7 @@ func (s *Store) loadTopology(ctx context.Context) ([]entity.Topology, error) {
 }
 
 func (s *Store) loadConflicts(ctx context.Context) ([]entity.Conflict, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, subject, attribute, value_a, source_a, count_a, last_seen_a, value_b, source_b, count_b, last_seen_b, opened_at, resolved FROM conflicts ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, subject, attribute, value_a, source_a, count_a, last_seen_a, value_b, source_b, count_b, last_seen_b, opened_at, resolved, conf_a, conf_b FROM conflicts ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -706,7 +734,7 @@ func (s *Store) loadConflicts(ctx context.Context) ([]entity.Conflict, error) {
 		var v entity.Conflict
 		var res int
 		var op, lsa, lsb string
-		if err := rows.Scan(&v.ID, &v.Subject, &v.Attribute, &v.ValueA, &v.SourceA, &v.CountA, &lsa, &v.ValueB, &v.SourceB, &v.CountB, &lsb, &op, &res); err != nil {
+		if err := rows.Scan(&v.ID, &v.Subject, &v.Attribute, &v.ValueA, &v.SourceA, &v.CountA, &lsa, &v.ValueB, &v.SourceB, &v.CountB, &lsb, &op, &res, &v.ConfA, &v.ConfB); err != nil {
 			return nil, err
 		}
 		v.Resolved = res != 0

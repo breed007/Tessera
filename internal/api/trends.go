@@ -30,7 +30,7 @@ type TrendsView struct {
 
 func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	snap, err := s.entitiesAll(ctx)
+	snap, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -61,6 +61,25 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	// Availability: replay every transition, tracking per-host online state, and
 	// emit the total online count after the last transition at each timestamp.
 	if evs, err := s.store.AllAvailability(ctx); err == nil {
+		// A viewer's count leaves hidden devices out (2.0 B1).
+		var skip map[string]bool
+		if !canSeeHidden(r) {
+			all, err := s.entitiesAll(ctx)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			skip = s.exclusions.HiddenSubjects(all)
+		}
+		if len(skip) > 0 {
+			kept := evs[:0]
+			for _, e := range evs {
+				if !skip[e.StableID] {
+					kept = append(kept, e)
+				}
+			}
+			evs = kept
+		}
 		state := map[string]bool{}
 		online := 0
 		for i, e := range evs {

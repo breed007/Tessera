@@ -21,6 +21,10 @@ type scored struct {
 // or low-confidence noise from opening spurious conflicts. (Configurable later.)
 const conflictFloor = 10.0
 
+// holdFloor is the lower floor a repeatedly reported model value keeps its
+// claim down to under the specificity guard (see mostSpecific).
+const holdFloor = conflictFloor / 4
+
 // effective applies recency decay to a raw confidence (§3.3): confidence halves
 // every confidenceHalfLife of age. now is captured once per rebuild so a single
 // reconciliation is internally consistent.
@@ -98,6 +102,26 @@ func (r *resolver) winnerByConfidence() (scored, bool) {
 	return best, have
 }
 
+// bestExcept returns the best-ranked candidate that skip does not reject and
+// whose effective confidence is at least floor, or
+// ok=false if there is none.
+func (r *resolver) bestExcept(skip func(observation.Observation) bool, floor float64) (scored, bool) {
+	var best scored
+	var have bool
+	if r == nil {
+		return best, false
+	}
+	for _, c := range r.cands {
+		if skip(c.obs) || c.eff < floor {
+			continue
+		}
+		if !have || better(c, best) {
+			best, have = c, true
+		}
+	}
+	return best, have
+}
+
 // laterManual breaks ties between manual annotations by recency then id.
 func laterManual(a, b scored) bool {
 	if !a.obs.ObservedAt.Equal(b.obs.ObservedAt) {
@@ -141,6 +165,18 @@ func (r *resolver) bestFromSource(src string) (scored, bool) {
 // When the guard does override the ranked winner, the reconciler opens a
 // model conflict between the two, so the choice is visible and correctable.
 //
+// The floor has hysteresis (2.0 B1). A value reported more than once has
+// held the model, and it keeps its claim down to holdFloor, a quarter of the
+// entry floor. Without that, a value from a source that reports about once a
+// week decayed below the floor a few hours before each report, and the model
+// flipped to the vaguer value and back every week. A one-off report still has
+// to clear the full floor, and the hold still runs out: at the default
+// half-life, two extra half-lives (six days) past the entry floor.
+//
+// It is decided from the log alone (how many rows carry the value), so a
+// replay gives the same answer, and compaction keeps it: it keeps the first
+// and latest row of every value.
+//
 // A manual value is returned as it is. An operator who shortens a model has
 // corrected it, and the guard is about collectors, not about overruling the
 // person running Tessera.
@@ -148,11 +184,15 @@ func (r *resolver) mostSpecific(w scored) scored {
 	if w.obs.Source == observation.SourceManual {
 		return w
 	}
+	reports := map[string]int{}
+	for _, c := range r.cands {
+		reports[c.obs.Value]++
+	}
 	for {
 		var next scored
 		var have bool
 		for _, c := range r.cands {
-			if c.eff < conflictFloor {
+			if c.eff < conflictFloor && (reports[c.obs.Value] < 2 || c.eff < holdFloor) {
 				continue
 			}
 			if naming.LessSpecific(w.obs.Value, c.obs.Value) && (!have || better(c, next)) {

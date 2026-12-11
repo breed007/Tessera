@@ -42,8 +42,9 @@ func (s *Server) handleSubnet(w http.ResponseWriter, r *http.Request) {
 	}
 	// The address map keeps hidden devices' addresses: they are in use, and
 	// showing them as free would offer them for reuse. Only the device behind
-	// them is left out, unless include_hidden asks for it.
-	snap, err := s.entitiesAll(r.Context())
+	// them is left out, unless include_hidden asks for it. A viewer is told
+	// nothing about hidden devices, so for a viewer their addresses are free.
+	snap, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

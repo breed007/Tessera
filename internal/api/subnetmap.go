@@ -118,11 +118,15 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	all, err := s.entitiesAll(r.Context())
+	// A viewer is told nothing about hidden devices (2.0 B1): their
+	// addresses are not in the layer the map is built from, so they read as
+	// free, like any address nothing holds.
+	all, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	viewer := !canSeeHidden(r)
 	var sn *entity.Subnet
 	for i := range all.Subnets {
 		if p, err := netip.ParsePrefix(all.Subnets[i].CIDR); err == nil && p.Masked() == prefix {
@@ -194,7 +198,10 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 			e.State = "broadcast"
 			return e
 		}
-		_, noProbe := s.exclusions.ProbeExclusion(ip)
+		ex, noProbe := s.exclusions.ProbeExclusion(ip)
+		if noProbe && viewer && ex.Reach.Hidden() {
+			noProbe = false // the mark would say a hidden exclusion is there
+		}
 		a, seen := observed[ip]
 		if !seen || a.State == entity.StateFree {
 			if noProbe {
@@ -362,29 +369,29 @@ func addrOffset(base, ip netip.Addr) int {
 	return int(bv - av)
 }
 
-// Weak or corroborating sources for an operating system: a guess from an open
-// port or banner, a TCP behavior fingerprint, the generic inference layer, or
-// a conclusion the reconciler kept after compaction. A disagreement with one
-// of these is worth reading on the device page, not worth a mark on the floor.
-var weakOSSources = map[string]bool{
-	string(observation.SourceActiveTCP):    true,
-	string(observation.SourceActiveTCPBeh): true,
-	string(observation.SourceInferred):     true,
-	string(observation.SourceReconcile):    true,
-}
+// osChipFloor is the confidence both sides of an operating-system
+// disagreement must carry for it to chip a tile. Below it a side is a guess:
+// an OS read from a service type (50), a UPnP server string (45), or a
+// verdict resting on an open port alone, which is capped at
+// observation.PortOnlyCap (65). The floor sits just above that cap, so no
+// port-only guess ever chips, and a new guess-based source is covered by its
+// confidence rather than by being added to a list (2.0 B1). A disagreement
+// below the floor is worth reading on the device page, not worth a mark on
+// the floor.
+const osChipFloor = observation.PortOnlyCap + 1
 
 // identityConflict reports whether a disagreement is about what the device is,
 // which is what the chipped corner marks (design §3). Class, model and vendor
-// always are. The operating system is when both sides are sources that
-// identify it directly. Names and everything else stay visible in the host
-// page, the conflicts list and the list view's filter, but do not chip the
-// tile: on a real network they would chip nearly every one.
+// always are. The operating system is when both sides are confident
+// (osChipFloor). Names and everything else stay visible in the host page, the
+// conflicts list and the list view's filter, but do not chip the tile: on a
+// real network they would chip nearly every one.
 func identityConflict(c entity.Conflict) bool {
 	switch observation.Attribute(c.Attribute) {
 	case observation.AttrDeviceClass, observation.AttrModel, observation.AttrOUIVendor:
 		return true
 	case observation.AttrOSGuess:
-		return !weakOSSources[c.SourceA] && !weakOSSources[c.SourceB]
+		return c.ConfA >= osChipFloor && c.ConfB >= osChipFloor
 	}
 	return false
 }

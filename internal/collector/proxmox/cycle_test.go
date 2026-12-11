@@ -22,7 +22,7 @@ func (nopAppender) Append(context.Context, observation.Observation) (int64, erro
 // vouched for as usual (2.0 E6). Before one full read there is nothing to
 // name, so the same failure is a failed cycle.
 func TestOneNodeDownHoldsOnlyItsGuests(t *testing.T) {
-	var down atomic.Bool
+	var down, migrated atomic.Bool
 	down.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/api2/json")
@@ -31,8 +31,12 @@ func TestOneNodeDownHoldsOnlyItsGuests(t *testing.T) {
 			w.Write([]byte(`{"data":[{"node":"pve1"},{"node":"pve2"}]}`))
 		case strings.HasPrefix(p, "/nodes/pve2/") && down.Load():
 			http.Error(w, "node offline", http.StatusServiceUnavailable)
+		case p == "/nodes/pve1/qemu" && migrated.Load():
+			w.Write([]byte(`{"data":[{"vmid":101,"name":"a"},{"vmid":201,"name":"b"}]}`))
 		case p == "/nodes/pve1/qemu":
 			w.Write([]byte(`{"data":[{"vmid":101,"name":"a"}]}`))
+		case p == "/nodes/pve1/qemu/201/config":
+			w.Write([]byte(`{"data":{"net0":"virtio=02:00:00:00:E6:02,bridge=vmbr0"}}`))
 		case p == "/nodes/pve2/qemu":
 			w.Write([]byte(`{"data":[{"vmid":201,"name":"b"},{"vmid":202,"name":"c"}]}`))
 		case strings.HasSuffix(p, "/lxc"):
@@ -70,5 +74,12 @@ func TestOneNodeDownHoldsOnlyItsGuests(t *testing.T) {
 	c := poll()
 	if c.Err == nil || !c.Partial || c.Devices != 3 || !slices.Equal(c.Unread, []string{"02:00:00:00:e6:02", "02:00:00:00:e6:03"}) {
 		t.Fatalf("node down after a full read: %+v, want a partial read of 3 holding the two guests on the node that is down", c)
+	}
+	// Guest 201 is migrated to the healthy node while the other is down. It
+	// is read there, so it counts once and is not held (2.0 B1).
+	migrated.Store(true)
+	c = poll()
+	if c.Err == nil || !c.Partial || c.Devices != 3 || !slices.Equal(c.Unread, []string{"02:00:00:00:e6:03"}) {
+		t.Fatalf("after a migration off the node that is down: %+v, want a partial read of 3 holding only the guest left there", c)
 	}
 }

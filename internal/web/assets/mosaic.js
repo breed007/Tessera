@@ -237,9 +237,16 @@
     });
   }
 
+  // showsTip reports whether a pointer resting on a tile should raise its
+  // tooltip: a mouse or a pen hovers, a finger does not. A tap is a press,
+  // and with nothing to move off the tile, a tooltip it raised would stay.
+  function showsTip(pointerType) {
+    return pointerType !== "touch";
+  }
+
   root.TesseraMosaic = {
     FAMILIES, FAMILY_LABEL, STATE_LABEL, FLAG_LABEL,
     tileClass, tileLabel, flagWords, nextIndex, bedHTML, thumbHTML,
-    filterEntries, sortEntries, inUse, ipNum,
+    filterEntries, sortEntries, inUse, ipNum, showsTip,
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -48,8 +48,14 @@ func (s *Server) handleListExclusions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
+	// A hidden exclusion names the device it hides and why, so a viewer
+	// does not see it (2.0 B1).
+	viewer := !canSeeHidden(r)
 	out := make([]exclusionView, 0, len(rows))
 	for _, e := range rows {
+		if viewer && e.Reach.Hidden() {
+			continue
+		}
 		v := exclusionView{Exclusion: e, State: e.State(now)}
 		if e.Kind == entity.TargetMAC || e.Kind == entity.TargetFQDN {
 			v.Addresses = s.exclusions.Addresses(e.ID)

@@ -32,6 +32,17 @@ func TestParseTarget(t *testing.T) {
 		{"0:0:5e:0:53:5", entity.TargetMAC, "00:00:5e:00:53:05"},
 		{"2001:db8::5e:53", entity.TargetIP, "2001:db8::5e:53"},
 		{"host-1.lab.example", entity.TargetFQDN, "host-1.lab.example"},
+		// A host name shaped like a dotted MAC is a host name unless all
+		// three groups are hex (2.0 B1).
+		{"cafe.babe.home", entity.TargetFQDN, "cafe.babe.home"},
+		{"0000.5e00.53zz", entity.TargetFQDN, "0000.5e00.53zz"},
+		{"cafe.babe.beef", entity.TargetFQDN, "cafe.babe.beef"},
+		{"dead.beef.cafe", entity.TargetFQDN, "dead.beef.cafe"},
+		{"cafe.babe.bee5", entity.TargetMAC, "ca:fe:ba:be:be:e5"},
+		// Eight colon groups are an IPv6 address in full form, whatever the
+		// width of the groups; only six groups are ever a MAC.
+		{"1:2:3:4:5:6:7:8", entity.TargetIP, "1:2:3:4:5:6:7:8"},
+		{"1:2:3:4:5:6:7:800", entity.TargetIP, "1:2:3:4:5:6:7:800"},
 	}
 	for _, c := range good {
 		kind, norm, err := ParseTarget(c.in)
@@ -42,6 +53,7 @@ func TestParseTarget(t *testing.T) {
 	bad := map[string]string{
 		"":                        "required",
 		"   ":                     "required",
+		"00:00:5e:00:53:01:00:11": "8-byte hardware address",
 		"192.0.2.5/24":            "host bits",
 		"192.0.2.0/33":            "CIDR",
 		"300.1.2.3":               "letter", // all-numeric is not a host name
@@ -50,9 +62,7 @@ func TestParseTarget(t *testing.T) {
 		"zz:00:5e:00:53:01":       "",
 		"bad_host!.example":       "not allowed",
 		"printer":                 "fully qualified", // single label: depends on the search list
-		"00:00:5e:00:53:01:00:11": "48-bit",          // EUI-64 shape, not an IPv6 address
 		"00-00-5e-00-53-0g":       "MAC",
-		"0000.5e00.53zz":          "MAC",
 		"00:00:00:00:00:00":       "broadcast",
 		"ff:ff:ff:ff:ff:ff":       "broadcast",
 		"0.0.0.0":                 "device address",

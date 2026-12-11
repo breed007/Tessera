@@ -20,7 +20,7 @@ import (
 // binary dependency-free.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	snap, err := s.entitiesAll(ctx)
+	snap, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -119,7 +119,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		h := host[*sv.HostID]
-		if h.Ignored {
+		if h.Ignored || !portrisk.Reviewable(h.DeviceClass, h.SuspectedDecoy) {
 			continue
 		}
 		risk, ok := portrisk.Classify(sv.Port)

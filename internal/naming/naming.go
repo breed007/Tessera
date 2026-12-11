@@ -14,6 +14,7 @@
 package naming
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -174,6 +175,90 @@ func LessSpecific(candidate, current string) bool {
 		}
 	}
 	return i == len(c)
+}
+
+// Clean makes an upstream string safe to show on one line: control and
+// format characters (a NUL, a newline, a bidi override, a zero-width joiner)
+// become spaces, runs of white space become one space, and the ends are
+// trimmed. A value made only of such characters comes back empty.
+//
+// Collectors pass on what devices and controllers report, and a model string
+// carrying a newline or a right-to-left override reads differently from what
+// it says in every list and export it reaches.
+func Clean(s string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError || unicode.IsSpace(r) {
+			space = b.Len() > 0
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Maker returns the company in makers that model names as its maker, or ""
+// when none does. A maker is named when its whole name begins the model
+// ("Example Labs Widget" and "Example Labs"), or when the model begins with
+// the maker's first word and the rest of the maker's name is only a generic
+// corporate word ("Example Widget" and "Example Technologies"). The first
+// word alone must point to one maker. makers are display names, without legal
+// suffixes (Vendor).
+//
+// It answers a narrow question: a device built around a radio module carries
+// the module maker's OUI, so its vendor reads as the module maker. When the
+// device's model names a company Tessera already knows from another device's
+// registry entry, that company made the device.
+func Maker(model string, makers []string) string {
+	m := tokens(model)
+	if len(m) < 2 {
+		return "" // a model that is only a company name says nothing about a product
+	}
+	best, bestLen := "", 0
+	byBrand := map[string][]string{}
+	for _, mk := range makers {
+		w := tokens(mk)
+		if len(w) == 0 || IsComponent(mk) {
+			continue
+		}
+		if len(w) < len(m) && equalTokens(m[:len(w)], w) && len(w) > bestLen {
+			best, bestLen = mk, len(w)
+		}
+		if len(w) > 1 && genericTail(w[1:]) && !slices.Contains(byBrand[w[0]], mk) {
+			byBrand[w[0]] = append(byBrand[w[0]], mk)
+		}
+	}
+	if best != "" {
+		return best
+	}
+	if c := byBrand[m[0]]; len(c) == 1 {
+		return c[0]
+	}
+	return ""
+}
+
+// genericTail reports whether every word is a generic corporate word, the
+// kind that follows a brand in a registered company name.
+func genericTail(ws []string) bool {
+	for _, w := range ws {
+		if !corporateWord[w] {
+			return false
+		}
+	}
+	return true
+}
+
+var corporateWord = map[string]bool{
+	"technologies": true, "technology": true, "tech": true, "electronics": true,
+	"networks": true, "networking": true, "systems": true, "labs": true,
+	"digital": true, "international": true, "group": true, "holdings": true,
+	"industries": true, "products": true, "devices": true, "communications": true,
+	"global": true, "usa": true, "america": true, "europe": true,
 }
 
 // tokens splits s into lower-case runs of letters and digits.

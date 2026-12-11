@@ -70,6 +70,21 @@ func (s *Store) DeleteExclusion(ctx context.Context, id int64) error {
 	return nil
 }
 
+// ClearExclusionExpiry removes an exclusion's expiry in place, so it stays in
+// effect until deleted. One statement: the row is never absent, so the
+// address it covers is never left open to probing. store.ErrNotFound when
+// absent.
+func (s *Store) ClearExclusionExpiry(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE exclusions SET expires_at = '' WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 // ApproveExclusion marks a pending suggestion approved. store.ErrNotFound when
 // no pending suggestion has that id.
 func (s *Store) ApproveExclusion(ctx context.Context, id int64, by string, at time.Time) error {

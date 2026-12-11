@@ -65,7 +65,8 @@ active_probe:
   # connection and then send nothing looks like a decoy (a honeypot); this needs
   # discovery.active_banners. Tessera suggests excluding it from probing and
   # waits for an operator to approve. Set this to true to apply suggestions at
-  # once; each automatic exclusion lasts 14 days, then the host is re-checked.
+  # once. An automatic exclusion is never probed to check on it; it is lifted
+  # only when a DHCP lease or the controller's client list shows a device there.
   # Honeypots a UniFi controller declares are always excluded, whatever this says.
   auto_exclude_suspected_decoys: false
   udp_ports: [5353, 1900]                # mDNS + SSDP by default; add e.g. 53, 123, 161, 500

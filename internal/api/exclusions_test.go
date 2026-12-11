@@ -259,7 +259,7 @@ func TestControllerAndSuggestedOrigins(t *testing.T) {
 		t.Errorf("approving a controller exclusion → %d, want 404", code)
 	}
 	states := map[int64]string{}
-	for _, v := range h.list(h.viewer) {
+	for _, v := range h.list(h.operator) {
 		states[v.ID] = v.State
 	}
 	if states[sug] != "pending" || states[ctl] != "active" {

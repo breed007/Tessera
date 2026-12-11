@@ -224,11 +224,13 @@ the fold, from the log alone:
   its latest pass, keyed on the group's anchor MAC or else its strongest
   identifier. The claim ends when another device answers on the address:
   something answered a probe there after the identifier was last seen on it,
-  and the identifier has since been seen on another address or went unseen
-  there for longer than `stale_after`. The address then becomes whatever now
-  answers on it, an `ip:` host if that device publishes nothing. A device that
-  moves keeps its old address as history until something else answers there,
-  as a MAC host does.
+  and the identifier has since been seen on another address; or another
+  identifier was seen there in a later pass. The address then becomes
+  whatever now answers on it, an `ip:` host if that device publishes nothing.
+  Time alone ends no claim: a device that keeps answering but stops presenting
+  its identifier for longer than `stale_after` is still the same host. A
+  device that moves keeps its old address as history until something else
+  answers there, as a MAC host does.
 
 **Annotations and merges follow the key.** An annotation on an
 identifier-keyed host is recorded against the key (subject type `host`), and
@@ -331,6 +333,15 @@ exclusion has a **target** (IP, CIDR, MAC or FQDN), a **reach**, a free-text
 **expiry**. It is operator workflow state in its own table, outside the log: it
 changes what Tessera does and shows, never what it has recorded.
 
+A MAC target may be written with colons or hyphens (six groups), as 12 bare
+hex digits, or in the dotted form `0000.5e00.5301`. The dotted form is also
+the shape of a host name, so it is read as a MAC only when all three groups
+are hex and the last one contains a digit: no top-level domain does, so
+`dead.beef.cafe` and `cafe.babe.home` are host names. A MAC whose last four
+digits are all letters is written with colons. Eight colon groups of two hex
+digits are refused as an 8-byte hardware address rather than read as IPv6;
+other colon forms are IPv6.
+
 | Reach | Effect |
 |---|---|
 | `no-probe` | The prober never sends the target a packet |
@@ -341,7 +352,16 @@ In the address map behind the mosaic (`GET /api/v1/subnet/{cidr}/map`), an
 address held by a hidden device keeps its state, so it is never offered as
 free, and carries only the `hidden`, `no-probe` and `no-alert` flags: no name,
 MAC, class or conflict. `include_hidden` works there as it does on every other
-read, for every role that can read.
+read.
+
+Hidden is access control for viewers. `include_hidden` is honored only for an
+operator or admin; a viewer gets nothing about a hidden device on any read,
+not even that its address is in use. The map shows the address as free and
+the counts follow; host detail returns 404; events, observations, conflict
+resolutions and the availability trend leave its subjects out; and the hidden
+exclusion is not in a viewer's exclusion list. The reads built from the entity
+layer go through `entitiesFor` or `entities`, and the ones read straight from
+the store filter on `Registry.HiddenSubjects`.
 
 `no-probe` and `no-alert` are independent; `hidden` implies both. The 1.x
 `Ignored` flag was migrated to `no-alert` (migration 0021) because that is
@@ -367,8 +387,13 @@ they are stored, so a restart keeps them. An FQDN is resolved at the start of
 each sweep; a failed or empty answer keeps the previous addresses and logs a
 warning, and the last good answer is stored so a restart with DNS down still
 excludes it. Neither ever falls back to excluding nothing: over-excluding is the
-safe direction. The on-demand rescan also refuses any device an exclusion with
-`no-probe` covers, whatever its current addresses.
+safe direction. Another device that turns up on one of those last-known
+addresses is not probed either, so its host carries a mark for the MAC
+exclusion with `via: last-known-address`, reach `no-probe` only and a reason
+naming the address and the MAC: the device may be someone else's, so it is
+neither hidden nor kept out of review. The on-demand rescan also refuses any
+device an exclusion with `no-probe` covers, whatever its current addresses,
+and its 409 names the exclusion (`exclusion_id`, `exclusion_target`).
 
 **Exclusions govern discovery probes, not integrations.** Endpoints the
 operator configured by name (the UniFi controller, Proxmox hypervisors, the DNS
@@ -404,10 +429,15 @@ The heuristic never fires on a host a controller, vendor fingerprint or
 operator has described. Deleting a pending suggestion declines it for good; a
 pending suggestion whose host stops qualifying (a banner appears, or the
 evidence ages out) is withdrawn. Nothing applies by itself unless
-`active_probe.auto_exclude_suspected_decoys` is set, and then each automatic
-exclusion expires after 14 days: it stops the probing that could clear the
-host, so after expiry probing resumes and the host is excluded again only on
-fresh evidence.
+`active_probe.auto_exclude_suspected_decoys` is set. An automatic exclusion
+never expires and is never cleared by probing the address, which would send a
+real decoy the probes the exclusion exists to stop. It is lifted only on
+evidence that needs no probe, newer than the exclusion: a DHCP lease on the
+address, or a binding of a MAC to it from the controller's client list, the
+DHCP lease table or passive DHCP (`decoy.LiftEvidence`). A decoy asks for no
+lease and a controller does not list its own honeypot as a client. Automatic
+exclusions written by an E3 build with a 14-day expiry are rewritten without
+one.
 
 **A current honeypot has no owner MAC.** The gateway hosting it answers ARP for
 its address, so an ARP binding to it is real, but the reconciler never lets one
@@ -483,8 +513,12 @@ from them at startup, so a collapse or an outage survives a restart.
   part returned on its last good read (`collector.Parts`) and names those of
   the failed parts; only they are held. The sample counts the unread parts at
   their last size, so a part that cannot be read does not look like a
-  collapse. The names are kept in memory only: until a restarted collector has
-  read every part once, a partial read is reported as a failed cycle.
+  collapse. The tracker stores the held names, each with when it was first
+  unread, so a restart does not release them early. The collector's own
+  record of its parts is in memory only: until a restarted collector has read
+  every part once, a partial read is reported as a failed cycle. A device read
+  this cycle under another part (a guest migrated off a node that is down) is
+  counted where it was read, not again from the part that could not be.
 - **Re-arming after acceptance:** if the count returns to the threshold of the
   baseline from before the accepted collapse, the acceptance was wrong. The
   accepted samples are dropped and the baseline is learned again from the
@@ -513,7 +547,10 @@ grace, but it cannot move a departed device's last sighting. In every case
 the devices still missing get their own `device_offline` events and
 availability rows, stamped when each was last seen, and the webhook receives
 one summary instead of one notification each. If they come back later, their
-returns are summarized the same way.
+returns are summarized the same way. The same goes for the first run after a
+gap longer than the window (Tessera stopped, or the clock jumped forward):
+every hold has ended by then, so the devices found offline are summarized
+too, rather than each announced as if it had just left.
 
 The tracker's clock never runs backward. A clock set back is absorbed into an
 offset, so it cannot lengthen a grace or a hold. The entity layer itself is
@@ -654,7 +691,22 @@ as a moved `model` or `vendor`.
   value shown and the ranked one, so the override is visible and correctable;
   when the more specific value wins on rank anyway, a vaguer form opens no
   conflict. A manual model is exempt: an operator who shortens a model has
-  corrected it.
+  corrected it. The floor has hysteresis: a value reported more than once
+  keeps its claim down to a quarter of the floor (2.5), so a value from a
+  source that reports about weekly no longer flips back and forth with a
+  vaguer one as it decays between reports. A one-off report still needs the
+  full floor.
+- **A model is cleaned before it is folded.** Control and format characters
+  (a NUL, a line break, a bidi override, a zero-width joiner) become spaces,
+  and runs of white space collapse. A model that is nothing else is no
+  candidate.
+- **A module maker gives way to the device's maker.** A device built around a
+  radio module carries the module maker's OUI, so the registry names the
+  module maker as its vendor. When the device's model begins with the name of
+  a company the registry gives for another device on the same network (the
+  whole name, or its first word when the rest is a generic corporate word
+  such as "Technologies" and only one known company has that first word),
+  that company is shown as the vendor. Otherwise the module maker stays.
 
 ### The confidence ladder
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/collector/active"
+	"github.com/breed007/Tessera/internal/entity"
 )
 
 // handleVersion reports the marketing version + build stamp for the UI footer.
@@ -75,7 +76,7 @@ func (s *Server) handleRescanHost(w http.ResponseWriter, r *http.Request) {
 	// the device's addresses here may be newer than the registry's view.
 	for _, m := range host.Exclusions {
 		if m.Reach.NoProbe() {
-			writeErr(w, http.StatusConflict, fmt.Sprintf("this device is excluded from probing (exclusion %d on %s: %s)", m.ID, m.Target, m.Reason))
+			writeExcluded(w, "this device is excluded from probing", m.ID, m.Target, m.Reason)
 			return
 		}
 	}
@@ -93,9 +94,9 @@ func (s *Server) handleRescanHost(w http.ResponseWriter, r *http.Request) {
 	}
 	// The prober refuses excluded addresses at the point of send regardless;
 	// filtering here lets the answer say so instead of reporting a probe.
-	targets, excluded, reason := s.withoutExcluded(targets)
+	targets, excluded, first := s.withoutExcluded(targets)
 	if len(targets) == 0 {
-		writeErr(w, http.StatusConflict, "this device is excluded from probing"+reason)
+		writeExcluded(w, "this device is excluded from probing", first.ID, first.Target, first.Reason)
 		return
 	}
 	// Synchronous: a host is a handful of addresses, done in seconds.
@@ -142,9 +143,9 @@ func (s *Server) handleRescanSubnet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "subnet not probeable: "+cidr)
 		return
 	}
-	targets, excluded, _ := s.withoutExcluded(targets)
+	targets, excluded, first := s.withoutExcluded(targets)
 	if len(targets) == 0 {
-		writeErr(w, http.StatusConflict, "every address in "+cidr+" is excluded from probing")
+		writeExcluded(w, "every address in "+cidr+" is excluded from probing", first.ID, first.Target, first.Reason)
 		return
 	}
 	// Asynchronous: a subnet can be hundreds of targets and take minutes. Detach
@@ -162,18 +163,31 @@ func (s *Server) handleRescanSubnet(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// withoutExcluded drops the addresses a no-probe exclusion covers. reason is
-// the first exclusion's reason, formatted for an error message ("" if none).
-func (s *Server) withoutExcluded(targets []netip.Addr) (kept []netip.Addr, excluded int, reason string) {
+// withoutExcluded drops the addresses a no-probe exclusion covers. first is
+// the exclusion that blocked the first dropped address (zero if none).
+func (s *Server) withoutExcluded(targets []netip.Addr) (kept []netip.Addr, excluded int, first entity.Exclusion) {
 	for _, t := range targets {
 		if e, ok := s.exclusions.ProbeExclusion(t); ok {
-			excluded++
-			if reason == "" && e.Reason != "" {
-				reason = " (" + e.Reason + ")"
+			if excluded == 0 {
+				first = e
 			}
+			excluded++
 			continue
 		}
 		kept = append(kept, t)
 	}
-	return kept, excluded, reason
+	return kept, excluded, first
+}
+
+// writeExcluded answers a rescan an exclusion refused with 409, naming the
+// exclusion in the message and as fields, so the operator can find the rule
+// that blocked it (2.0 B1).
+func writeExcluded(w http.ResponseWriter, msg string, id int64, target, reason string) {
+	msg = fmt.Sprintf("%s (exclusion %d on %s", msg, id, target)
+	if reason != "" {
+		msg += ": " + reason
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error": msg + ")", "exclusion_id": id, "exclusion_target": target,
+	})
 }

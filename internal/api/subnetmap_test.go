@@ -173,18 +173,23 @@ func TestSubnetMapOneBed(t *testing.T) {
 func TestIdentityConflict(t *testing.T) {
 	for _, tc := range []struct {
 		attr, a, b string
+		ca, cb     int
 		want       bool
 	}{
-		{"device_class", "unifi", "fingerbank", true},
-		{"model", "unifi", "active_mdns", true},
-		{string(observation.AttrOUIVendor), "unifi", "passive_arp", true},
-		{"os_guess", "active_ntlm", "active_ssh_hostkey", true},
-		{"os_guess", "active_tcp", "proxmox", false},
-		{"os_guess", "unifi", "active_tcp_behavior", false},
-		{"os_guess", "inferred", "fingerbank", false},
-		{"hostname", "passive_mdns", "passive_dhcp", false},
+		{"device_class", "unifi", "fingerbank", 30, 30, true},
+		{"model", "unifi", "active_mdns", 70, 88, true},
+		{string(observation.AttrOUIVendor), "unifi", "passive_arp", 90, 90, true},
+		{"os_guess", "active_ntlm", "active_ssh_hostkey", 86, 80, true},
+		{"os_guess", "active_tcp", "proxmox", observation.PortOnlyCap, 70, false},
+		{"os_guess", "unifi", "active_tcp_behavior", 70, 30, false},
+		// Guess-based sources the old source list missed: an OS read from a
+		// service type over mDNS, or from a UPnP server string.
+		{"os_guess", "passive_mdns", "active_media", 50, 76, false},
+		{"os_guess", "active_mdns", "unifi", 50, 70, false},
+		{"os_guess", "passive_ssdp", "active_ntlm", 45, 86, false},
+		{"hostname", "passive_mdns", "passive_dhcp", 90, 90, false},
 	} {
-		c := entity.Conflict{Attribute: tc.attr, SourceA: tc.a, SourceB: tc.b}
+		c := entity.Conflict{Attribute: tc.attr, SourceA: tc.a, SourceB: tc.b, ConfA: tc.ca, ConfB: tc.cb}
 		if got := identityConflict(c); got != tc.want {
 			t.Errorf("%s %s vs %s: chip %v, want %v", tc.attr, tc.a, tc.b, got, tc.want)
 		}
@@ -203,14 +208,28 @@ func TestSubnetMapCanonicalCIDR(t *testing.T) {
 	}
 }
 
-// A hidden device keeps its address in use and gives away nothing else; with
-// include_hidden every role gets what /api/v1/hosts gives it.
+// For an operator or admin, a hidden device keeps its address in use and
+// gives away nothing else; with include_hidden every role gets what
+// /api/v1/hosts gives it. A viewer is told nothing at all, include_hidden or
+// not: the address reads as free (2.0 B1).
 func TestSubnetMapHidden(t *testing.T) {
 	h := newMapHarness(t)
 	if code, _ := h.create(h.operator, map[string]any{"target": exMACa, "reach": "hidden", "reason": "bench"}); code != http.StatusCreated {
 		t.Fatal(code)
 	}
-	for _, tok := range []string{h.viewer, h.operator, testToken} {
+	for _, q := range []string{"", "?include_hidden=true"} {
+		code, m, body := h.subnetMap(h.viewer, "/api/v1/subnet/192.0.2.0%2F24/map"+q)
+		if code != 200 {
+			t.Fatalf("viewer → %d", code)
+		}
+		if e := entryAt(m, exIPa); e.State != "free" || e.Flags != nil || e.StableID != "" {
+			t.Errorf("viewer%s: hidden device's address = %+v, want it free with nothing on it", q, e)
+		}
+		if strings.Contains(strings.ToLower(body), exMACa) || m.Counts.InUse != 3 {
+			t.Errorf("viewer%s: the hidden device shows in the response (in use %d)", q, m.Counts.InUse)
+		}
+	}
+	for _, tok := range []string{h.operator, testToken} {
 		code, m, body := h.subnetMap(tok, "/api/v1/subnet/192.0.2.0%2F24/map")
 		if code != 200 {
 			t.Fatalf("→ %d", code)
@@ -243,6 +262,100 @@ func TestSubnetMapHidden(t *testing.T) {
 		if listed && !slices.Contains(e.Flags, "hidden") {
 			t.Errorf("include_hidden entry flags %v lack hidden", e.Flags)
 		}
+	}
+}
+
+// A hidden exclusion is access control for viewers (2.0 B1): on every read a
+// viewer gets nothing about the hidden device, include_hidden or not, while
+// an operator with include_hidden still sees it.
+func TestHiddenDeviceIsInvisibleToViewers(t *testing.T) {
+	h := newMapHarness(t)
+	ctx := context.Background()
+	stable := "mac:" + exMACa
+	if err := h.st.AppendEvents(ctx, []entity.Event{
+		{At: time.Now(), Kind: "device_online", StableID: stable, Message: "bench device online"},
+		{At: time.Now(), Kind: "device_online", StableID: "mac:" + exMACb, Message: "other device online"},
+		{At: time.Now(), Kind: "device_offline", StableID: stable, Message: "bench device offline"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := h.create(h.operator, map[string]any{"target": exMACa, "reach": "hidden", "reason": "bench"}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+
+	// A sync cursor stops at the last event the viewer was shown, so it does
+	// not reveal the hidden device's later event.
+	var page struct {
+		Events []entity.Event `json:"events"`
+		Cursor int64          `json:"cursor"`
+	}
+	_, out := h.do(h.viewer, "GET", "/api/v1/events?since=1", nil)
+	_ = json.Unmarshal([]byte(out), &page)
+	if len(page.Events) != 1 || page.Cursor != page.Events[0].ID {
+		t.Errorf("viewer events since 1 = %+v cursor %d, want only the other device's, and the cursor on it", page.Events, page.Cursor)
+	}
+	// The log's size and its facets leave out the hidden device's rows.
+	var vs, os Summary
+	_, out = h.do(h.viewer, "GET", "/api/v1/summary", nil)
+	_ = json.Unmarshal([]byte(out), &vs)
+	_, out = h.do(h.operator, "GET", "/api/v1/summary?include_hidden=true", nil)
+	_ = json.Unmarshal([]byte(out), &os)
+	if vs.Observations == 0 || vs.Observations >= os.Observations {
+		t.Errorf("viewer summary counts %d observations, operator with include_hidden %d", vs.Observations, os.Observations)
+	}
+	var vp, op ObservationsPage
+	_, out = h.do(h.viewer, "GET", "/api/v1/observations", nil)
+	_ = json.Unmarshal([]byte(out), &vp)
+	_, out = h.do(h.operator, "GET", "/api/v1/observations?include_hidden=true", nil)
+	_ = json.Unmarshal([]byte(out), &op)
+	if slices.Contains(vp.Sources, string(observation.SourceFingerbank)) || !slices.Contains(op.Sources, string(observation.SourceFingerbank)) {
+		t.Errorf("source facets: viewer %v, operator %v; only the hidden device has a fingerbank row", vp.Sources, op.Sources)
+	}
+	_, subnets := h.do(h.operator, "GET", "/api/v1/subnets", nil)
+	var nets []entity.Subnet
+	_ = json.Unmarshal([]byte(subnets), &nets)
+	var netID int64
+	for _, n := range nets {
+		if n.CIDR == mapNet {
+			netID = n.ID
+		}
+	}
+	type read struct{ path, leak string }
+	reads := []read{
+		{"/api/v1/hosts?include_hidden=true", exMACa},
+		{"/api/v1/subnet/192.0.2.0%2F24/map?include_hidden=true", exMACa},
+		{"/api/v1/subnet?include_hidden=true&id=" + itoa(netID), exMACa},
+		{"/api/v1/events?include_hidden=true", "bench device"},
+		{"/api/v1/observations?include_hidden=true&q=" + exMACa, exMACa},
+		{"/api/v1/export/hosts.csv?include_hidden=true", exMACa},
+		{"/api/v1/export/inventory.json?include_hidden=true", exMACa},
+		{"/api/v1/exclusions", exMACa},
+		{"/api/v1/metrics", exMACa},
+	}
+	for _, rd := range reads {
+		code, body := h.do(h.viewer, "GET", rd.path, nil)
+		if code != 200 {
+			t.Errorf("viewer %s → %d", rd.path, code)
+		}
+		if strings.Contains(strings.ToLower(body), rd.leak) {
+			t.Errorf("viewer %s shows the hidden device", rd.path)
+		}
+		if rd.path == "/api/v1/metrics" {
+			continue // no per-device series to compare against
+		}
+		if _, body := h.do(h.operator, "GET", rd.path, nil); !strings.Contains(strings.ToLower(body), rd.leak) {
+			t.Errorf("operator %s with include_hidden lacks the hidden device", rd.path)
+		}
+	}
+	if code, _ := h.do(h.viewer, "GET", "/api/v1/host?id="+stable, nil); code != http.StatusNotFound {
+		t.Errorf("viewer host detail → %d, want 404", code)
+	}
+	if code, _ := h.do(h.operator, "GET", "/api/v1/host?id="+stable, nil); code != 200 {
+		t.Errorf("operator host detail → %d", code)
+	}
+	// The viewer's hosts count matches the hosts it is shown.
+	if n := len(h.hostsAs(h.viewer, "")); n != len(h.hostsAs(h.operator, "")) {
+		t.Errorf("viewer sees %d hosts, operator without include_hidden %d", n, len(h.hostsAs(h.operator, "")))
 	}
 }
 

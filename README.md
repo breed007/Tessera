@@ -226,8 +226,12 @@ reach:
   *Ignore* action creates one of these, and upgrading from 1.x turns every
   ignored device into one.
 - **hidden:** both of the above, and the device is left out of lists and
-  exports unless a request asks for it with `include_hidden=true`
-  (`tessera export -include-hidden` on the command line).
+  exports unless an operator or admin asks for it with `include_hidden=true`
+  (`tessera export -include-hidden` on the command line). Hidden is access
+  control for viewers: a viewer's `include_hidden` is ignored, and no read
+  tells a viewer anything about a hidden device. Its address shows as free on
+  the map, its events and observations are left out, its host page is not
+  found, and the hidden exclusion itself is not listed.
 
 Add them in **Settings → Exclusions** or through the API
 (`GET/POST /api/v1/exclusions`, `DELETE /api/v1/exclusions/{id}`; writes need
@@ -262,14 +266,12 @@ answers. Deleting a suggestion declines it, and Tessera won't suggest that
 address again.
 
 Set `active_probe.auto_exclude_suspected_decoys: true` to apply suggestions
-without waiting. An automatic exclusion lasts 14 days. Once it expires, Tessera
-probes the device again on the next sweep. If the device still never answers,
-it is excluded for another 14 days; if it answers, it is treated like any other
-device. Because an excluded device is never probed, this re-check is the only
-way Tessera can notice that a suspect was a real device after all. The cost is
-that a real decoy sees one sweep of probes every 14 days and may log it. To
-avoid that, approve the suggestion yourself: an exclusion you approve does not
-expire.
+without waiting. An automatic exclusion does not expire, and Tessera never
+probes the address to check on it. It is lifted only when something other than
+a probe shows a real device there: a DHCP lease for the address, or the
+controller listing a client at it, seen after the exclusion was made. A decoy
+does neither. Once lifted, the address is probed like any other. You can
+delete an automatic exclusion yourself at any time.
 
 When the controller stops declaring a honeypot, its exclusion is removed and a
 device that takes over the address is shown normally.

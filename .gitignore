@@ -6,6 +6,8 @@
 *.db
 *.db-shm
 *.db-wal
+# `tessera demo` data (database, setup token, master key, lock)
+/tessera-demo/
 
 # Any config that may contain a real deployment's values is ignored. The two
 # shipped templates are not deployment configs and must stay tracked — nfpm
@@ -16,6 +18,8 @@
 /configs/*.yaml
 !/configs/tessera.example.yaml
 !/configs/tessera.minimal.yaml
+# Invented data only: runs Tessera on what `tessera demo` seeds.
+!/configs/demo.yaml
 
 # Editor / OS noise
 .DS_Store

@@ -86,11 +86,15 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 
 # See the whole pipeline without touching a network: seed synthetic
 # observations through the real write path, reconcile, print entities.
-./tessera demo -config configs/tessera.example.yaml
+# The demo writes only to its own data directory, ./tessera-demo (-data to
+# change it), never to the database a config names.
+./tessera demo
 
 # -full seeds a larger invented network (25 devices, 3 subnets, services,
-# topology and a real disagreement) — enough to explore the UI with.
-./tessera demo -full -config configs/tessera.example.yaml
+# topology and a real disagreement), enough to explore the UI with. The
+# demo config serves it on 127.0.0.1:10404 with nothing scanning.
+./tessera demo -full
+./tessera run -config configs/demo.yaml
 
 # Capture a redacted regression fixture for a device that is identified wrong.
 ./tessera fixture -subject 192.168.1.42 -note "what the device really is"
@@ -210,13 +214,19 @@ in the database. UI-entered credentials are **encrypted at rest** with a master 
 Settings that reconfigure collectors prompt a one-click **restart to apply**.
 
 The server **binds all interfaces by default** (set `api.listen_addr: 127.0.0.1:10404`
-for localhost-only). Set `api.tls: true` to serve over a self-signed certificate so
+for localhost-only). If the port or the data directory is already in use, most
+often by a second Tessera, `tessera run` changes nothing and exits with status
+78, which the systemd unit does not restart on; the journal says which one. Set `api.tls: true` to serve over a self-signed certificate so
 credentials aren't sent in cleartext. First-run setup needs the one-time setup
 token unless `api.require_setup_token: false`. Repeated failed sign-ins from one address
 are locked out with an increasing delay, and state-changing requests from another
 origin are refused — behind a reverse proxy over plain HTTP, pass the original
 host through (`Host` or `X-Forwarded-Host`) or the UI's own writes will be
-refused too. An optional bearer token
+refused too. Failed sign-ins and wrong setup tokens are counted per connecting
+address, and Tessera ignores forwarding headers for this, so behind a proxy
+everyone shares one count: someone else's guessing can lock you out as well.
+A sign-in lockout lasts up to five minutes and a setup-token lockout up to
+one; restarting Tessera clears both. An optional bearer token
 (`TESSERA_API_TOKEN`, admin-level) authenticates scripts via `Authorization: Bearer …`.
 
 ### Excluding devices

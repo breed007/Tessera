@@ -82,9 +82,12 @@ func originMatchesHost(origin string, r *http.Request) bool {
 // to loginMaxLockout. A success clears the record. Each bcrypt check costs tens
 // of milliseconds of CPU, so this also keeps a login flood from pinning a small
 // host.
+//
+// The record lives in memory only, so restarting Tessera clears it.
 type loginThrottle struct {
 	mu      sync.Mutex
 	now     func() time.Time
+	max     time.Duration // longest lockout
 	clients map[string]*loginRecord
 }
 
@@ -103,7 +106,19 @@ const (
 )
 
 func newLoginThrottle() *loginThrottle {
-	return &loginThrottle{now: time.Now, clients: make(map[string]*loginRecord)}
+	return &loginThrottle{now: time.Now, max: loginMaxLockout, clients: make(map[string]*loginRecord)}
+}
+
+// setupMaxLockout caps the lockout for wrong first-run setup tokens. Behind
+// a reverse proxy every client shares one address, so a guesser locks out
+// the operator too; a minute keeps that short while the 128-bit token stays
+// out of reach of guessing. A restart clears it at once.
+const setupMaxLockout = time.Minute
+
+func newSetupThrottle() *loginThrottle {
+	t := newLoginThrottle()
+	t.max = setupMaxLockout
+	return t
 }
 
 // retryAfter returns how long the client must wait before trying again, or zero
@@ -139,9 +154,9 @@ func (t *loginThrottle) fail(client string) {
 	rec.failures++
 	rec.last = now
 	if over := rec.failures - loginFreeFailures; over > 0 {
-		lock := loginMaxLockout
-		if over < 10 { // 2s << 9 already exceeds the cap
-			lock = min(loginBaseLockout<<(over-1), loginMaxLockout)
+		lock := t.max
+		if over < 10 { // 2s << 9 already exceeds either cap
+			lock = min(loginBaseLockout<<(over-1), t.max)
 		}
 		rec.until = now.Add(lock)
 	}

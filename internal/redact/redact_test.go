@@ -68,3 +68,58 @@ func TestError(t *testing.T) {
 		t.Error("the original must not be reachable by unwrapping")
 	}
 }
+
+// Credentials in the forms the controllers and protocols use.
+func TestTextHeadersCookiesAndEncodings(t *testing.T) {
+	for _, in := range []string{
+		`{"token":"ab\"ZZSECRET"}`,
+		`{"password":"a\\\"b ZZSECRET"}`,
+		`Authorization: Basic ZZSECRETdXNlcjpwYXNz`,
+		`authorization: digest ZZSECRET`,
+		`Cookie: PVEAuthCookie=PVE:root@pam:ZZSECRET`,
+		`CSRFPreventionToken: ZZSECRET`,
+		`csrf_token=ZZSECRET`,
+		`unifises=ZZSECRET`,
+		`token%3DZZSECRET`,
+		`token%3aZZSECRET`,
+		`community=ZZSECRET`,
+		`private key: ZZSECRET`,
+		`private_key=ZZSECRET`,
+		`token: ZZSECRET rejected`,
+		`ticket: Ticket2026Q4 renewed`,
+		`password=hunter rejected`,
+		`dial tcp token:4433ZZSECRET`,
+		// A person picks a password, community or key, so any word can be one.
+		`password: zzsecret two`,
+		`community: zzsecret was refused`,
+		`api_key: zzsecret cafe`,
+		`private key: zzsecret def`,
+		`passphrase: zzsecret now`,
+		`password: (zzsecret2)`,
+		`password: (zzsecret2 is wrong)`,
+		// Too long to be a word.
+		`token: zzsecretabcdefghijklmnopqrstuvwx is invalid`,
+	} {
+		if out := Text(in); strings.Contains(strings.ToLower(out), "zzsecret") || strings.Contains(out, "Ticket2026Q4") || strings.Contains(out, "hunter") {
+			t.Errorf("Text(%q) = %q, still holds the secret", in, out)
+		}
+	}
+}
+
+// Ordinary error text that only looks like a named secret stays readable.
+func TestTextLeavesErrorsReadable(t *testing.T) {
+	for _, in := range []string{
+		"proxmox: decode ticket: invalid character 'x' looking for beginning of value",
+		"dial tcp token:443: connect: connection refused",
+		"dial tcp token:443",
+		"sid 5 of 12 done",
+		"password: (none set)",
+		"the token is invalid",
+		"basic auth failed",
+		"community string not set",
+	} {
+		if out := Text(in); out != in {
+			t.Errorf("Text(%q) = %q, want it unchanged", in, out)
+		}
+	}
+}

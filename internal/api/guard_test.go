@@ -86,6 +86,23 @@ func TestRequestBodiesAreCapped(t *testing.T) {
 	}
 }
 
+// Wrong setup tokens lock out for at most a minute: behind a shared proxy
+// the lockout falls on the operator too.
+func TestSetupThrottleCap(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	th := newSetupThrottle()
+	th.now = func() time.Time { return now }
+	for range 40 {
+		th.fail("192.0.2.9")
+	}
+	if d := th.retryAfter("192.0.2.9"); d != setupMaxLockout {
+		t.Errorf("setup lockout = %v, want the %v cap", d, setupMaxLockout)
+	}
+	if setupMaxLockout > time.Minute {
+		t.Errorf("setup lockout cap %v is longer than a minute", setupMaxLockout)
+	}
+}
+
 func TestLoginThrottle(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	th := newLoginThrottle()

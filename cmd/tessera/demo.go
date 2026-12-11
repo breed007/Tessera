@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/app"
@@ -19,25 +21,44 @@ import (
 func cmdDemo(args []string) error {
 	// -full is handled here rather than in loadConfig, which is shared by every
 	// command and has no business knowing about a demo-only switch.
+	// -data likewise: the demo's own data directory.
 	full := false
+	dataDir := "tessera-demo"
 	rest := args[:0:0]
-	for _, a := range args {
-		if a == "-full" || a == "--full" {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-full" || a == "--full":
 			full = true
-			continue
+		case (a == "-data" || a == "--data") && i+1 < len(args):
+			dataDir = args[i+1]
+			i++
+		case strings.HasPrefix(a, "-data=") || strings.HasPrefix(a, "--data="):
+			dataDir = a[strings.IndexByte(a, '=')+1:]
+		default:
+			rest = append(rest, a)
 		}
-		rest = append(rest, a)
 	}
 	cfg, log, err := loadConfig(rest, "demo")
 	if err != nil {
 		return err
 	}
+	// The demo never writes into the configured install. It seeds its own
+	// data directory, locked like a daemon's, with no API and nothing
+	// started; configs/demo.yaml runs Tessera on it to explore the UI.
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return fmt.Errorf("demo: %w", err)
+	}
+	cfg.Storage.Driver = "sqlite"
+	cfg.Storage.DSN = filepath.Join(dataDir, "tessera.db")
+	cfg.API.Enabled = false
 	ctx := context.Background()
-	a, err := app.New(ctx, cfg, log)
+	a, err := app.NewDaemon(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
 	defer a.Close()
+	fmt.Fprintf(os.Stderr, "tessera demo: seeding %s\n", cfg.Storage.DSN)
 
 	// t0 anchors the synthetic timeline so the demo is deterministic.
 	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

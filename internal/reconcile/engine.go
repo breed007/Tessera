@@ -816,7 +816,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			// reconcile, with no migration.
 			host.DeviceClass = s.obs.Value // already canonical — see hostAttr
 			host.DeviceClassBy = string(s.obs.Source)
-			host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
+			host.Confidence = e.hostConfidence(h, s)
 		}
 		// The confidence is the class's when there is one, else the OS's. It
 		// is owned by whichever set it, even at 0: a stated class whose
@@ -827,7 +827,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			host.OSGuess = s.obs.Value
 			host.OSGuessBy = string(s.obs.Source)
 			if !confOwned {
-				host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
+				host.Confidence = e.hostConfidence(h, s)
 				confOwned = true
 			}
 		}
@@ -1269,6 +1269,17 @@ func winnerScored(r *resolver) (scored, bool) {
 		return scored{}, false
 	}
 	return r.winner()
+}
+
+// hostConfidence is the figure a winning kind or OS gives the host: its
+// confidence decayed with age, discounted for a randomized MAC. A value the
+// operator set does not decay (2.0 B2): it is as true today as when it was
+// set, so it keeps the confidence it was recorded with.
+func (e *engine) hostConfidence(h *hostAcc, s scored) int {
+	if s.obs.Source == observation.SourceManual {
+		return clampConf(float64(s.obs.Confidence))
+	}
+	return clampConf(s.eff * e.randomizedFactor(h))
 }
 
 func clampConf(f float64) int {

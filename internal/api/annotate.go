@@ -51,19 +51,22 @@ var clearable = map[string][]observation.Attribute{
 // clearManual retracts the operator's own observations of attrs among the
 // rows the reconciler folds into the device (hostObservations: its key, its
 // hardware addresses, its addresses, a former identifier and the hosts merged
-// into it) and any resolution recorded under one of its keys, returning how
-// many log rows were removed.
-func (s *Server) clearManual(ctx context.Context, stableID string, attrs []observation.Attribute) (int64, error) {
+// into it, and an identifier it shares with other devices) and any
+// resolution recorded under one of its keys. It returns how many log rows
+// were removed and whether any was on a shared identifier, which clears the
+// value for every device that carries it.
+func (s *Server) clearManual(ctx context.Context, stableID string, attrs []observation.Attribute) (removed int64, onShared bool, err error) {
 	keys := []string{stableID}
 	var obs []observation.Observation
+	var shared map[string]bool
 	snap, err := s.entitiesAll(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if h, ok := findHost(snap, stableID); ok {
 		var merged []string
-		if obs, merged, err = s.hostObservations(ctx, snap, h); err != nil {
-			return 0, err
+		if obs, merged, shared, err = s.hostObservations(ctx, snap, h); err != nil {
+			return 0, false, err
 		}
 		keys = append(keys, merged...)
 		for _, i := range snap.Interfaces {
@@ -77,29 +80,31 @@ func (s *Server) clearManual(ctx context.Context, stableID string, attrs []obser
 			}
 		}
 	} else if obs, err = s.store.ForSubjects(ctx, []string{stableID, stableIDValue(stableID)}); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	want := map[observation.Attribute]bool{}
 	for _, a := range attrs {
 		want[a] = true
 		for _, k := range dedupe(keys) {
 			if err := s.store.DeleteResolution(ctx, k, string(a)); err != nil {
-				return 0, err
+				return 0, false, err
 			}
 		}
 	}
-	var removed int64
 	for _, o := range obs {
 		if o.Source != observation.SourceManual || !want[o.Attribute] {
 			continue
 		}
 		n, err := s.store.DeleteObservation(ctx, o.ID)
 		if err != nil {
-			return removed, err
+			return removed, onShared, err
 		}
 		removed += n
+		if n > 0 && o.SubjectType == observation.SubjectHost && shared[o.Subject] {
+			onShared = true
+		}
 	}
-	return removed, nil
+	return removed, onShared, nil
 }
 
 func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
@@ -169,10 +174,12 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	// cleared is how many of the operator's rows a clear removed. Zero means
 	// there was nothing of theirs to hand back, and the caller should say so.
 	var cleared int64
+	clearedShared := false
 	clearedNames := dedupe(append([]string(nil), req.Clear...))
 	for _, c := range clearedNames {
-		n, err := s.clearManual(ctx, req.StableID, clearable[c])
+		n, onShared, err := s.clearManual(ctx, req.StableID, clearable[c])
 		cleared += n
+		clearedShared = clearedShared || onShared
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -245,6 +252,11 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"status": "ok", "stable_id": req.StableID}
 	if len(clearedNames) > 0 {
 		resp["cleared"] = cleared
+		// A value set on an identifier other devices also present is
+		// cleared for all of them, and the caller should say so.
+		if clearedShared {
+			resp["cleared_shared"] = true
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

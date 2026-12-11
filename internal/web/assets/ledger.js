@@ -200,6 +200,10 @@
     }
     if (c.by === "oui_registry") return "The maker registered for its hardware address.";
     if (c.by === "reconcile") return "An earlier conclusion, kept after the evidence for it was compacted.";
+    // A held value whose source the log no longer shows (compacted, or
+    // recorded under a key this read does not cover): say that, never
+    // "From undefined".
+    if (!c.by) return "Tessera holds this value, but the record of which source said it is gone.";
     return `From ${sourcePhrase(c.by)}${also}.` + (last ? ` Last said on ${last}.` : "");
   }
 
@@ -429,11 +433,13 @@
     if (!body || !body.clear) return done;
     const removed = Number(res && res.cleared) > 0;
     const onlyClear = Object.keys(body).length === 1;
+    // A value set on an identifier other devices share is cleared for all.
+    const shared = res && res.cleared_shared ? ". It was set on an identifier other devices share, so it is cleared for them too" : "";
     if (onlyClear) {
-      return removed ? "Handed back to the sources"
+      return removed ? "Handed back to the sources" + shared
         : "Nothing to hand back: you had not set it, so the sources' answer stays";
     }
-    return removed ? done : `${done}. Nothing to hand back for the emptied field: you had not set it`;
+    return removed ? done + shared : `${done}. Nothing to hand back for the emptied field: you had not set it`;
   }
 
   root.TesseraLedger = {

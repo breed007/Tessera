@@ -301,3 +301,67 @@ func TestViewerClaimsShowNothingOfAHiddenDevice(t *testing.T) {
 		t.Error("the operator lost the hidden device's rows or its mark")
 	}
 }
+
+// The reconciler holds a model cleaned of stray space and control
+// characters, so the source that sent it untidy is still the one that said
+// it. A firmware string is held as sent.
+func TestCleanedModelKeepsItsSource(t *testing.T) {
+	r := newClearRig(t)
+	const mac, ip = "00:00:5e:00:53:61", "192.0.2.61"
+	r.rec(0, observation.SourcePassiveARP, observation.SubjectMAC, mac, observation.AttrIPBinding, ip, 95)
+	r.rec(0, observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrModel, "Desk Hub 4 ", 90)
+	r.rec(0, observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrFirmware, "1.0\x00", 90)
+	r.refresh()
+	for _, c := range r.claims("mac:" + mac) {
+		if c.Kind != claimModel && c.Kind != claimFirmware {
+			continue
+		}
+		if c.Value == "" || c.By != "unifi" {
+			t.Errorf("%s %q held by %q, want held by the source that sent it", c.Kind, c.Value, c.By)
+		}
+		for _, s := range c.Sources {
+			if !s.Agrees {
+				t.Errorf("%s source %+v differs from the value it supplied", c.Kind, s)
+			}
+		}
+	}
+}
+
+// An identifier two devices present names neither, and the reconciler folds
+// an annotation made on it into both. Each device's ledger shows it as the
+// operator's, and clearing it from either says it is cleared for both.
+func TestSharedIdentifierAnnotationIsSeenAndCleared(t *testing.T) {
+	r := newClearRig(t)
+	const udn = "udn:00000000-0000-4000-8000-000000000031"
+	const ip1, ip2, mac1, mac2 = "192.0.2.31", "192.0.2.32", "00:00:5e:00:53:31", "00:00:5e:00:53:32"
+	for i := 0; i < 3; i++ {
+		at := time.Duration(i) * 15 * time.Minute
+		r.rec(at, observation.SourceActiveICMP, observation.SubjectIPv4, ip1, observation.AttrLiveness, "up", 90)
+		r.rec(at+time.Second, observation.SourceActiveSSDP, observation.SubjectIPv4, ip1, observation.AttrDeviceID, udn, observation.ConfDeviceIDHigh)
+	}
+	r.refresh()
+	r.annotate(map[string]any{"stable_id": udn, "model": "Shared Panel"})
+	for i := 4; i < 7; i++ {
+		at := time.Duration(i) * 15 * time.Minute
+		r.rec(at, observation.SourcePassiveARP, observation.SubjectMAC, mac1, observation.AttrIPBinding, ip1, 95)
+		r.rec(at, observation.SourcePassiveARP, observation.SubjectMAC, mac2, observation.AttrIPBinding, ip2, 95)
+		r.rec(at+time.Second, observation.SourceActiveSSDP, observation.SubjectIPv4, ip1, observation.AttrDeviceID, udn, observation.ConfDeviceIDHigh)
+		r.rec(at+time.Second, observation.SourceActiveSSDP, observation.SubjectIPv4, ip2, observation.AttrDeviceID, udn, observation.ConfDeviceIDHigh)
+	}
+	r.refresh()
+
+	for _, mac := range []string{mac1, mac2} {
+		if m := claimByKind(t, r.claims("mac:"+mac), claimModel); m.Value != "Shared Panel" || m.By != "manual" {
+			t.Fatalf("mac:%s model %q by %q, want the annotation on the shared identifier, set by the operator", mac, m.Value, m.By)
+		}
+	}
+	reply := r.annotate(map[string]any{"stable_id": "mac:" + mac1, "clear": []string{"model"}})
+	if n := clearedCount(t, reply); n != 1 || reply["cleared_shared"] != true {
+		t.Errorf("clear reply %v, want 1 row on a shared identifier", reply)
+	}
+	for _, mac := range []string{mac1, mac2} {
+		if m := claimByKind(t, r.claims("mac:"+mac), claimModel); m.Value != "" {
+			t.Errorf("mac:%s model still %q by %q after the clear", mac, m.Value, m.By)
+		}
+	}
+}

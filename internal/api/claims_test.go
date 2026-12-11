@@ -378,10 +378,27 @@ func TestClaimConfidenceIsNeverBorrowed(t *testing.T) {
 // stray spaces included, so that source must count as agreeing with it.
 func TestClaimValuesCompareExactly(t *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	h := entity.Host{StableID: "mac:00:00:5e:00:53:30", Model: "ES-410 "}
-	obs := []observation.Observation{{Source: observation.SourceUniFi, Subject: "00:00:5e:00:53:30", Attribute: observation.AttrModel, Value: "ES-410 ", Confidence: 70, ObservedAt: at}}
+	h := entity.Host{StableID: "mac:00:00:5e:00:53:30", Firmware: "2.1 "}
+	obs := []observation.Observation{{Source: observation.SourceUniFi, Subject: "00:00:5e:00:53:30", Attribute: observation.AttrFirmware, Value: "2.1 ", Confidence: 70, ObservedAt: at}}
+	f := claimByKind(t, buildClaims(h, nil, nil, obs, nil), claimFirmware)
+	if f.By != "unifi" || len(f.Sources) != 1 || !f.Sources[0].Agrees {
+		t.Errorf("firmware = %+v, want held by the source that sent it", f)
+	}
+}
+
+// TestClaimModelIsComparedCleaned: the reconciler holds a model cleaned of
+// stray space and control characters (naming.Clean), so the source that sent
+// it untidy still agrees, and one that is nothing but such characters is no
+// answer at all.
+func TestClaimModelIsComparedCleaned(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	h := entity.Host{StableID: "mac:00:00:5e:00:53:30", Model: "ES-410 Desk"}
+	obs := []observation.Observation{
+		{Source: observation.SourceUniFi, Subject: "00:00:5e:00:53:30", Attribute: observation.AttrModel, Value: " ES-410\x00 Desk ", Confidence: 70, ObservedAt: at},
+		{Source: observation.SourcePassiveMDNS, Subject: "00:00:5e:00:53:30", Attribute: observation.AttrModel, Value: "\x01​ ", Confidence: 80, ObservedAt: at},
+	}
 	m := claimByKind(t, buildClaims(h, nil, nil, obs, nil), claimModel)
-	if m.By != "unifi" || len(m.Sources) != 1 || !m.Sources[0].Agrees {
-		t.Errorf("model = %+v, want held by the source that sent it", m)
+	if m.By != "unifi" || len(m.Sources) != 1 || !m.Sources[0].Agrees || m.Sources[0].Value != "ES-410 Desk" {
+		t.Errorf("model = %+v, want held by the source that sent it, and no empty answer", m)
 	}
 }

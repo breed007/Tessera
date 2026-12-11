@@ -167,6 +167,13 @@ test("a clear that found nothing of the operator's does not claim to hand anythi
   assert.equal(L.clearResult(mixed, { cleared: 1 }, "Correction saved"), "Correction saved");
   assert.match(L.clearResult(mixed, { cleared: 0 }, "Correction saved"), /^Correction saved\. Nothing to hand back/);
   assert.equal(L.clearResult({ model: "ES-1" }, {}, "Correction saved"), "Correction saved");
+  assert.match(L.clearResult(only, { cleared: 1, cleared_shared: true }, "x"), /^Handed back to the sources\. It was set on an identifier other devices share/);
+});
+
+test("a held value with no source on record never reads as undefined", () => {
+  const line = L.whyLine({ kind: "model", value: "Desk Hub 4", by: "", sources: [] }, {});
+  assert.doesNotMatch(line, /undefined/);
+  assert.match(line, /source/);
 });
 
 test("a claim with no meter says why", () => {

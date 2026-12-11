@@ -207,9 +207,11 @@ func buildClaims(h entity.Host, ifaces []entity.Interface, addrs []entity.Addres
 		}
 		return g
 	}
-	// Values are compared exactly as the reconciler holds them. Trimming here
-	// once made a model stored with a trailing space disagree with the very
-	// source it came from.
+	// Values are compared as the reconciler holds them: as sent, unless it
+	// rewrites them (a kind is normalized, a model cleaned). Trimming here
+	// once made a value stored with a trailing space disagree with the very
+	// source it came from, and comparing raw text after the reconciler began
+	// cleaning models did the reverse.
 	raw := func(o observation.Observation) string { return o.Value }
 	one := func(a observation.Attribute) map[observation.Attribute]bool {
 		return map[observation.Attribute]bool{a: true}
@@ -233,13 +235,16 @@ func buildClaims(h entity.Host, ifaces []entity.Interface, addrs []entity.Addres
 	}
 	out = append(out, kind)
 
-	// Model: a component name is no candidate for the reconciler, so it is
-	// none here either (an operator's own entry is always believed).
+	// Model: compared as the reconciler holds it. It cleans every model of
+	// control and format characters and runs of space (naming.Clean) and
+	// drops one that is then empty, and a component name is no candidate
+	// (an operator's own entry is always believed).
 	out = append(out, byAttr(h.Model, one(observation.AttrModel), func(o observation.Observation) string {
-		if o.Source != observation.SourceManual && naming.IsComponent(o.Value) {
+		v := naming.Clean(o.Value)
+		if o.Source != observation.SourceManual && naming.IsComponent(v) {
 			return ""
 		}
-		return raw(o)
+		return v
 	}).claim(claimModel, ""))
 
 	// Vendor: the company name without its legal form, as stored.

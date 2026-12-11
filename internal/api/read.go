@@ -185,7 +185,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 			detail.Topology = append(detail.Topology, tp)
 		}
 	}
-	obs, mergedFrom, _ := s.hostObservations(r.Context(), snap, host)
+	obs, mergedFrom, _, _ := s.hostObservations(r.Context(), snap, host)
 	if !canSeeHidden(r) {
 		// A host now on a hidden device's last-known address would otherwise
 		// carry that device's rows into the raw record and the claims
@@ -616,7 +616,7 @@ func setKeys(set map[string]bool) []string {
 // a MAC, or an identifier-keyed host merged into it. The device ledger reads
 // these rows, and clearing a claim removes the operator's among them, so what
 // the ledger shows as set by the operator is what a clear takes back.
-func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, host entity.Host) ([]observation.Observation, []string, error) {
+func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, host entity.Host) (obs []observation.Observation, merged []string, shared map[string]bool, err error) {
 	subjects := []string{host.StableID, stableIDValue(host.StableID)}
 	for _, i := range snap.Interfaces {
 		if i.HostID == host.ID {
@@ -629,9 +629,9 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 		}
 	}
 	subjects = dedupe(subjects)
-	obs, err := s.store.ForSubjects(ctx, subjects)
+	obs, err = s.store.ForSubjects(ctx, subjects)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// The identifiers the reconciler resolves to this host now, not every
 	// identifier ever seen on its addresses: an address that changed hands
@@ -645,9 +645,9 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 	}
 	ms, err := s.store.ListMerges(ctx)
 	if err != nil {
-		return obs, nil, err
+		return obs, nil, nil, err
 	}
-	merged := mergedInto(ms, host.StableID, former)
+	merged = mergedInto(ms, host.StableID, former)
 	// The ip: and mac: keys of a merged host already fold in through the
 	// addresses above; only an identifier key needs its own lookup.
 	have := map[string]bool{}
@@ -657,6 +657,30 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 	var keys []string
 	for k := range former {
 		keys = append(keys, k)
+	}
+	// An identifier seen on this device's addresses that resolves to no
+	// device is shared (or ambiguous), and the reconciler folds an
+	// annotation made on it into every host its latest sightings are on.
+	// One that resolves to another device is that device's: the address
+	// changed hands.
+	owned := map[string]bool{}
+	for _, o := range snap.Hosts {
+		for _, id := range o.DeviceIDs {
+			owned[id] = true
+		}
+		if observation.IsDeviceIDKey(o.StableID) {
+			owned[o.StableID] = true
+		}
+	}
+	shared = map[string]bool{}
+	for _, o := range obs {
+		if o.Attribute != observation.AttrDeviceID {
+			continue
+		}
+		if id, err := observation.NormalizeDeviceID(o.Value); err == nil && !owned[id] {
+			shared[id] = true
+			keys = append(keys, id)
+		}
 	}
 	for _, k := range merged {
 		if observation.IsDeviceIDKey(k) {
@@ -672,11 +696,11 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 		}
 	}
 	if len(extra) == 0 {
-		return obs, merged, nil
+		return obs, merged, shared, nil
 	}
 	more, err := s.store.ForSubjects(ctx, extra)
 	if err != nil {
-		return obs, merged, err
+		return obs, merged, shared, err
 	}
 	added := false
 	for _, o := range more {
@@ -694,7 +718,7 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 			return obs[i].ID > obs[j].ID
 		})
 	}
-	return obs, merged, nil
+	return obs, merged, shared, nil
 }
 
 func findHost(snap entity.Snapshot, id string) (entity.Host, bool) {

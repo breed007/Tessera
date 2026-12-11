@@ -281,7 +281,9 @@ explained in one line each.
   device, including a settled disagreement, are retracted (`clear` on the
   annotate call), and the sources' winner shows again. That covers answers
   recorded while the device had another key: an address it was known by, an
-  identifier it published before it had a MAC, or a host merged into it. The
+  identifier it published before it had a MAC, or a host merged into it. An
+  answer set on an identifier several devices share is folded into each of
+  them, so clearing it from one clears it for all, and the ledger says so. The
   reply counts the rows removed; with none, the ledger says there was nothing
   to hand back instead of claiming it did. A settled OS disagreement can be
   cleared the same way (`os_guess`). Recording an empty value instead would

@@ -90,4 +90,15 @@ type EventSummary struct {
 	Counts []EventCount
 	Events []Event
 	MaxID  int64
+	// Subjects lists each distinct (kind, subject) among the single events
+	// (no cause), so a reader can count devices rather than events: one
+	// device whose kind changed four times is one device changed (2.0 B2).
+	// The subject is the stable id, or the target when there is none.
+	Subjects []EventSubject
+}
+
+// EventSubject is one kind of event about one subject in a summary window.
+type EventSubject struct {
+	Kind    string
+	Subject string
 }

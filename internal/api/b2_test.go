@@ -116,6 +116,21 @@ func TestChangesPagesStopAtTheSummaryCursor(t *testing.T) {
 	}
 }
 
+// A group says how many devices its events are about, which is what the top
+// bar counts: one device changed four times is one device changed (2.0 B2).
+func TestChangesCountDevicesPerGroup(t *testing.T) {
+	h := newExclusionHarness(t)
+	for i := 0; i < 4; i++ {
+		h.appendEvents(entity.Event{Kind: entity.EventKindChanged, StableID: "mac:" + exMACb, Old: "phone", New: fmt.Sprintf("zzkind%d", i)})
+	}
+	h.appendEvents(entity.Event{Kind: entity.EventNameChanged, StableID: "mac:" + exMACa, New: "bench-name"})
+	sum, _ := h.summary(h.operator, "?since=24h")
+	g := groupNamed(sum, "changed")
+	if g == nil || g.Count != 5 || g.Devices != 2 {
+		t.Errorf("changed group %+v, want 5 events about 2 devices", g)
+	}
+}
+
 // Out-of-range paging and window values are refused, not echoed or wrapped.
 func TestChangesRefuseBadRanges(t *testing.T) {
 	h := newExclusionHarness(t)

@@ -44,20 +44,23 @@
   // which names what is counted.
   function phrases(g, first) {
     const n = singleCount(g);
+    // The device phrases count devices, not events: one device that changed
+    // four times is "1 changed". An older server sends no devices count.
+    const d = n && typeof g.devices === "number" ? g.devices : n;
     const dev = (k) => (first ? (k === 1 ? " device" : " devices") : "");
     const out = [];
     switch (g.group) {
-      case "appeared": if (n) out.push(`${num(n)}${dev(n)} appeared`); break;
+      case "appeared": if (d) out.push(`${num(d)}${dev(d)} appeared`); break;
       case "left":
-        if (n) out.push(`${num(n)}${dev(n)} left`);
+        if (d) out.push(`${num(d)}${dev(d)} left`);
         for (const b of batchesOf(g)) out.push(`${num(b.count)}${out.length || !first ? "" : dev(b.count)} ${b.cause === "returned" ? "came back" : "left"} together`);
         break;
       case "returned":
-        if (n) out.push(`${num(n)}${dev(n)} came back`);
+        if (d) out.push(`${num(d)}${dev(d)} came back`);
         for (const b of batchesOf(g)) out.push(`${num(b.count)}${out.length || !first ? "" : dev(b.count)} came back together`);
         break;
-      case "changed": if (n) out.push(`${num(n)}${dev(n)} changed`); break;
-      case "moved": if (n) out.push(`${num(n)}${dev(n)} moved`); break;
+      case "changed": if (d) out.push(`${num(d)}${dev(d)} changed`); break;
+      case "moved": if (d) out.push(`${num(d)}${dev(d)} moved`); break;
       case "disagree": if (n) out.push(plural(n, "new disagreement", "new disagreements")); break;
       case "findings": if (n) out.push(plural(n, "new finding", "new findings")); break;
       case "collectors": {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,6 +222,26 @@ func (s *Store) SummarizeEvents(ctx context.Context, f entity.EventSummaryFilter
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return out, err
+	}
+	if len(out.Counts) > 0 {
+		sw := append(slices.Clone(where), "cause = ''")
+		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT kind, COALESCE(NULLIF(stable_id, ''), target, '') FROM events`+
+			whereSQL(sw)+` ORDER BY 1, 2`, args...)
+		if err != nil {
+			return out, fmt.Errorf("sqlite: summarize event subjects: %w", err)
+		}
+		for rows.Next() {
+			var e entity.EventSubject
+			if err := rows.Scan(&e.Kind, &e.Subject); err != nil {
+				rows.Close()
+				return out, err
+			}
+			out.Subjects = append(out.Subjects, e)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
 	}
 	if f.PerGroup <= 0 || len(out.Counts) == 0 {
 		return out, nil

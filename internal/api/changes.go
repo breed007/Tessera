@@ -120,6 +120,10 @@ type changeGroup struct {
 	// More is how many single events the group holds beyond Items; a
 	// batch's own remainder is its Count less its Members.
 	More int `json:"more"`
+	// Devices is how many distinct devices (or, for collectors and
+	// exclusions, targets) the single events are about: what the top bar
+	// counts, so one device that changed four times is "1 changed".
+	Devices int `json:"devices"`
 }
 
 type changeWindow struct {
@@ -315,6 +319,20 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 		rec, _ := time.Parse(time.RFC3339Nano, c.Batch)
 		batches[batchKey(c.Kind, c.Cause, c.Batch)] = &changeItem{Kind: c.Kind, Cause: c.Cause, Batch: c.Batch, Count: c.Count,
 			At: rec, RecordedAt: rec, Members: []changeItem{}}
+	}
+	subjects := map[string]map[string]bool{}
+	for _, e := range sum.Subjects {
+		name := groupOf(e.Kind)
+		if name == "" {
+			continue
+		}
+		if subjects[name] == nil {
+			subjects[name] = map[string]bool{}
+		}
+		if !subjects[name][e.Subject] {
+			subjects[name][e.Subject] = true
+			group(name).Devices++
+		}
 	}
 	for _, e := range sum.Events {
 		name := groupOf(e.Kind)

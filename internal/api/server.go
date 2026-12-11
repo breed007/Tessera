@@ -107,6 +107,7 @@ type Server struct {
 	setupFile     string
 	log           *slog.Logger
 	http          *http.Server
+	ln            net.Listener // bound by Listen before serving
 
 	firstRun       atomic.Bool // unconfigured: serve token-gated setup
 	logins         *loginThrottle
@@ -160,7 +161,7 @@ func New(opts Options) *Server {
 	}
 	s.firstRun.Store(opts.FirstRun)
 	s.logins = newLoginThrottle()
-	s.setups = newLoginThrottle()
+	s.setups = newSetupThrottle()
 	s.http = &http.Server{
 		Addr:              opts.ListenAddr,
 		Handler:           s.routes(),
@@ -283,15 +284,32 @@ func (s *Server) routes() http.Handler {
 	return securityHeaders(logRequests(s.log, limitBody(sameOrigin(v1Alias(s.authGate(mux))))))
 }
 
-// ListenAndServe binds and serves (HTTP or HTTPS) until ctx is canceled.
-func (s *Server) ListenAndServe(ctx context.Context) error {
+// Listen binds the listen address without serving yet. The daemon calls it
+// before it starts anything else, so a port that is already taken (another
+// Tessera, most often) stops the start with an error instead of leaving a
+// process running that collects and probes but cannot be reached.
+func (s *Server) Listen() error {
+	if s.ln != nil {
+		return nil
+	}
 	ln, err := net.Listen("tcp", s.http.Addr)
 	if err != nil {
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return fmt.Errorf("api: %s is already in use — change api.listen_addr", s.http.Addr)
+			return fmt.Errorf("api: %s is already in use, perhaps by another Tessera; stop it or change api.listen_addr", s.http.Addr)
 		}
 		return fmt.Errorf("api: listen %s: %w", s.http.Addr, err)
 	}
+	s.ln = ln
+	return nil
+}
+
+// ListenAndServe binds, if Listen has not, and serves (HTTP or HTTPS) until
+// ctx is canceled.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	if err := s.Listen(); err != nil {
+		return err
+	}
+	ln := s.ln
 
 	var serve func() error
 	scheme := "http"

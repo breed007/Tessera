@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,24 @@ import (
 	"github.com/breed007/Tessera/internal/settings"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
+
+// A taken port is an error from Listen, which the daemon calls before it
+// starts anything, so a second Tessera exits instead of running unreachable.
+func TestListenRefusesATakenPort(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	srv := New(Options{ListenAddr: held.Addr().String(), EffectiveConfig: config.Default()})
+	err = srv.Listen()
+	if err == nil || !strings.Contains(err.Error(), "already in use") {
+		t.Fatalf("Listen on a taken port → %v, want an already-in-use error", err)
+	}
+	if err := srv.ListenAndServe(context.Background()); err == nil {
+		t.Error("ListenAndServe on a taken port returned nil")
+	}
+}
 
 func u7Login(t *testing.T, accounts *account.Manager, name string) string {
 	t.Helper()

@@ -658,6 +658,14 @@ func (a *App) Reconciler() *reconcile.Reconciler { return a.recon }
 // then periodically rebuilds the entity layer from the log until ctx is
 // canceled, after which it waits for the collectors to stop.
 func (a *App) Run(ctx context.Context) error {
+	// Bind the API port first: with the port taken, nothing else starts and
+	// the process exits non-zero, rather than run unreachable beside the
+	// instance that holds it.
+	if a.api != nil {
+		if err := a.api.Listen(); err != nil {
+			return err
+		}
+	}
 	a.log.Info("tessera running", "collectors", len(a.collectors), "reconcile_interval", reconcileInterval)
 
 	var wg sync.WaitGroup

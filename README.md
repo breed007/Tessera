@@ -216,7 +216,11 @@ token unless `api.require_setup_token: false`. Repeated failed sign-ins from one
 are locked out with an increasing delay, and state-changing requests from another
 origin are refused — behind a reverse proxy over plain HTTP, pass the original
 host through (`Host` or `X-Forwarded-Host`) or the UI's own writes will be
-refused too. An optional bearer token
+refused too. Failed sign-ins and wrong setup tokens are counted per connecting
+address, and Tessera ignores forwarding headers for this, so behind a proxy
+everyone shares one count: someone else's guessing can lock you out as well.
+A sign-in lockout lasts up to five minutes and a setup-token lockout up to
+one; restarting Tessera clears both. An optional bearer token
 (`TESSERA_API_TOKEN`, admin-level) authenticates scripts via `Authorization: Bearer …`.
 
 ### Excluding devices

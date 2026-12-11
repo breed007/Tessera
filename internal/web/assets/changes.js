@@ -177,6 +177,8 @@
         return { subject: false, text: `${it.target} is now ${REACH[it.new] || it.new}.` };
       case "exclusion_approved": return { subject: false, text: `The suspected decoy at ${it.target} is now kept out of probing.` };
       case "exclusion_removed": return { subject: false, text: `${it.target} is no longer ${REACH[it.new] || it.new}.` };
+      case "exclusion_ended": return { subject: false, text: `The exclusion on ${it.target} was ended early; it is no longer ${REACH[it.new] || it.new}.` };
+      case "exclusion_renewed": return { subject: false, text: `The exclusion on ${it.target} was renewed; it is ${REACH[it.new] || it.new} again.` };
       case "exclusion_expired": return { subject: false, text: `The exclusion on ${it.target} expired; it is no longer ${REACH[it.new] || it.new}.` };
     }
     return { subject: !!it.stable_id, text: it.message || it.kind };
@@ -222,6 +224,10 @@
     if (d.subject) subject = (it.device ? open(deviceName(it)) : `<b>${esc(deviceName(it))}</b>`) + " ";
     // Not about a device as such (an exclusion), but one is there: offer it.
     else if (it.device) after = " " + open(`Open ${deviceName(it)}`);
+    // An exclusion's change links to the exclusions it concerns.
+    if (/^exclusion_/.test(it.kind || "") && it.target) {
+      after += ` <a class="chg-link" href="#exclusions?q=${encodeURIComponent(it.target)}">See the exclusions for ${esc(it.target)}</a>`;
+    }
     return `<li class="chg">${fam}<p>${subject}${esc(d.text)}${after}${time}</p></li>`;
   }
 

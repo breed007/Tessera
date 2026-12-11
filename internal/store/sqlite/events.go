@@ -116,19 +116,35 @@ func scanEvents(rows *sql.Rows) ([]entity.Event, error) {
 	return out, rows.Err()
 }
 
+// exclusionKinds are the stored event kinds about an exclusion; Target is the
+// exclusion's target.
+var exclusionKinds = []any{entity.EventExclusionAdded, entity.EventExclusionRemoved, entity.EventExclusionApproved,
+	entity.EventExclusionEnded, entity.EventExclusionRenewed}
+
 // visibleEvents adds the conditions that keep a reader from events about
 // devices hidden from them: the subjects they may not see, and exclusions
-// whose reach is hidden.
+// whose reach is hidden. With hideHidden (a viewer), an exclusion event whose
+// target is one of those subjects is left out too, whatever its reach: it
+// names the hidden device (2.0 U5).
 func visibleEvents(where []string, args []any, exclude []string, hideHidden bool) ([]string, []any) {
+	marks := func(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 	if n := len(exclude); n > 0 {
-		where = append(where, "stable_id NOT IN ("+strings.TrimSuffix(strings.Repeat("?,", n), ",")+")")
+		where = append(where, "stable_id NOT IN ("+marks(n)+")")
 		for _, id := range exclude {
 			args = append(args, id)
 		}
 	}
 	if hideHidden {
-		where = append(where, "NOT (kind IN (?, ?, ?) AND new_value = ?)")
-		args = append(args, entity.EventExclusionAdded, entity.EventExclusionRemoved, entity.EventExclusionApproved, string(entity.ReachHidden))
+		where = append(where, "NOT (kind IN ("+marks(len(exclusionKinds))+") AND new_value = ?)")
+		args = append(args, exclusionKinds...)
+		args = append(args, string(entity.ReachHidden))
+		if n := len(exclude); n > 0 {
+			where = append(where, "NOT (kind IN ("+marks(len(exclusionKinds))+") AND target IN ("+marks(n)+"))")
+			args = append(args, exclusionKinds...)
+			for _, id := range exclude {
+				args = append(args, id)
+			}
+		}
 	}
 	return where, args
 }

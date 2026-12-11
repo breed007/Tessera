@@ -85,6 +85,9 @@
     "/security": {
       "get": { "tags": ["posture"], "summary": "Exposed-service findings (active + suppressed) with severity counts", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Security view", "content": { "application/json": { "schema": { "type": "object" } } } } } }
     },
+    "/security/accepted": {
+      "get": { "tags": ["posture"], "summary": "Accepted findings in force, each with its note, who accepted it, its expiry, and the finding it hides now (absent when the port is closed or the device is gone). A viewer sees only those about devices it is shown.", "responses": { "200": { "description": "Accepted findings", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
+    },
     "/conflicts": {
       "get": { "tags": ["posture"], "summary": "Open conflicts, resolutions, and source-precedence policy", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Conflicts view", "content": { "application/json": { "schema": { "type": "object" } } } } } }
     },
@@ -93,7 +96,7 @@
         "tags": ["changes"], "summary": "Append-only change history (device appeared/offline/online, ip changed, conflict, risky service). Poll with ?since=<cursor> for incremental sync.",
         "parameters": [
           { "name": "since", "in": "query", "schema": { "type": "integer" }, "description": "Return events with id greater than this (ascending). Persist the response `cursor` and pass it here next poll." },
-          { "name": "kind", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated kinds to include: new_device, device_offline, device_online, ip_changed, conflict, risky_service; since 2.0 also kind_changed, model_changed, os_changed, name_changed, exclusion_added, exclusion_removed, exclusion_approved and collector_collapsed, collector_unreachable, collector_partial, collector_recovered, collector_accepted" },
+          { "name": "kind", "in": "query", "schema": { "type": "string" }, "description": "Comma-separated kinds to include: new_device, device_offline, device_online, ip_changed, conflict, risky_service; since 2.0 also kind_changed, model_changed, os_changed, name_changed, exclusion_added, exclusion_removed, exclusion_approved, exclusion_ended, exclusion_renewed and collector_collapsed, collector_unreachable, collector_partial, collector_recovered, collector_accepted" },
           { "name": "limit", "in": "query", "schema": { "type": "integer" } }
         ],
         "responses": { "200": { "description": "Events + next cursor", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EventsPage" } } } } }
@@ -170,6 +173,18 @@
       }
     },
     "/exclusions/{id}": {
+      "patch": {
+        "tags": ["exclusions"], "summary": "Change an exclusion's reason or expiry, or end it now (operator token; audited). An expired exclusion stays listed and can be renewed. Controller exclusions are refused, and so is an expiry on an exclusion Tessera suggested (remove it instead).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ExclusionUpdate" } } } },
+        "responses": {
+          "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Exclusion" } } } },
+          "400": { "description": "Invalid reason or expiry, more than one expiry field, or nothing to change" },
+          "403": { "description": "Operator role required" },
+          "404": { "description": "Unknown exclusion" },
+          "409": { "description": "A controller exclusion; an expiry on a suggested one; already expired; or renewing it would duplicate one in effect" }
+        }
+      },
       "delete": {
         "tags": ["exclusions"], "summary": "Delete an exclusion (operator token; audited). Controller exclusions are managed on the controller and are refused.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
@@ -353,7 +368,21 @@
           "approved_by": { "type": "string" },
           "resolved": { "type": "array", "items": { "type": "string" }, "description": "FQDN targets: the addresses of the last successful resolution" },
           "resolved_at": { "type": "string", "format": "date-time" },
-          "addresses": { "type": "array", "items": { "type": "string" }, "description": "MAC and FQDN targets: what the target excludes right now" }
+          "addresses": { "type": "array", "items": { "type": "string" }, "description": "MAC and FQDN targets: what the target excludes right now" },
+          "covers_count": { "type": "integer", "description": "Devices the exclusion applies to now (for a pending suggestion, would apply to once approved); 0 when expired" },
+          "covers": { "type": "array", "description": "Up to 20 of those devices", "items": { "type": "object", "properties": {
+            "stable_id": { "type": "string" }, "name": { "type": "string" }, "ip": { "type": "string" },
+            "via": { "type": "string", "description": "last-known-address when a MAC exclusion reaches the device only through an address its own device last held" } } } }
+        }
+      },
+      "ExclusionUpdate": {
+        "type": "object",
+        "properties": {
+          "reason": { "type": "string", "maxLength": 500 },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "expires_in_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+          "never_expires": { "type": "boolean", "description": "Remove the expiry" },
+          "expire_now": { "type": "boolean", "description": "End the exclusion now; it stays listed as expired" }
         }
       },
       "ExclusionRequest": {

@@ -29,7 +29,27 @@ type exclusionView struct {
 	State string `json:"state"` // active | expired | pending
 	// Addresses is what a MAC or FQDN target excludes right now.
 	Addresses []string `json:"addresses,omitempty"`
+	// Covers lists the devices the exclusion applies to now, or for a
+	// pending suggestion would apply to once approved (2.0 U5), up to
+	// maxCovers of them; CoversCount counts them all. An expired
+	// exclusion covers nothing.
+	Covers      []coveredHost `json:"covers,omitempty"`
+	CoversCount int           `json:"covers_count"`
 }
+
+// coveredHost is one device an exclusion applies to.
+type coveredHost struct {
+	StableID string `json:"stable_id"`
+	Name     string `json:"name,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	// Via is set when the exclusion reaches the device without naming it
+	// (entity.ViaLastKnownAddress).
+	Via string `json:"via,omitempty"`
+}
+
+// maxCovers bounds the devices listed per exclusion; a wide range can cover
+// hundreds, and the count says how many.
+const maxCovers = 20
 
 type exclusionRequest struct {
 	Target        string `json:"target"`
@@ -41,28 +61,342 @@ type exclusionRequest struct {
 	ConfirmBroad  bool   `json:"confirm_broad,omitempty"`   // required for ranges wider than a /16 (IPv4) or /48 (IPv6)
 }
 
+// exclusionScope is what a caller may learn while reading exclusions: the
+// snapshot of devices it is shown, and for a viewer the subjects of hidden
+// devices, which no exclusion it is shown may name (2.0 B1, U5).
+type exclusionScope struct {
+	snap   entity.Snapshot
+	hidden map[string]bool // nil for an operator or admin
+	ipOf   map[int64]string
+}
+
+func (s *Server) exclusionScope(r *http.Request) (exclusionScope, error) {
+	all, err := s.entitiesAll(r.Context())
+	if err != nil {
+		return exclusionScope{}, err
+	}
+	sc := exclusionScope{snap: all}
+	if !canSeeHidden(r) {
+		if sc.hidden, err = s.viewerHidden(r.Context(), all); err != nil {
+			return exclusionScope{}, err
+		}
+		sc.snap = s.forViewer(r, s.exclusions.Hide(all))
+	}
+	// One address per device, an active one when it has one.
+	sc.ipOf = map[int64]string{}
+	active := map[int64]bool{}
+	for _, a := range sc.snap.Addresses {
+		if a.HostID == nil || a.State == entity.StateFree {
+			continue
+		}
+		id := *a.HostID
+		if sc.ipOf[id] == "" || (a.State == entity.StateActive && !active[id]) {
+			sc.ipOf[id] = a.IP
+			active[id] = a.State == entity.StateActive
+		}
+	}
+	return sc, nil
+}
+
+// visible reports whether the caller may see e, and returns the addresses of
+// a MAC or FQDN target it may see. A hidden exclusion names the device it
+// hides and why, so a viewer is not shown it (2.0 B1); nor one whose target
+// is a hidden device, nor a hidden device's address among those a MAC or
+// name target excludes.
+func (sc exclusionScope) visible(e entity.Exclusion, addrs []string) ([]string, bool) {
+	if sc.hidden == nil {
+		return addrs, true
+	}
+	// viewerHidden already counts a host name that stands for a hidden
+	// device as one of its subjects.
+	if e.Reach.Hidden() || sc.hidden[e.Target] {
+		return nil, false
+	}
+	return slices.DeleteFunc(slices.Clone(addrs), func(a string) bool { return sc.hidden[a] }), true
+}
+
+// viewerHidden is everything that names a hidden device to a viewer: the
+// hidden devices' own subjects (exclusion.HiddenSubjects), plus each host
+// name exclusion target that stands for one. A name stands for a hidden
+// device when it resolves, or last resolved, to one of its addresses, or
+// when it is the device's name, so a name whose lookup fails is caught too.
+// Exclusion lists and change history filter on it alike (2.0 U5).
+func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[string]bool, error) {
+	hidden := s.exclusions.HiddenSubjects(all)
+	if len(hidden) == 0 {
+		return hidden, nil
+	}
+	names := map[string]bool{}
+	for _, h := range all.Hosts {
+		if h.Exclusion == nil || !h.Exclusion.Reach.Hidden() {
+			continue
+		}
+		if n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h.DisplayName), ".")); n != "" && !strings.ContainsAny(n, " \t") {
+			names[n] = true
+			names[firstLabel(n)] = true
+		}
+	}
+	rows, err := s.store.ListExclusions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range rows {
+		if e.Kind != entity.TargetFQDN {
+			continue
+		}
+		if names[e.Target] || names[firstLabel(e.Target)] {
+			hidden[e.Target] = true
+			continue
+		}
+		for _, a := range append(s.exclusions.Addresses(e.ID), e.Resolved...) {
+			if hidden[a] {
+				hidden[e.Target] = true
+				break
+			}
+		}
+	}
+	return hidden, nil
+}
+
+func firstLabel(name string) string {
+	first, _, _ := strings.Cut(name, ".")
+	return first
+}
+
+// coverage maps each exclusion id to the devices it covers in the scope's
+// snapshot: for one in effect, from the marks Apply left on each host; for a
+// pending suggestion, the devices now at its address.
+func (sc exclusionScope) coverage(rows []entity.Exclusion, now time.Time) map[int64][]coveredHost {
+	out := map[int64][]coveredHost{}
+	byID := map[int64]entity.Host{}
+	for _, h := range sc.snap.Hosts {
+		byID[h.ID] = h
+		for _, m := range h.Exclusions {
+			out[m.ID] = append(out[m.ID], coveredHost{StableID: h.StableID, Name: h.DisplayName, IP: sc.ipOf[h.ID], Via: m.Via})
+		}
+	}
+	for _, e := range rows {
+		if !e.Pending() || e.Expired(now) || e.Kind != entity.TargetIP {
+			continue
+		}
+		for _, a := range sc.snap.Addresses {
+			if a.IP != e.Target || a.HostID == nil || a.State == entity.StateFree {
+				continue
+			}
+			if h, ok := byID[*a.HostID]; ok {
+				out[e.ID] = append(out[e.ID], coveredHost{StableID: h.StableID, Name: h.DisplayName, IP: a.IP})
+			}
+		}
+	}
+	return out
+}
+
+// exclusionView builds the API form of e for the scope; ok is false when the
+// caller may not see it.
+func (s *Server) exclusionView(sc exclusionScope, cov map[int64][]coveredHost, e entity.Exclusion, now time.Time) (exclusionView, bool) {
+	var addrs []string
+	if e.Kind == entity.TargetMAC || e.Kind == entity.TargetFQDN {
+		addrs = s.exclusions.Addresses(e.ID)
+	}
+	addrs, ok := sc.visible(e, addrs)
+	if !ok {
+		return exclusionView{}, false
+	}
+	v := exclusionView{Exclusion: e, State: e.State(now), Addresses: addrs}
+	if v.State != "expired" {
+		c := cov[e.ID]
+		v.CoversCount = len(c)
+		if len(c) > maxCovers {
+			c = c[:maxCovers]
+		}
+		v.Covers = c
+	}
+	return v, true
+}
+
 func (s *Server) handleListExclusions(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.ListExclusions(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	sc, err := s.exclusionScope(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	now := time.Now()
-	// A hidden exclusion names the device it hides and why, so a viewer
-	// does not see it (2.0 B1).
-	viewer := !canSeeHidden(r)
+	cov := sc.coverage(rows, now)
 	out := make([]exclusionView, 0, len(rows))
 	for _, e := range rows {
-		if viewer && e.Reach.Hidden() {
-			continue
+		if v, ok := s.exclusionView(sc, cov, e, now); ok {
+			out = append(out, v)
 		}
-		v := exclusionView{Exclusion: e, State: e.State(now)}
-		if e.Kind == entity.TargetMAC || e.Kind == entity.TargetFQDN {
-			v.Addresses = s.exclusions.Addresses(e.ID)
-		}
-		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// oneExclusionView is the API form of e alone, for a write's reply.
+func (s *Server) oneExclusionView(r *http.Request, e entity.Exclusion) exclusionView {
+	now := time.Now()
+	sc, err := s.exclusionScope(r)
+	if err != nil {
+		return exclusionView{Exclusion: e, State: e.State(now)}
+	}
+	v, _ := s.exclusionView(sc, sc.coverage([]entity.Exclusion{e}, now), e, now)
+	return v
+}
+
+// exclusionUpdate changes an exclusion's reason or expiry (2.0 U5). Each part
+// is optional; at most one of the expiry fields may be set, and with none the
+// expiry is left as it is.
+type exclusionUpdate struct {
+	Reason        *string `json:"reason,omitempty"`
+	ExpiresAt     string  `json:"expires_at,omitempty"`      // RFC3339
+	ExpiresInDays int     `json:"expires_in_days,omitempty"` // alternative to expires_at
+	NeverExpires  bool    `json:"never_expires,omitempty"`   // remove the expiry
+	ExpireNow     bool    `json:"expire_now,omitempty"`      // end it now; it stays listed as expired
+	ConfirmBroad  bool    `json:"confirm_broad,omitempty"`   // renewing a range wider than a /16 (IPv4) or /48 (IPv6)
+}
+
+func (s *Server) handleUpdateExclusion(w http.ResponseWriter, r *http.Request) {
+	who, ok := s.requireOperator(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, http.StatusBadRequest, "bad exclusion id")
+		return
+	}
+	var req exclusionUpdate
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad JSON")
+		return
+	}
+	setters := 0
+	for _, set := range []bool{strings.TrimSpace(req.ExpiresAt) != "", req.ExpiresInDays != 0, req.NeverExpires, req.ExpireNow} {
+		if set {
+			setters++
+		}
+	}
+	if setters > 1 {
+		writeErr(w, http.StatusBadRequest, "set at most one of expires_at, expires_in_days, never_expires and expire_now")
+		return
+	}
+	if setters == 0 && req.Reason == nil {
+		writeErr(w, http.StatusBadRequest, "nothing to change: send a reason or an expiry")
+		return
+	}
+	ctx := r.Context()
+	e, err := s.store.GetExclusion(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "exclusion not found")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if e.Origin == entity.OriginController {
+		writeErr(w, http.StatusConflict, "this exclusion comes from the controller; change it there")
+		return
+	}
+	if e.Origin == entity.OriginSuggested && setters > 0 {
+		// The heuristic rewrites an automatic exclusion's expiry away, and a
+		// pending one has no effect to end. Removing it is the way out, and
+		// Tessera then does not suggest that address again.
+		writeErr(w, http.StatusConflict, "an exclusion Tessera suggested has no expiry to set; remove it instead, and Tessera will not suggest that address again")
+		return
+	}
+	now := time.Now().UTC()
+	reason := e.Reason
+	if req.Reason != nil {
+		if reason, err = exclusion.CleanReason(*req.Reason); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	expires := e.ExpiresAt
+	switch {
+	case req.ExpireNow:
+		if e.Expired(now) {
+			writeErr(w, http.StatusConflict, "this exclusion has already expired")
+			return
+		}
+		expires = &now
+	case req.NeverExpires:
+		expires = nil
+	case req.ExpiresInDays != 0:
+		if req.ExpiresInDays < 0 || req.ExpiresInDays > exclusion.MaxExpiryDays {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("expires_in_days must be between 1 and %d; use never_expires for an exclusion that never expires", exclusion.MaxExpiryDays))
+			return
+		}
+		t := now.AddDate(0, 0, req.ExpiresInDays)
+		expires = &t
+	case strings.TrimSpace(req.ExpiresAt) != "":
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(req.ExpiresAt))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "expires_at must be RFC3339")
+			return
+		}
+		expires = &t
+	}
+	if setters > 0 && !req.ExpireNow {
+		if expires, err = exclusion.CheckExpiry(expires, now); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		// Renewing an expired exclusion brings it back into effect; refuse
+		// when another one already does the same job, as creating would.
+		if e.Expired(now) {
+			// Renewing a wide range takes the same second yes as creating one.
+			if exclusion.IsBroad(e.Kind, e.Target) && !req.ConfirmBroad {
+				writeErr(w, http.StatusBadRequest, exclusion.ErrBroad.Error())
+				return
+			}
+			rows, err := s.store.ListExclusions(ctx)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			for _, x := range rows {
+				if x.ID != e.ID && x.Target == e.Target && x.Reach == e.Reach && x.InEffect(now) {
+					writeErr(w, http.StatusConflict, fmt.Sprintf("exclusion %d already covers %s with reach %s", x.ID, x.Target, x.Reach))
+					return
+				}
+			}
+		}
+	}
+	// Ending early and renewing are recorded, so a window in which probing
+	// resumed shows in the change history.
+	event := ""
+	switch {
+	case req.ExpireNow:
+		event = entity.EventExclusionEnded
+	case setters > 0 && e.Expired(now):
+		event = entity.EventExclusionRenewed
+	}
+	if err := s.store.UpdateExclusion(ctx, id, reason, expires, event); errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "exclusion not found")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	what := "never expires"
+	switch {
+	case req.ExpireNow:
+		what = "expired now"
+	case expires != nil:
+		what = "expires " + expires.Format(time.RFC3339)
+	}
+	if req.Reason != nil {
+		what += ", reason changed"
+	}
+	s.auditf(ctx, who, "exclusion.update", "#%d %s %s %s (%s)", id, e.Reach, e.Kind, e.Target, what)
+	s.loadExclusions(ctx)
+	e.Reason, e.ExpiresAt = reason, expires
+	writeJSON(w, http.StatusOK, s.oneExclusionView(r, e))
 }
 
 func (s *Server) handleCreateExclusion(w http.ResponseWriter, r *http.Request) {
@@ -124,11 +458,7 @@ func (s *Server) handleCreateExclusion(w http.ResponseWriter, r *http.Request) {
 	// next sweep starts. The registry swaps its view atomically, so a sweep
 	// already running sees the exclusion from its next send on.
 	s.refreshExclusions(ctx)
-	v := exclusionView{Exclusion: e, State: e.State(time.Now())}
-	if e.Kind == entity.TargetMAC || e.Kind == entity.TargetFQDN {
-		v.Addresses = s.exclusions.Addresses(id)
-	}
-	writeJSON(w, http.StatusCreated, v)
+	writeJSON(w, http.StatusCreated, s.oneExclusionView(r, e))
 }
 
 func (s *Server) handleDeleteExclusion(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +520,11 @@ func (s *Server) handleApproveExclusion(w http.ResponseWriter, r *http.Request) 
 
 // loadExclusions rebuilds the shared registry after a change, without DNS.
 func (s *Server) loadExclusions(ctx context.Context) {
-	if err := s.exclusions.Load(ctx); err != nil {
+	// Detached, as in refreshExclusions: a client that hangs up mid-change
+	// must not leave the prober on the old set.
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := s.exclusions.Load(lctx); err != nil {
 		s.log.Warn("exclusions: reload after change failed", "err", err)
 	}
 }

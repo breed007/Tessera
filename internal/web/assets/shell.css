@@ -174,6 +174,41 @@ header.top .userbar .role { color: var(--ink-2); }
 .selection .note { color: var(--ink-2); font-size: var(--fs-small); margin: 0 0 12px; }
 .selection .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 
+/* ── keeping out: exclusions and accepted findings (U5) ────────────────────── */
+.keepout { max-width: 880px; }
+.keepout .button, .ko-form .button { margin: 0; } /* the 1.x button.primary carries a top margin */
+.keepout .floor-head .button { margin-left: auto; }
+.keepout .list-tools { margin-bottom: 8px; }
+.ko-section { margin: 0 0 28px; }
+.ko-section > h2 { font-size: var(--fs-heading); font-weight: var(--w-strong); margin: 0 0 8px; }
+.ko-list { list-style: none; margin: 0; padding: 0; }
+.ko { padding: 12px 0; border-top: 1px solid var(--rule); scroll-margin-top: 16px; }
+.ko:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ko h3 { font-size: var(--fs-body); font-weight: var(--w-strong); margin: 0 0 4px; overflow-wrap: anywhere; }
+.ko-target { font-variant-numeric: tabular-nums; }
+.ko-kind, .ko-sev { font-weight: var(--w-body); color: var(--ink-2); font-size: var(--fs-small); margin-left: 4px; }
+.ko p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.ko-reason.none, .ko-meta, .ko-note, .ko-addrs { color: var(--ink-2); }
+.ko-meta, .ko-note { font-size: var(--fs-small); }
+.ko-expired .ko-effect, .ko-expired .ko-reason { color: var(--ink-2); }
+.ko .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ko-dev, .chg-link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+.chg-link { font-size: var(--fs-small); margin-left: 4px; }
+.ko-form { background: var(--raised); border-radius: var(--r-panel); box-shadow: inset 0 0 0 1px var(--rule); padding: 14px; margin: 10px 0 14px; max-width: 640px; }
+.ko-form h2 { font-size: var(--fs-heading); font-weight: var(--w-strong); margin: 0 0 10px; }
+.ko-form .control { margin-bottom: var(--stack); }
+.ko-form fieldset.reach { border: 0; margin: 0 0 var(--stack); padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ko-form legend { font-size: var(--fs-small); color: var(--ink-2); margin-bottom: 6px; padding: 0; }
+.ko-form .check { align-items: flex-start; }
+.ko-form .check input { margin-top: 3px; }
+.ko-form .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ko-error { font-size: var(--fs-small); font-weight: var(--w-strong); color: var(--ink); margin: 0 0 8px; }
+.ko-error:empty { display: none; }
+.ko-empty { max-width: 60ch; }
+.ko-empty p { margin: 0 0 12px; }
+#ko-body[aria-busy="true"], #acc-body[aria-busy="true"] { opacity: 0.6; }
+.sec-row + .accept-form { margin: 0 0 12px; }
+
 /* Under 1100 px the selection moves below the floor (design §5). */
 @media (max-width: 1100px) {
   .network { grid-template-columns: minmax(0, 1fr); }

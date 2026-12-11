@@ -354,6 +354,37 @@ explained in one line each.
 | U7 | Settings (including appearance, text size and density), users, API tokens, backup and restore, first-run setup |
 | U8 | Keyboard paths through every screen, focus order, screen-reader names for tiles, phone width, both themes, color-vision check |
 
+**As built in U5.** These choices fill in what the table leaves open:
+
+- **One set of words.** Every screen names a reach the same way: "Kept out
+  of probing", "Kept out of alerts" and "Hidden", lower case in the middle
+  of a sentence. A device row's mark folds its exclusions into one phrase
+  ("Kept out of probing and alerts"). The words live in `keepout.js`, and a
+  test holds the mosaic and the changes view to them.
+- **The exclusions screen** is under Keeping out in the rail, for every
+  signed-in user; only operators and admins see its buttons. It lists
+  suggestions waiting for an answer first, then what is in effect, then
+  what has ended. Each exclusion says what it does in one line, its reason,
+  which devices it applies to now (a suggestion: would apply to), where it
+  came from and when it ends. Search takes an address and finds the ranges
+  that cover it, so a "See the exclusions" link from a tile lands on the
+  right rows.
+- **Ending and removing are different.** "End now" sets the expiry to now:
+  the exclusion stays listed as ended and can be renewed from Edit.
+  "Remove" deletes it. Removing or dismissing a suggestion also tells
+  Tessera not to suggest that address again. A suggestion takes a new
+  reason but no expiry, because the decoy heuristic manages its own.
+  The controller's exclusions have no buttons; they change on the
+  controller.
+- **A viewer** is shown no exclusion that names a hidden device, by its
+  reach, its target or the addresses it covers, and a range's count of
+  devices leaves hidden ones out.
+- **Accepted findings** have their own screen beside exclusions. The
+  security page accepts a finding with a required reason and an optional
+  end. An acceptance whose port has closed stays listed, because it applies
+  again if the port reopens. Settings no longer lists exclusions; it points
+  to the screen.
+
 ---
 
 ## 8. Rules for the interface

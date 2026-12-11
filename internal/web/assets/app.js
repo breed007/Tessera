@@ -25,15 +25,6 @@ const getJSON = (p) => api("GET", p);
 const post = (p, b) => api("POST", p, b ?? {});
 
 function fmtTime(t) { if (!t || t.startsWith("0001")) return "—"; return new Date(t).toLocaleString(); }
-// fmtExpiry describes a suppression's expiry for display: indefinite, or a date
-// with a days-remaining hint.
-function fmtExpiry(iso) {
-  if (!iso) return "no expiry";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "no expiry";
-  const days = Math.ceil((d.getTime() - Date.now()) / 86400000);
-  return `expires ${d.toLocaleDateString()}${days >= 0 ? ` (${days}d)` : ""}`;
-}
 // uptimePct formats an availability ratio (0–1, or -1/null = unknown) as a %.
 function uptimePct(r) {
   if (r == null || r < 0) return "—";
@@ -132,6 +123,7 @@ async function refresh() {
   }
   renderRailCounts(summary); renderHosts(hosts); renderDevices(hosts, summary.open_conflicts);
   renderTrends();
+  refreshKeepOutCounts();
   refreshSince();
   // The rail lists networks on every screen, not only the network floor.
   if (currentView === "network") refreshNetwork();
@@ -613,8 +605,8 @@ async function renderTopology(preserveView) {
 }
 
 // renderSecurity renders the exposed-services / posture findings (full page),
-// grouped by severity. Each finding links to its host; admins can suppress
-// (accept-risk) a finding with a note, which moves it to the suppressed list and
+// grouped by severity. Each finding links to its host; an operator or admin
+// can accept one with a reason, which moves it to Accepted findings (U5) and
 // stops it firing alerts.
 async function renderSecurity() {
   const d = await getJSON("/api/security");
@@ -625,63 +617,61 @@ async function renderSecurity() {
     <span class="sev-pill high">${d.high} high</span>
     <span class="sev-pill medium">${d.medium} medium</span>
     <span class="sev-pill low">${d.low} low</span></div>`;
-  const row = (f, supp) => `
-    <div class="sec-row${supp ? " supp" : ""}" data-id="${esc(f.stable_id)}" data-proto="${esc(f.proto || "")}" data-port="${f.port || 0}">
+  const row = (f, i) => `
+    <div class="sec-row" data-id="${esc(f.stable_id)}" data-proto="${esc(f.proto || "")}" data-port="${f.port || 0}">
       <span class="sev-pill ${esc(f.severity)}">${esc(f.severity)}</span>
       <div class="sec-main">
         <div><b>${esc(f.title)}</b>${f.port ? ` <span class="mono">${esc(f.proto)}/${f.port}</span>` : ""}</div>
         <div class="sec-detail">${esc(f.detail)}</div>
-        ${supp && f.note ? `<div class="sec-note">📝 ${esc(f.note)}</div>` : ""}
-        ${supp ? `<div class="sec-note muted-note">acknowledged${f.suppressed_by ? ` by ${esc(f.suppressed_by)}` : ""} · ${fmtExpiry(f.expires_at)}</div>` : ""}
       </div>
       <div class="sec-host">
         <div><span class="topo-name">${esc(f.host)}</span>${f.ip ? ` <span class="mono">${esc(f.ip)}</span>` : ""}</div>
-        ${isAdmin ? `<div class="sec-actions">${supp
-          ? `<button class="ghost sec-restore">↩ Restore</button>`
-          : `<button class="ghost sec-suppress">⊘ Suppress</button>`}</div>` : ""}
+        ${isAdmin ? `<div class="sec-actions"><button type="button" class="button sec-accept" data-idx="${i}" aria-expanded="false" aria-label="Accept ${esc(f.title)} on ${esc(f.host)}">Accept</button></div>` : ""}
       </div>
     </div>`;
   const body = findings.length
-    ? findings.map((f) => row(f, false)).join("")
-    : `<p class="muted-note">No active exposed-service findings. (Findings come from the active prober's discovered open ports — set ports under Settings → Active prober and rescan.)</p>`;
-  const suppBlock = suppressed.length
-    ? `<details class="sec-suppressed"><summary>Suppressed / acknowledged (${suppressed.length})</summary>${suppressed.map((f) => row(f, true)).join("")}</details>`
+    ? findings.map(row).join("")
+    : `<p class="muted-note">No open findings. Findings come from the ports the active prober finds open; choose the ports under Settings, Active prober, and rescan.</p>`;
+  const accepted = suppressed.length
+    ? `<p class="note">${suppressed.length === 1 ? "1 finding is" : `${suppressed.length} findings are`} accepted and not counted here. <a href="#accepted">See accepted findings</a></p>`
     : "";
   $("security-body").innerHTML = `<h2>Security posture <span class="badge">${findings.length}</span></h2>
-    <p class="muted-note">Reachable services worth reviewing — plaintext, remote-access, exposed databases, file sharing. These are things to confirm are intentional, not confirmed vulnerabilities.</p>
-    ${counts}${body}${suppBlock}`;
+    <p class="muted-note">Reachable services worth reviewing — plaintext, remote-access, exposed databases, file sharing. These are things to confirm are intentional, not confirmed vulnerabilities. Accept one that is intentional, with a reason, and it stops counting.</p>
+    ${counts}${body}${accepted}`;
   for (const r of $("security-body").querySelectorAll(".sec-row[data-id]:not([data-id=''])")) {
     r.style.cursor = "pointer";
-    r.onclick = (e) => { if (!e.target.closest("button")) openHost(r.dataset.id); };
+    r.onclick = (e) => { if (!e.target.closest("button, form")) openHost(r.dataset.id); };
   }
-  const fkey = (r) => ({ stable_id: r.dataset.id, proto: r.dataset.proto, port: +r.dataset.port });
-  for (const b of $("security-body").querySelectorAll(".sec-suppress")) {
-    b.onclick = async () => {
-      const dur = prompt("Suppress for how long?\n• blank = indefinitely\n• a number = that many days (e.g. 30)\n• a date = until then (YYYY-MM-DD or YYYY-MM-DDTHH:MM)");
-      if (dur === null) return; // canceled
-      const body = fkey(b.closest(".sec-row"));
-      const s = dur.trim();
-      if (s) {
-        if (/^\d+$/.test(s)) {
-          body.expires_in_days = +s;
-        } else {
-          const d = new Date(s);
-          if (isNaN(d.getTime())) { toast("Unrecognized duration — use days or a date"); return; }
-          if (d.getTime() <= Date.now()) { toast("Date must be in the future"); return; }
-          body.expires_at = d.toISOString();
-        }
-      }
-      const note = prompt("Note (optional, e.g. “intentional, firewalled off”):");
-      if (note === null) return; // canceled
-      body.note = note;
-      await post("/api/security/suppress", body);
-      toast("Finding suppressed"); renderSecurity();
-    };
-  }
-  for (const b of $("security-body").querySelectorAll(".sec-restore")) {
-    b.onclick = async () => {
-      await post("/api/security/unsuppress", fkey(b.closest(".sec-row")));
-      toast("Finding restored"); renderSecurity();
+  for (const b of $("security-body").querySelectorAll(".sec-accept")) {
+    b.onclick = () => {
+      const r = b.closest(".sec-row");
+      const open = r.nextElementSibling && r.nextElementSibling.matches(".accept-form");
+      if (open) { r.nextElementSibling.remove(); b.setAttribute("aria-expanded", "false"); return; }
+      const f = findings[Number(b.dataset.idx)];
+      r.insertAdjacentHTML("afterend", KO.acceptFormHTML(b.dataset.idx, `${f.title} on ${f.host}`));
+      const form = r.nextElementSibling;
+      b.setAttribute("aria-expanded", "true");
+      form.querySelector('[name="note"]').focus();
+      form.querySelector("[data-cancel]").onclick = () => { form.remove(); b.setAttribute("aria-expanded", "false"); b.focus(); };
+      form.onsubmit = (ev) => {
+        ev.preventDefault();
+        const note = form.querySelector('[name="note"]').value.trim();
+        const err = form.querySelector(".ko-error");
+        if (!note) { err.textContent = "Give a reason, so the next person knows why this is intentional."; form.querySelector('[name="note"]').focus(); return; }
+        const req = { stable_id: f.stable_id, proto: f.proto || "", port: f.port || 0, note };
+        const days = Number(form.querySelector('[name="ends"]').value);
+        if (days > 0) req.expires_in_days = days;
+        mutate(async () => {
+          try { await post("/api/security/suppress", req); }
+          catch (e) { err.textContent = `Not accepted: ${e.message}.`; return; }
+          toast(`Accepted ${f.title} on ${f.host}. It is listed under Accepted findings.`);
+          await renderSecurity();
+          // The row is gone; land on the line that says where it went.
+          const next = $("security-body").querySelector('a[href="#accepted"]') || $("security-body").querySelector("h2");
+          if (next) { if (!next.matches("a")) next.tabIndex = -1; next.focus(); }
+          refreshKeepOutCounts();
+        });
+      };
     };
   }
 }
@@ -728,9 +718,10 @@ const expectedPill = (v) => v ? `<span class="pill yes">expected</span>` : `<spa
 // brand competes with the family glazes 2.0 uses for color.)
 const iconStyle = (url, fill) => `--i:url('${esc(url)}');background-color:${fill}`;
 
-// exclMark shows that an exclusion applies to a device, and why. The reason is
-// the operator's own words, so it goes in the tooltip and the detail page.
-const REACH_LABEL = { "no-probe": "not probed", "no-alert": "no alerts", hidden: "hidden" };
+// exclMark shows that an exclusion applies to a device, in the words every
+// screen uses (keepout.js). The reason is the operator's own words, so it goes
+// in the tooltip and the ledger.
+const KO = window.TesseraKeepOut;
 // Every exclusion that applies, widest first (falls back to the single mark
 // from an older server).
 function exclList(h) {
@@ -738,18 +729,10 @@ function exclList(h) {
   if (h.exclusions && h.exclusions.length) return h.exclusions;
   return h.exclusion ? [h.exclusion] : [];
 }
-// The reaches in effect: hidden implies the other two, which are independent.
-function exclReaches(list) {
-  const set = new Set(list.map(x => x.reach));
-  if (set.has("hidden")) return ["hidden"];
-  return ["no-probe", "no-alert"].filter(r => set.has(r));
-}
 function exclMark(h) {
   const list = exclList(h);
   if (!list.length) return "";
-  const why = list.map(x => `Excluded (${x.reach}) by ${x.target}${x.reason ? ": " + x.reason : ""}`).join("\n");
-  const label = exclReaches(list).map(r => REACH_LABEL[r] || r).join(", ");
-  return ` <span class="pill excl" title="${esc(why)}">excluded · ${esc(label)}</span>`;
+  return ` <span class="pill excl" title="${esc(KO.markWhy(list))}">${esc(KO.markText(list))}</span>`;
 }
 
 // Inventory sort state (client-side; null key = server order until a header is clicked).
@@ -1288,11 +1271,7 @@ const LEDGER = window.TesseraLedger;
 const ICON = (n) => window.TesseraIcons.svg(n);
 
 // The exclusion reaches from E2, each explained in one line where it is chosen.
-const REACH_ONE_LINE = {
-  "no-probe": "Not probed: Tessera sends it nothing, but still hears it and lists it.",
-  "no-alert": "No alerts: recorded and listed, but never alerted on or put up for review.",
-  hidden: "Hidden: left out of lists and exports for viewers, and neither probed nor alerted on.",
-};
+const REACH_ONE_LINE = Object.fromEntries(KO.REACHES.map((r) => [r, KO.reachChoice(r)]));
 
 // keepOutTargets lists what a Keep out from the ledger can exclude, the
 // usual choice first. A fixed hardware address follows the device to any
@@ -1323,10 +1302,17 @@ function claimHint(d, kind) {
 // to remove the ones the controller did not set.
 function ledgerExclusions(h, canEdit) {
   return exclList(h).map((x) => {
-    const by = x.origin === "controller" ? "the controller" : x.origin === "operator" ? "an operator" : x.origin;
+    const see = ` <a href="#exclusions?id=${x.id}">See exclusion ${x.id}</a>`;
+    // A mark through a last-known address names another device's
+    // exclusion; its reason says so, and removing it is not this device's
+    // business.
+    if (x.via === "last-known-address") {
+      return `<p class="note kept-out"><b>${esc(KO.reachLabel("no-probe"))}.</b> ${esc(x.reason || "")}${see}</p>`;
+    }
+    const by = x.origin === "controller" ? "the controller" : x.origin === "suggested" ? "Tessera, as a suspected decoy" : "an operator";
     const del = canEdit && x.origin !== "controller"
       ? ` <button type="button" class="button quiet" data-excl-del="${x.id}">Remove</button>` : "";
-    return `<p class="note kept-out"><b>Kept out.</b> ${esc(REACH_ONE_LINE[x.reach] || x.reach)} Set by ${esc(by)} on ${esc(x.target)}${x.reason ? ": " + esc(x.reason) : ""}.${del}</p>`;
+    return `<p class="note kept-out"><b>${esc(KO.reachLabel(x.reach))}.</b> ${esc((KO.REACH[x.reach] || {}).line || "")} Set by ${esc(by)} on ${esc(x.target)}${x.reason ? ": " + esc(x.reason) : ""}.${see}${del}</p>`;
   }).join("");
 }
 
@@ -1439,6 +1425,9 @@ async function ledgerMore(d) {
   if (d.sec_findings) {
     html += `<div class="finding"><b>${d.sec_findings === 1 ? "1 security finding" : d.sec_findings + " security findings"}${d.sec_high ? `, ${d.sec_high} high` : ""}.</b>` +
       `<button type="button" class="button quiet" id="ledger-findings">Show findings</button></div>`;
+  }
+  if (d.sec_accepted) {
+    html += `<p class="note">${d.sec_accepted === 1 ? "1 finding on this device is" : `${d.sec_accepted} findings on this device are`} accepted as intentional. <a href="#accepted">See accepted findings</a></p>`;
   }
   const xbtn = (attrs, what) => canEdit ? ` <button type="button" class="button quiet art-del" ${attrs} aria-label="Delete ${esc(what)}">Delete</button>` : "";
   const ipById = {};
@@ -1668,10 +1657,9 @@ async function openHost(id) {
 // ── settings ─────────────────────────────────────────────────────────────────
 
 async function openSettings() {
-  const [s, users, allIcons, statuses, auditResp, tokens, exclusions] = await Promise.all([
+  const [s, users, allIcons, statuses, auditResp, tokens] = await Promise.all([
     getJSON("/api/settings"), getJSON("/api/users"), loadIcons(true), getJSON("/api/status").catch(() => []),
     getJSON("/api/audit").catch(() => ({ entries: [] })), getJSON("/api/tokens").catch(() => []),
-    getJSON("/api/exclusions").catch(() => []),
   ]);
   const audit = auditResp.entries || [];
   const customIcons = allIcons.filter((i) => i.source === "custom");
@@ -1871,15 +1859,7 @@ async function openSettings() {
     </div>
 
     <div class="settings-section" id="settings-exclusions"><h3>Exclusions</h3>
-      <p class="muted-note">Devices Tessera leaves alone. <b>no-probe</b>: the prober never sends it a packet (passive and controller data still arrive). <b>no-alert</b>: shown, but never alerts or enters review. <b>hidden</b>: both, and left out of lists and exports. A target is an IP, a CIDR, a MAC (followed to its current addresses) or a host name (resolved every sweep).</p>
-      <div id="excl-list">${(exclusions || []).map(exclusionRow).join("") || `<p class="muted-note">No exclusions.</p>`}</div>
-      <div class="field row" style="margin-top:10px">
-        <input type="text" id="ex-target" placeholder="IP, CIDR, MAC or host name" style="flex:1">
-        <select id="ex-reach"><option value="no-probe">no-probe</option><option value="no-alert">no-alert</option><option value="hidden">hidden</option></select>
-        <input type="text" id="ex-reason" placeholder="reason (shown where it applies)" style="flex:1">
-        <input type="number" id="ex-days" placeholder="days" min="1" style="width:70px" title="Expires after this many days (blank = never)">
-        <button class="btn" id="btn-add-excl">Add</button>
-      </div>
+      <p class="muted-note">Exclusions and suggested decoy exclusions are managed on their own screen, which operators can use too. <a href="#exclusions">Open exclusions</a></p>
     </div>
 
     <div class="settings-section"><h3>API tokens</h3>
@@ -1900,7 +1880,7 @@ async function openSettings() {
     </div>
 
     <div class="settings-section"><h3>Users</h3>
-      <p class="muted-note"><b>admin</b> — everything, including this Settings page (which holds your UniFi/Proxmox/DNS credentials), users, API tokens, backup &amp; restore. <b>operator</b> — curates the inventory (rename, tag, merge, resolve conflicts, suppress findings, rescan, forget a device) but never sees Settings or credentials. <b>viewer</b> — read-only, for dashboards and reporting tokens. Bulk Forget is admin-only.</p>
+      <p class="muted-note"><b>admin</b> — everything, including this Settings page (which holds your UniFi/Proxmox/DNS credentials), users, API tokens, backup &amp; restore. <b>operator</b> — curates the inventory (rename, tag, merge, resolve conflicts, accept findings, manage exclusions, rescan, forget a device) but never sees Settings or credentials. <b>viewer</b> — read-only, for dashboards and reporting tokens. Bulk Forget is admin-only.</p>
       <div id="user-list">${users.map(userRow).join("")}</div>
       <div class="field row" style="margin-top:10px">
         <input type="text" id="nu-name" placeholder="username" style="flex:1">
@@ -1948,48 +1928,6 @@ function tokenRow(t) {
     <button class="btn danger tok-revoke" data-id="${t.id}">Revoke</button></div>`;
 }
 
-function exclusionRow(x) {
-  const resolved = (x.addresses || []).length ? ` → <span class="mono">${x.addresses.map(esc).join(", ")}</span>` : "";
-  const expires = x.expires_at ? ` · expires ${fmtTime(x.expires_at)}` : "";
-  const del = x.origin === "controller" ? "" : `<button class="btn danger excl-del" data-id="${x.id}">Delete</button>`;
-  return `<div class="token-row" data-id="${x.id}">
-    <span class="grow"><b class="mono">${esc(x.target)}</b>${resolved} <span class="role">${esc(x.reach)}</span>
-      ${x.state !== "active" ? `<span class="role">${esc(x.state)}</span>` : ""}
-      <span class="muted-note">· ${esc(x.reason || "no reason given")} · ${esc(x.origin)}${esc(expires)}</span></span>${del}</div>`;
-}
-
-async function refreshExclusions() {
-  const rows = await getJSON("/api/exclusions").catch(() => []);
-  $("excl-list").innerHTML = rows.map(exclusionRow).join("") || `<p class="muted-note">No exclusions.</p>`;
-  wireExclusionRows();
-}
-
-function wireExclusionRows() {
-  for (const b of document.querySelectorAll(".excl-del")) {
-    b.onclick = async () => {
-      if (!confirm("Delete this exclusion? Tessera starts probing, alerting on, or listing the device again.")) return;
-      try { await api("DELETE", "/api/exclusions/" + b.dataset.id); toast("Exclusion deleted"); await refreshExclusions(); }
-      catch (e) { toast(e.message); }
-    };
-  }
-}
-
-async function addExclusion() {
-  const body = { target: val("ex-target"), reach: $("ex-reach").value, reason: val("ex-reason") };
-  const days = parseInt(val("ex-days"), 10);
-  if (days > 0) body.expires_in_days = days;
-  try {
-    await post("/api/exclusions", body);
-  } catch (e) {
-    // A very wide range needs a second, deliberate yes.
-    if (!/confirm_broad/.test(e.message) || !confirm(`${body.target} is a very wide range. Exclude all of it?`)) { toast(e.message); return; }
-    try { await post("/api/exclusions", { ...body, confirm_broad: true }); } catch (e2) { toast(e2.message); return; }
-  }
-  $("ex-target").value = ""; $("ex-reason").value = ""; $("ex-days").value = "";
-  toast("Exclusion added");
-  await refreshExclusions();
-}
-
 function wireTokenRows() {
   for (const b of document.querySelectorAll(".tok-revoke")) {
     b.onclick = async () => {
@@ -2005,8 +1943,6 @@ function checked(id) { return $(id).checked; }
 function secInput(id) { const v = $(id).value; return v ? v : undefined; }
 
 function wireSettings(canSec) {
-  wireExclusionRows();
-  if ($("btn-add-excl")) $("btn-add-excl").onclick = () => mutate(addExclusion);
   if ($("btn-restart")) $("btn-restart").onclick = async () => { await post("/api/restart"); toast("Restarting…"); setTimeout(() => location.reload(), 4000); };
 
   if ($("btn-restore")) $("btn-restore").onclick = async () => {
@@ -2583,10 +2519,11 @@ function selectionNotes(e, inLedger) {
   if (inLedger) { f.delete("identity-conflict"); f.delete("conflict"); }
   if (f.has("identity-conflict")) notes.push(`<p class="finding"><b>Sources disagree about what it is</b>Two sources give different answers about its kind, model, vendor or operating system. Open it to see both.</p>`);
   else if (f.has("conflict")) notes.push(`<p class="note">Sources disagree about a detail of this device, such as its name. Open it to see both answers.</p>`);
-  if (f.has("decoy")) notes.push(`<p class="note">A decoy: nothing legitimate connects to it, so Tessera never probes it.</p>`);
-  else if (f.has("no-probe")) notes.push(`<p class="note">Kept out of probing: Tessera sends nothing to this address.</p>`);
-  if (f.has("no-alert") && !f.has("decoy")) notes.push(`<p class="note">No alerts: Tessera records this device but never alerts on it.</p>`);
-  if (f.has("hidden")) notes.push(`<p class="note">Hidden from lists and exports.</p>`);
+  const see = ` <a href="#exclusions?q=${encodeURIComponent(e.ip)}">See the exclusions</a>`;
+  if (f.has("decoy")) notes.push(`<p class="note">A decoy: nothing legitimate connects to it, so Tessera never probes it.${see}</p>`);
+  else if (f.has("no-probe")) notes.push(`<p class="note">${KO.reachLabel("no-probe")}: Tessera sends nothing to this address.${see}</p>`);
+  if (f.has("no-alert") && !f.has("decoy")) notes.push(`<p class="note">${KO.reachLabel("no-alert")}: Tessera records this device but never alerts on it.</p>`);
+  if (f.has("hidden")) notes.push(`<p class="note">${KO.reachLabel("hidden")}: left out of lists and exports for viewers.</p>`);
   if (f.has("new")) notes.push(`<p class="note">New: first seen in the last seven days and not yet marked as expected.</p>`);
   return notes;
 }
@@ -2806,8 +2743,238 @@ async function chgMore(btn) {
   $("page-live").textContent = `${(page.items || []).length} more shown.`;
 }
 
+// ── keeping out: exclusions and accepted findings (design §5, §7, U5) ───────
+// The wording and HTML live in keepout.js; this wires them to the API. Every
+// signed-in user can read both lists. Only an operator or admin sees the
+// write controls, and the server refuses a viewer's writes regardless.
+const ko = { rows: [], f: { q: "", reach: "", kind: "", origin: "" }, seq: 0 };
+
+async function refreshKeepOutCounts() {
+  const [rows, acc] = await Promise.all([
+    getJSON("/api/exclusions").catch(() => null),
+    getJSON("/api/security/accepted").catch(() => null),
+  ]);
+  if (rows) $("rc-exclusions").textContent = KO.countText(rows);
+  if (acc) $("rc-accepted").textContent = acc.length ? acc.length.toLocaleString() : "";
+}
+
+// koSay announces the result of an action and keeps it on screen in the
+// count line, which is not redrawn with the list.
+function koSay(msg) {
+  $("ko-count").textContent = msg;
+  $("page-live").textContent = "";
+  setTimeout(() => { $("page-live").textContent = msg; }, 50);
+}
+
+async function openExclusions(params) {
+  const canEdit = !!(me && me.can_edit);
+  if (params.has("q")) ko.f = { q: params.get("q") || "", reach: "", kind: "", origin: "" };
+  $("ko-add-btn").classList.toggle("hidden", !canEdit);
+  $("ko-form-slot").innerHTML = canEdit ? KO.createFormHTML() : "";
+  $("ko-filters").innerHTML = KO.filtersHTML(ko.f);
+  $("ko-count").textContent = "";
+  wireKeepOutChrome();
+  await loadExclusions();
+  const id = params.get("id");
+  const row = id && document.getElementById("ko-" + id);
+  if (row) { row.scrollIntoView({ block: "start" }); row.focus({ preventScroll: true }); }
+  else if (id) koSay(`Exclusion ${id} is not in the list. It may have been removed.`);
+}
+
+async function loadExclusions() {
+  const seq = ++ko.seq;
+  $("ko-body").setAttribute("aria-busy", "true");
+  let rows;
+  try { rows = await getJSON("/api/exclusions"); } catch (e) {
+    if (seq !== ko.seq) return;
+    $("ko-body").removeAttribute("aria-busy");
+    $("ko-body").innerHTML = `<div class="ko-empty"><p>Couldn't load the exclusions: ${esc(e.message)}. Try again in a moment.</p><button type="button" class="button" data-ko="retry">Try again</button></div>`;
+    return;
+  }
+  if (seq !== ko.seq) return;
+  ko.rows = rows || [];
+  $("ko-intro").textContent = KO.introText(ko.rows);
+  $("rc-exclusions").textContent = KO.countText(ko.rows);
+  renderExclusionList();
+  $("ko-body").removeAttribute("aria-busy");
+}
+
+function renderExclusionList() {
+  const canEdit = !!(me && me.can_edit);
+  $("ko-body").innerHTML = KO.listHTML(ko.rows, ko.f, canEdit, Date.now());
+  const shown = KO.filter(ko.rows, ko.f).length;
+  if (ko.rows.length && shown !== ko.rows.length) $("ko-count").textContent = `Showing ${shown.toLocaleString()} of ${ko.rows.length.toLocaleString()} exclusions.`;
+}
+
+function showAddForm(show) {
+  const f = $("ko-add");
+  if (!f) return;
+  f.classList.toggle("hidden", !show);
+  $("ko-add-btn").setAttribute("aria-expanded", String(show));
+  if (show) $("ko-target").focus();
+  else $("ko-add-btn").focus();
+}
+
+// wireKeepOutChrome wires the parts of the screen that are not redrawn with
+// the list: the add button and form, the filters, and one click handler for
+// every button in the list.
+function wireKeepOutChrome() {
+  $("ko-add-btn").onclick = () => showAddForm($("ko-add").classList.contains("hidden"));
+  const add = $("ko-add");
+  if (add) {
+    add.querySelector("[data-cancel]").onclick = () => { add.reset(); $("ko-add-error").textContent = ""; showAddForm(false); };
+    add.onsubmit = (ev) => { ev.preventDefault(); mutate(() => createExclusion(add)); };
+  }
+  let timer = null;
+  $("ko-q").oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { ko.f.q = e.target.value; $("ko-count").textContent = ""; renderExclusionList(); }, 120); };
+  for (const [id, key] of [["ko-f-reach", "reach"], ["ko-f-kind", "kind"], ["ko-f-origin", "origin"]]) {
+    $(id).onchange = (e) => { ko.f[key] = e.target.value; $("ko-count").textContent = ""; renderExclusionList(); };
+  }
+  $("ko-body").onclick = (ev) => {
+    const dev = ev.target.closest(".ko-dev");
+    if (dev) { openHost(dev.dataset.open); return; }
+    const b = ev.target.closest("[data-ko]");
+    if (!b) return;
+    const x = ko.rows.find((r) => String(r.id) === b.dataset.id);
+    switch (b.dataset.ko) {
+      case "retry": loadExclusions(); break;
+      case "add": showAddForm(true); break;
+      case "clear":
+        ko.f = { q: "", reach: "", kind: "", origin: "" };
+        $("ko-filters").innerHTML = KO.filtersHTML(ko.f);
+        wireKeepOutChrome(); renderExclusionList(); $("ko-q").focus();
+        break;
+      case "edit": toggleEdit(b, x); break;
+      case "approve":
+        mutate(() => exclusionWrite(x, () => post(`/api/exclusions/${x.id}/approve`), `Approved. ${x.target} is now ${KO.reachLabel(x.reach, true)}.`));
+        break;
+      case "dismiss":
+        if (!confirm(`Dismiss the suggestion for ${x.target}? Tessera will not suggest that address again.`)) return;
+        mutate(() => exclusionWrite(x, () => api("DELETE", `/api/exclusions/${x.id}`), `Dismissed. Tessera will not suggest ${x.target} again.`, true));
+        break;
+      case "end":
+        if (!confirm(`End the exclusion on ${x.target} now? It stays listed as ended, and you can renew it.`)) return;
+        mutate(() => exclusionWrite(x, () => api("PATCH", `/api/exclusions/${x.id}`, { expire_now: true }), `Ended. ${x.target} is no longer ${KO.reachLabel(x.reach, true)}.`));
+        break;
+      case "remove": {
+        const what = x.origin === "suggested" ? " Tessera will not suggest that address again." : "";
+        if (!confirm(`Remove the exclusion on ${x.target}? Tessera starts probing, alerting on or listing what it covered again.${what}`)) return;
+        mutate(() => exclusionWrite(x, () => api("DELETE", `/api/exclusions/${x.id}`), `Removed the exclusion on ${x.target}.`, true));
+        break;
+      }
+    }
+  };
+  $("ko-body").onsubmit = (ev) => {
+    const form = ev.target.closest("form.ko-form");
+    if (!form) return;
+    ev.preventDefault();
+    const x = ko.rows.find((r) => String(r.id) === form.dataset.id);
+    const body = { reason: form.querySelector('[name="reason"]').value.trim() };
+    const ends = form.querySelector('[name="ends"]');
+    if (ends && ends.value === "never") body.never_expires = true;
+    else if (ends && ends.value) body.expires_in_days = Number(ends.value);
+    mutate(async () => {
+      const err = form.querySelector(".ko-error");
+      try { await api("PATCH", `/api/exclusions/${x.id}`, body); }
+      catch (e) {
+        // Renewing a very wide range needs the same second yes as adding one.
+        if (!/confirm_broad/.test(e.message)) { err.textContent = `Not saved: ${e.message}.`; return; }
+        if (!confirm(`${x.target} is a very wide range. Keep all of it out again?`)) { err.textContent = "Not renewed. Confirm the wide range, or add a narrower one."; return; }
+        try { await api("PATCH", `/api/exclusions/${x.id}`, { ...body, confirm_broad: true }); }
+        catch (e2) { err.textContent = `Not saved: ${e2.message}.`; return; }
+      }
+      koSay(`Saved the exclusion on ${x.target}.`);
+      await afterExclusionChange(x.id);
+    });
+  };
+}
+
+function toggleEdit(b, x) {
+  const form = $("ko-edit-" + x.id);
+  const open = form.classList.contains("hidden");
+  form.classList.toggle("hidden", !open);
+  b.setAttribute("aria-expanded", String(open));
+  if (open) {
+    form.querySelector("[data-cancel]").onclick = () => { form.classList.add("hidden"); b.setAttribute("aria-expanded", "false"); b.focus(); };
+    form.querySelector('[name="reason"]').focus();
+  }
+}
+
+// exclusionWrite sends one change, reports it and reloads. When the row is
+// gone afterwards, focus goes to the heading.
+async function exclusionWrite(x, send, said, gone) {
+  try { await send(); } catch (e) { koSay(`Not done: ${e.message}.`); return; }
+  koSay(said);
+  await afterExclusionChange(gone ? null : x.id);
+}
+
+async function afterExclusionChange(id) {
+  await loadExclusions();
+  refresh().catch(() => {});
+  const row = id && document.getElementById("ko-" + id);
+  if (row) row.focus(); else $("ko-title").focus();
+}
+
+async function createExclusion(form) {
+  const err = $("ko-add-error");
+  err.textContent = "";
+  const body = {
+    target: form.querySelector('[name="target"]').value.trim(),
+    reach: form.querySelector('[name="reach"]:checked').value,
+    reason: form.querySelector('[name="reason"]').value.trim(),
+  };
+  if (!body.target) { err.textContent = "Enter an address, a range, a hardware address or a host name."; $("ko-target").focus(); return; }
+  const days = Number(form.querySelector('[name="ends"]').value);
+  if (days > 0) body.expires_in_days = days;
+  let made;
+  try { made = await post("/api/exclusions", body); }
+  catch (e) {
+    // A very wide range needs a second, deliberate yes.
+    if (!/confirm_broad/.test(e.message)) { err.textContent = `Not added: ${e.message}.`; $("ko-target").focus(); return; }
+    if (!confirm(`${body.target} is a very wide range. Keep all of it out?`)) { err.textContent = "Not added. Choose a narrower range, or confirm the wide one."; return; }
+    try { made = await post("/api/exclusions", { ...body, confirm_broad: true }); }
+    catch (e2) { err.textContent = `Not added: ${e2.message}.`; return; }
+  }
+  form.reset();
+  form.classList.add("hidden");
+  $("ko-add-btn").setAttribute("aria-expanded", "false");
+  koSay(`Added. ${made.target} is ${KO.reachLabel(made.reach, true)}.`);
+  await afterExclusionChange(made.id);
+}
+
+// ── accepted findings ──
+async function openAccepted() {
+  const canEdit = !!(me && me.can_edit);
+  const body = $("acc-body");
+  body.setAttribute("aria-busy", "true");
+  let rows;
+  try { rows = await getJSON("/api/security/accepted"); } catch (e) {
+    body.removeAttribute("aria-busy");
+    body.innerHTML = `<div class="ko-empty"><p>Couldn't load the accepted findings: ${esc(e.message)}. Try again in a moment.</p></div>`;
+    return;
+  }
+  body.innerHTML = KO.acceptedHTML(rows, canEdit, Date.now());
+  body.removeAttribute("aria-busy");
+  $("rc-accepted").textContent = rows.length ? rows.length.toLocaleString() : "";
+  body.onclick = (ev) => {
+    const dev = ev.target.closest(".ko-dev");
+    if (dev) { openHost(dev.dataset.open); return; }
+    const b = ev.target.closest('[data-acc="withdraw"]');
+    if (!b) return;
+    const title = b.closest("li").querySelector("h3").textContent.trim();
+    if (!confirm(`Withdraw the acceptance of ${title}? The finding counts against the device and alerts again.`)) return;
+    mutate(async () => {
+      try { await post("/api/security/unsuppress", { stable_id: b.dataset.id, proto: b.dataset.proto, port: Number(b.dataset.port) }); }
+      catch (e) { toast(`Not withdrawn: ${e.message}`); return; }
+      toast(`Withdrew the acceptance of ${title}.`);
+      await openAccepted();
+      $("acc-title").focus();
+    });
+  };
+}
+
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["network", "changes", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
+const VIEWS = ["network", "changes", "exclusions", "accepted", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
 // 1.x bookmarks: the dashboard's content is now All devices.
 const VIEW_ALIASES = { dashboard: "devices" };
 let currentView = "";
@@ -2839,6 +3006,8 @@ function showView(name, params) {
   window.scrollTo(0, 0);
   if (name === "network") openNetwork(params);
   else if (name === "changes") openChanges(params);
+  else if (name === "exclusions") openExclusions(params);
+  else if (name === "accepted") openAccepted();
   else if (name === "topology") renderTopology();
   else if (name === "settings") openSettings().then(() => {
     const sec = params.get("section") && document.getElementById("settings-" + params.get("section"));

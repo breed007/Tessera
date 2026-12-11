@@ -47,6 +47,7 @@ type engine struct {
 
 	// first-pass identity resolution
 	ownerCand map[string]*resolver // ip -> candidate ip_binding observations (value = mac)
+	tenure    map[string]time.Time // ip -> start of the owner's tenure (beforeTenure), cached
 	// Controller-declared honeypots (2.0 E3). decoyPolls holds, per address,
 	// the times of the polls that declared it; declared holds the addresses
 	// with a controller-origin exclusion in effect now. Only an address in
@@ -116,6 +117,7 @@ func newEngine(now time.Time, p Params) *engine {
 		merges:     map[string]string{},
 		precedence: map[string]string{},
 		ownerCand:  map[string]*resolver{},
+		tenure:     map[string]time.Time{},
 		decoyPolls: map[string]map[int64]bool{},
 		declared:   map[string]bool{},
 		ids:        newIdentities(),
@@ -181,6 +183,53 @@ func (e *engine) currentOwner(ip string) (string, bool) {
 		return "", false
 	}
 	return w.obs.Subject, true
+}
+
+// beforeTenure reports whether obs, recorded against ip, predates the current
+// owner's hold on the address, so it describes an earlier holder (2.0 B2).
+// The owner's tenure starts at its first binding to ip, widened by coWindow
+// because one pass can record a name seconds before the binding that goes
+// with it. The widening is refused when another MAC was bound to ip inside the
+// window: then the earlier fact may be that device's. An address no other MAC
+// held before its owner has no earlier holder, so everything on it counts;
+// that is how a host first seen by address keeps its history when it gains a
+// MAC.
+func (e *engine) beforeTenure(ip string, obs observation.Observation) bool {
+	owner, ok := e.currentOwner(ip)
+	if !ok {
+		return false
+	}
+	start, ok := e.tenure[ip]
+	if !ok {
+		start = e.tenureStart(ip, owner)
+		e.tenure[ip] = start
+	}
+	return !start.IsZero() && obs.ObservedAt.Before(start)
+}
+
+// tenureStart is the cutoff beforeTenure applies on ip, or zero when no other
+// MAC held the address before owner.
+func (e *engine) tenureStart(ip, owner string) time.Time {
+	var first time.Time
+	for _, c := range e.ownerCand[ip].cands {
+		if c.obs.Subject == owner && (first.IsZero() || c.obs.ObservedAt.Before(first)) {
+			first = c.obs.ObservedAt
+		}
+	}
+	var prev time.Time // the latest binding by another MAC before owner's first
+	for _, c := range e.ownerCand[ip].cands {
+		if t := c.obs.ObservedAt; c.obs.Subject != owner && !t.After(first) && t.After(prev) {
+			prev = t
+		}
+	}
+	switch {
+	case prev.IsZero():
+		return time.Time{}
+	case prev.After(first.Add(-coWindow)):
+		return first
+	default:
+		return first.Add(-coWindow)
+	}
 }
 
 // hostKeyFor maps an observation's subject to its canonical host identity (§3.3):
@@ -301,6 +350,21 @@ func (e *engine) applyIP(h *hostAcc, obs observation.Observation) {
 		return
 	}
 	a := e.addr(ip, ver, h.stableID)
+
+	// A fact about the device (a name, an OS, a port, an operator's note) that
+	// was recorded against the address before its owner held it describes the
+	// previous holder, not the owner (2.0 B2). Without this a hidden device's
+	// name lands on the next device at its address, where viewers see it.
+	// What the address itself carries (liveness, a reservation, the lease)
+	// still counts.
+	if e.beforeTenure(ip, obs) {
+		switch obs.Attribute {
+		case observation.AttrLiveness, observation.AttrFirstSeen, observation.AttrLastSeen,
+			observation.AttrReservation, observation.AttrDHCPLease, observation.AttrIPBinding:
+		default:
+			return
+		}
+	}
 
 	switch obs.Attribute {
 	case observation.AttrLiveness, observation.AttrFirstSeen, observation.AttrLastSeen:

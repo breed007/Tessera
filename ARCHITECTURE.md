@@ -177,7 +177,14 @@ snapshot.
 ### 3.5 Identity without a MAC
 
 A MAC is the primary identity, and an address with a current owner MAC folds
-into that MAC's host. An address with no owner (anything behind a router that
+into that MAC's host. What was recorded against the address before that MAC
+first held it (a name, an OS, open ports, an operator's note) describes the
+previous holder and is left out, so the next device at an address never
+inherits the last one's facts. One pass can record a fact seconds before the
+binding that goes with it, so facts up to ten minutes before the first binding
+count, unless another MAC was bound to the address inside those ten minutes.
+An address no other MAC held keeps everything: a device first seen by address
+keeps its history when it gains a MAC. An address with no owner (anything behind a router that
 no controller reports) used to become a provisional `ip:` host, and a new device
 whenever it moved. Since 2.0 (E4) it is keyed on an identifier the device
 publishes itself, carried in the log as a `device_id` observation whose value is
@@ -232,7 +239,14 @@ the fold, from the log alone:
   identifier. The claim ends when another device answers on the address:
   something answered a probe there after the identifier was last seen on it,
   and the identifier has since been seen on another address; or another
-  identifier was seen there in a later pass. The address then becomes
+  identifier was seen there in a later pass; or a confident source now names
+  the address with a name no source gave it during the claim; or the address
+  has answered for a week without presenting the identifier. Names are
+  compared by their first label without a trailing `-N`, so `nas`, `nas.lan`
+  and an FQDN are one name, and so are `printer` and its mDNS conflict rename
+  `printer-2`. A real change of name (a DHCP client that renames itself) still
+  ends the claim, because nothing in the log tells it from a new device that
+  publishes no identifier. The address then becomes
   whatever now answers on it, an `ip:` host if that device publishes nothing.
   Time alone ends no claim: a device that keeps answering but stops presenting
   its identifier for longer than `stale_after` is still the same host. A
@@ -368,7 +382,9 @@ the counts follow; host detail returns 404; events, observations, conflict
 resolutions and the availability trend leave its subjects out; and the hidden
 exclusion is not in a viewer's exclusion list. The reads built from the entity
 layer go through `entitiesFor` or `entities`, and the ones read straight from
-the store filter on `Registry.HiddenSubjects`.
+the store filter on `Registry.HiddenSubjects`. The next device at a hidden
+device's address does not inherit what was recorded against the address while
+the hidden device held it (§3.5).
 
 `no-probe` and `no-alert` are independent; `hidden` implies both. The 1.x
 `Ignored` flag was migrated to `no-alert` (migration 0021) because that is

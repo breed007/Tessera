@@ -56,7 +56,8 @@ import (
 //     address once another device answers there: something answered a probe
 //     on it after the identifier's last sighting, and the identifier has
 //     since been seen on another address; or a confident source now names
-//     the address differently than while the identifier was there; or the
+//     the address with a name no source gave it while the identifier was
+//     there (compared by nameStem: a domain or "-N" suffix is no rename); or the
 //     address has answered for claimCeiling (a week) without presenting it
 //     (claimEnded). StaleAfter alone ends no claim: a device that keeps
 //     answering but stops presenting its identifier for a day or two (a
@@ -350,7 +351,8 @@ func (e *engine) resolveIdentities() {
 // not keep the address, and absorb the next device's facts, forever:
 //
 //   - A different name. A confident source named the address while the
-//     identifier was presented there, and names it something else since.
+//     identifier was presented there, and names it something else since:
+//     a name whose stem (nameStem) no source gave during the claim.
 //   - claimCeiling. Something has answered on the address for that long
 //     without presenting the identifier once.
 func (ids *identities) claimEnded(id, ip string, last time.Time) bool {
@@ -389,13 +391,28 @@ func (ids *identities) renamed(id, ip string, last time.Time) bool {
 	var latest nameSeen
 	for _, n := range names {
 		if !n.at.Before(first.Add(-coWindow)) && !n.at.After(last.Add(coWindow)) {
-			during[n.name] = true
+			during[nameStem(n.name)] = true
 		}
 		if n.at.After(last.Add(coWindow)) && n.at.After(latest.at) {
 			latest = n
 		}
 	}
-	return len(during) > 0 && latest.name != "" && !during[latest.name]
+	return len(during) > 0 && latest.name != "" && !during[nameStem(latest.name)]
+}
+
+// nameStem reduces a hostname to what stays the same when one device is named
+// by different sources or renames itself (2.0 B2): the first label only, so
+// "nas", "nas.lan" and an FQDN agree, and without a trailing "-N", so an mDNS
+// conflict rename ("printer" to "printer-2") is the same name. A stem any
+// source gave while the claim was active is no rename.
+func nameStem(name string) string {
+	label, _, _ := strings.Cut(strings.TrimSuffix(name, "."), ".")
+	if i := strings.LastIndexByte(label, '-'); i > 0 && i < len(label)-1 {
+		if strings.Trim(label[i+1:], "0123456789") == "" {
+			label = label[:i]
+		}
+	}
+	return label
 }
 
 // nameSeen is a confident hostname observed on an address.

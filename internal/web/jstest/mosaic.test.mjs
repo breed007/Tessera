@@ -138,3 +138,14 @@ test("a rail thumbnail draws a /24's tiles and a wider network's beds", () => {
   assert.equal((wide.match(/bed-cell/g) || []).length, 16);
   assert.match(wide, /bed-cell l3/);
 });
+
+test("a touch on a tile raises no tooltip; a mouse or pen does", () => {
+  assert.equal(M.showsTip("touch"), false);
+  assert.equal(M.showsTip("mouse"), true);
+  assert.equal(M.showsTip("pen"), true);
+  // The grid listens for pointer events, which carry the pointer type; a
+  // mouseover listener also fires on a tap's compatibility event.
+  const app = readFileSync(fileURLToPath(new URL("../assets/app.js", import.meta.url)), "utf8");
+  assert.match(app, /grid\.addEventListener\("pointerover"[\s\S]{0,120}MOS\.showsTip\(ev\.pointerType\)/);
+  assert.doesNotMatch(app, /grid\.addEventListener\("mouseover"/);
+});

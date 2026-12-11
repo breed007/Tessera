@@ -248,6 +248,14 @@ func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool)
 		}
 		out.Conflicts = append(out.Conflicts, c)
 	}
+	// The other devices' overridden verdicts stay (2.0 E7): without this,
+	// one hidden device emptied the corrections list for everyone (U6).
+	for _, d := range snap.Displaced {
+		if hidden[d.HostID] {
+			continue
+		}
+		out.Displaced = append(out.Displaced, d)
+	}
 	return out, subjects
 }
 

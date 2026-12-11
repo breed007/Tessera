@@ -68,6 +68,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // Defaults for Params.
@@ -635,6 +636,9 @@ func (t *Tracker) Fail(ctx context.Context, name string, err error) {
 
 // record adds one sample. unread is non-nil for a partial read.
 func (t *Tracker) record(ctx context.Context, name string, count int, cause error, unread []string) {
+	// A collector's error is kept, shown and written to the change history
+	// without the credentials a URL in it may carry (2.0 U6).
+	cause = redact.Error(cause)
 	t.mu.Lock()
 	now := t.clock()
 	t.mu.Unlock()

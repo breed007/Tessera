@@ -16,6 +16,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector/proxmox"
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/redact"
 	"github.com/breed007/Tessera/internal/settings"
 )
 
@@ -344,9 +345,12 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
+// testResult writes a connection test's outcome. Every error goes through
+// the same redaction as a collector's (2.0 U6): the clients redact at the
+// source, and this covers any path that does not.
 func testResult(w http.ResponseWriter, ok string, err error) {
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": redact.Text(err.Error())})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "detail": ok})

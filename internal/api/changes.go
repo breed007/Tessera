@@ -339,7 +339,7 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			continue
 		}
-		it := devices.item(e)
+		it := devices.item(eventFor(r, e))
 		if e.Cause != "" {
 			if b := batches[batchKey(e.Kind, e.Cause, sqliteTime(e.RecordedAt))]; b != nil {
 				b.Members = append(b.Members, it)
@@ -444,7 +444,7 @@ func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.Ev
 	}
 	items := make([]changeItem, 0, len(evs))
 	for _, e := range evs {
-		items = append(items, devices.item(e))
+		items = append(items, devices.item(eventFor(r, e)))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"group": group, "offset": offset, "upto": upto, "items": items, "more": more})
 }

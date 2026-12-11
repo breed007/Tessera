@@ -449,6 +449,22 @@
           }
         }
       },
+      "SourceHistory": {
+        "type": "object",
+        "description": "One collector's cycles over the last health window (48 hours). A viewer is shown no exclusion naming a hidden device in cannot_see.",
+        "properties": {
+          "name": { "type": "string" },
+          "last_good_at": { "type": "string", "format": "date-time", "description": "The newest cycle that read its devices; absent when none did in the window" },
+          "last_good_count": { "type": "integer" },
+          "from": { "type": "string", "format": "date-time", "description": "The oldest cycle in the window" },
+          "reads": { "type": "integer", "description": "Cycles that read their devices" },
+          "failed": { "type": "integer", "description": "Cycles that could not" },
+          "min": { "type": "integer" },
+          "max": { "type": "integer" },
+          "flapping": { "type": "boolean", "description": "The collector keeps failing and recovering" },
+          "flapping_since": { "type": "string", "format": "date-time" }
+        }
+      },
       "Coverage": {
         "type": "object",
         "properties": {
@@ -457,7 +473,9 @@
           "identity_probes": { "type": "array", "items": { "$ref": "#/components/schemas/ProbeCoverage" } },
           "icmp_mode": { "type": "string", "enum": ["off", "not_started", "datagram", "raw", "unavailable"], "description": "How the active sweep sends ICMP echo: an unprivileged datagram socket, or the raw-socket fallback under CAP_NET_RAW" },
           "collectors": { "type": "array", "items": { "$ref": "#/components/schemas/CollectorHealth" } },
-          "cannot_see": { "type": "array", "items": { "$ref": "#/components/schemas/Blind" } }
+          "cannot_see": { "type": "array", "items": { "$ref": "#/components/schemas/Blind" } },
+          "running": { "type": "array", "items": { "type": "string" }, "description": "Every collector this install runs, health-tracked or not" },
+          "history": { "type": "array", "items": { "$ref": "#/components/schemas/SourceHistory" } }
         }
       },
       "RuleCoverage": {
@@ -498,7 +516,7 @@
           "holding_offline": { "type": "boolean", "description": "Devices only this collector saw are not reported offline now" },
           "hold_until": { "type": "string", "format": "date-time", "description": "End of the grace after a recovery" },
           "unread": { "type": "integer", "description": "Devices held because the part of the read that reported them failed (a partial read)" },
-          "error": { "type": "string", "description": "Why the last cycle could not read its devices" },
+          "error": { "type": "string", "description": "Why the last cycle could not read its devices, with credentials removed from any URL in it. Omitted for viewers, as are cannot_see details, status errors and the raw error on collector_unreachable events" },
           "reason": { "type": "string" }
         }
       },

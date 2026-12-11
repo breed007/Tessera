@@ -268,6 +268,7 @@ func (a *App) Coverage(ctx context.Context) (coverage.Report, error) {
 		Exclusions:    excl,
 	}
 	for _, c := range a.collectors {
+		v.Running = append(v.Running, c.Name())
 		switch c := c.(type) {
 		case *passive.Sensor:
 			v.SensorTried, v.SensorOpen = c.Capturing()

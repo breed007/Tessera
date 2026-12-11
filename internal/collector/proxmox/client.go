@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // Auth is one of two Proxmox authentication methods. Prefer an API token (no
@@ -85,7 +87,9 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		c.invalidateTicket()
 		err = c.getOnce(ctx, path, out)
 	}
-	return err
+	// The client's error quotes the URL; a base URL with credentials in it
+	// must not carry them into the log, the status or the history (2.0 U6).
+	return redact.Error(err)
 }
 
 func (c *Client) getOnce(ctx context.Context, path string, out any) error {

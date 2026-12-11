@@ -7,6 +7,7 @@ package coverage
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +27,10 @@ type Report struct {
 	ICMPMode       string             `json:"icmp_mode"` // off | not_started | datagram | raw | unavailable
 	Collectors     []health.Collector `json:"collectors"`
 	CannotSee      []Blind            `json:"cannot_see"`
+	// Running names every collector this install runs, health-tracked or
+	// not (the packet sensor, Fingerbank), so the sources screen can list
+	// each one (2.0 U6).
+	Running []string `json:"running"`
 }
 
 // Rule is one inference rule's coverage. A rule that has never fired has
@@ -83,11 +88,15 @@ type Visibility struct {
 	Skipped       []string           // configured subnets the sweep skips, with why
 	Statuses      []collector.Status // pollers' last-cycle health
 	Exclusions    []entity.Exclusion // every exclusion; those in effect with no-probe reach are reported
+	Running       []string           // names of the collectors this install runs
 }
 
 // Build assembles the report.
 func Build(now time.Time, firings []entity.Firing, collectors []health.Collector, v Visibility) Report {
-	rep := Report{GeneratedAt: now.UTC(), ICMPMode: v.ICMPMode, Collectors: collectors}
+	rep := Report{GeneratedAt: now.UTC(), ICMPMode: v.ICMPMode, Collectors: collectors, Running: slices.Sorted(slices.Values(v.Running))}
+	if rep.Running == nil {
+		rep.Running = []string{}
+	}
 	if rep.Collectors == nil {
 		rep.Collectors = []health.Collector{}
 	}
@@ -186,13 +195,14 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 				Reason: fmt.Sprintf("The %s collector is reporting far fewer devices than usual. ", label(c.Name)) + c.Reason})
 		}
 	}
-	out = append(out, excluded(now, v.Exclusions)...)
+	out = append(out, Excluded(now, v.Exclusions)...)
 	return out
 }
 
-// excluded lists each range excluded from probing on its own, with its
-// reason, and counts the single-device exclusions in one line.
-func excluded(now time.Time, xs []entity.Exclusion) []Blind {
+// Excluded lists each range excluded from probing on its own, with its
+// reason, and counts the single-device exclusions in one line. The API calls
+// it again with only the exclusions a viewer may see (2.0 U6).
+func Excluded(now time.Time, xs []entity.Exclusion) []Blind {
 	var out []Blind
 	single, honeypots := 0, 0
 	for _, x := range xs {

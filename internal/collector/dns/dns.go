@@ -25,6 +25,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // confDNSName is the confidence for a name from an authoritative DNS record —
@@ -255,17 +256,23 @@ func (c *Collector) serverRecords(ctx context.Context) ([]record, error) {
 	}
 }
 
-func (c *Collector) get(ctx context.Context, u string, basicAuth bool) ([]byte, int, error) {
+// get fetches u. The client's error quotes the URL, and a Technitium token
+// travels in it, so every error is returned with the URL's credentials
+// removed (2.0 U6). header, when set, is sent as extra request headers.
+func (c *Collector) get(ctx context.Context, u string, basicAuth bool, header ...[2]string) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, redact.Error(err)
 	}
 	if basicAuth && (c.cfg.ServerUser != "" || c.cfg.ServerToken != "") {
 		req.SetBasicAuth(c.cfg.ServerUser, c.cfg.ServerToken)
 	}
+	for _, h := range header {
+		req.Header.Set(h[0], h[1])
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, redact.Error(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -308,7 +315,9 @@ func parseAdGuardRewrites(body []byte) ([]record, error) {
 }
 
 // Pi-hole v6: authenticate (POST /api/auth {password}) → SID, then GET
-// /api/config/dns/hosts?sid=… → {config:{dns:{hosts:["10.0.0.5 name", …]}}}.
+// /api/config/dns/hosts with the SID in the X-FTL-SID header, which keeps it
+// out of the URL and so out of any error →
+// {config:{dns:{hosts:["192.0.2.5 name", …]}}}.
 // The host entries are hosts-format strings, reused through parseHostsLine.
 func (c *Collector) piholeHosts(ctx context.Context) ([]record, error) {
 	base := strings.TrimRight(c.cfg.ServerURL, "/")
@@ -316,7 +325,7 @@ func (c *Collector) piholeHosts(ctx context.Context) ([]record, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, code, err := c.get(ctx, base+"/api/config/dns/hosts?sid="+url.QueryEscape(sid), false)
+	body, code, err := c.get(ctx, base+"/api/config/dns/hosts", false, [2]string{"X-FTL-SID", sid})
 	if err != nil {
 		return nil, err
 	}
@@ -330,12 +339,12 @@ func (c *Collector) piholeAuth(ctx context.Context, base string) (string, error)
 	reqBody := strings.NewReader(fmt.Sprintf(`{"password":%q}`, c.cfg.ServerToken))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/auth", reqBody)
 	if err != nil {
-		return "", err
+		return "", redact.Error(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", err
+		return "", redact.Error(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

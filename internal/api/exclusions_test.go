@@ -66,7 +66,7 @@ func (h *exclusionHarness) record(ip string, attr observation.Attribute, value s
 	}
 }
 
-func newExclusionHarness(t *testing.T) *exclusionHarness {
+func newExclusionHarness(t *testing.T, opts ...func(*Options)) *exclusionHarness {
 	t.Helper()
 	ctx := context.Background()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "excl.db"))
@@ -90,7 +90,7 @@ func newExclusionHarness(t *testing.T) *exclusionHarness {
 	}
 	h := &exclusionHarness{t: t, st: st, accounts: account.NewManager(st), recon: recon}
 	cipher, _ := secret.New(secret.GenerateKey())
-	srv := New(Options{
+	o := Options{
 		ListenAddr: "127.0.0.1:0", Token: testToken, Accounts: h.accounts,
 		Settings: settings.New(st, cipher), EffectiveConfig: config.Default(), Store: st,
 		Reconcile: func(ctx context.Context) error { _, e := recon.Rebuild(ctx); return e },
@@ -101,7 +101,11 @@ func newExclusionHarness(t *testing.T) *exclusionHarness {
 			return nil
 		},
 		ProbeReady: func() bool { return !h.notReady.Load() },
-	})
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	srv := New(o)
 	ts := httptest.NewServer(srv.routes())
 	t.Cleanup(ts.Close)
 	h.url = ts.URL

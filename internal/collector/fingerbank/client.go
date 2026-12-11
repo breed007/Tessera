@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // APIHost is the hostname the API mode contacts — exported so a connection test
@@ -71,17 +73,19 @@ func (c *client) interrogate(ctx context.Context, sig Signature) (Verdict, error
 	if err != nil {
 		return Verdict{}, err
 	}
+	// The API takes the key in the query string, so the client's error,
+	// which quotes the URL, is returned with it removed (2.0 U6).
 	u := c.endpoint + "?key=" + url.QueryEscape(c.key)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
-		return Verdict{}, err
+		return Verdict{}, redact.Error(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Verdict{}, err
+		return Verdict{}, redact.Error(err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

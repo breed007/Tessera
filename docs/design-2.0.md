@@ -385,6 +385,45 @@ explained in one line each.
   again if the port reopens. Settings no longer lists exclusions; it points
   to the screen.
 
+**As built in U6.** These choices fill in what the table leaves open:
+
+- **Three screens under How Tessera sees:** Sources, Coverage and
+  Corrections, for every signed-in user. None of them has a write control.
+  The words live in `sees.js`; a source named in a sentence reads as it does
+  in the changes view, and an override reads the same in the ledger.
+- **Sources** lists every collector the install runs, health-tracked or
+  not, with its state in words (working, read in part, cannot be read,
+  reporting far fewer devices than usual, keeps failing and recovering,
+  learning its usual size). Each says what it reads, the server's own
+  sentence about it, when it was last read, the last good read when it is
+  failing, and its counts over the last two days in one sentence. A source
+  in trouble says what to do; only an administrator gets the link into
+  Settings. Any source holding devices back from being reported offline is
+  explained at the top, first, with a link to the changes view. Health is
+  marked by words, weight and a rule at the left, never by cinnabar.
+- **Coverage** puts what the install cannot see first, each with what would
+  change it, then the rules that fired (a table, most devices first), then
+  the rules and identity probes that never fired, grouped by what they read.
+  A group that cannot fire on this install (the sweep is off, capture is
+  off) says so; otherwise it says no device has matched yet, which is fine.
+- **Corrections** lists each device where Tessera would conclude otherwise,
+  each opening its ledger, with the "Report this" downloads and one note:
+  the files are built and redacted here, nothing is sent anywhere, and the
+  operator should read both before posting. Then the rules ranked by how
+  often they are overridden, as the server ranks them.
+- **A viewer** is shown no hidden device on any of the three, and among
+  what the install cannot see, no exclusion that names one; the count of
+  single devices excluded from probing leaves them out. Rule counts and a
+  collector's device counts are totals and include hidden devices. Hiding
+  a device removes only its own corrections from the list.
+- **Raw collector errors** name the configuration: a lease file's path, a
+  server's address. Every collector error has the credentials in any URL
+  removed before it is stored, logged or shown (`internal/redact`), and
+  operators and admins see the rest under "What the source said". A viewer
+  sees the state and the plain sentences only, on this screen and in the
+  API (coverage, status, events and the changes summary). Corrections speak
+  to an operator as "you" and to a viewer of "the operator".
+
 ---
 
 ## 8. Rules for the interface

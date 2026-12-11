@@ -64,7 +64,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: sub migrations fs: %w", err)
 	}
-	return store.RunMigrations(ctx, s.db, sub)
+	if err := store.RunMigrations(ctx, s.db, sub); err != nil {
+		return err
+	}
+	return s.scrubCollectorErrors(ctx)
 }
 
 func (s *Store) Close() error { return s.db.Close() }

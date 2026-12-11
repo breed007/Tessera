@@ -352,7 +352,7 @@ func TestSuggestNetworks(t *testing.T) {
 	got := suggestNetworks(map[string][]netip.Prefix{
 		"eth0":    {pp("192.0.2.17/24"), pp("fe80::1/64"), pp("2001:db8::5/64")},
 		"eth1":    {pp("198.51.100.1/22")},
-		"docker0": {pp("10.0.0.1/8")},       // wider than the sweep allows
+		"docker0": {pp("198.18.0.1/15")},    // wider than the sweep allows
 		"tun0":    {pp("203.0.113.9/32")},   // point to point
 		"wlan0":   {pp("169.254.10.10/16")}, // link-local
 		"eth2":    {pp("192.0.2.200/24")},   // same network as eth0

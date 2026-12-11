@@ -387,6 +387,9 @@ func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !canSeeHidden(r) {
+		return s.viewerHidden(r.Context(), snap)
+	}
 	return s.exclusions.HiddenSubjects(snap), nil
 }
 

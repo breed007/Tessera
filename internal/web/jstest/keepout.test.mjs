@@ -33,6 +33,9 @@ test("every screen names a reach the same way", () => {
   assert.equal(added("no-probe"), "192.0.2.10 is now kept out of probing.");
   assert.equal(added("no-alert"), "192.0.2.10 is now kept out of alerts.");
   assert.equal(added("hidden"), "192.0.2.10 is now hidden.");
+  const ev = (kind) => C.describe({ kind, target: "192.0.2.10", old: "operator", new: "no-probe" }).text;
+  assert.equal(ev("exclusion_ended"), "The exclusion on 192.0.2.10 was ended early; it is no longer kept out of probing.");
+  assert.equal(ev("exclusion_renewed"), "The exclusion on 192.0.2.10 was renewed; it is kept out of probing again.");
 });
 
 test("a device's mark folds its exclusions into one phrase", () => {

@@ -77,7 +77,9 @@ func (s *Server) exclusionScope(r *http.Request) (exclusionScope, error) {
 	}
 	sc := exclusionScope{snap: all}
 	if !canSeeHidden(r) {
-		sc.hidden = s.exclusions.HiddenSubjects(all)
+		if sc.hidden, err = s.viewerHidden(r.Context(), all); err != nil {
+			return exclusionScope{}, err
+		}
 		sc.snap = s.forViewer(r, s.exclusions.Hide(all))
 	}
 	// One address per device, an active one when it has one.
@@ -105,14 +107,60 @@ func (sc exclusionScope) visible(e entity.Exclusion, addrs []string) ([]string, 
 	if sc.hidden == nil {
 		return addrs, true
 	}
+	// viewerHidden already counts a host name that stands for a hidden
+	// device as one of its subjects.
 	if e.Reach.Hidden() || sc.hidden[e.Target] {
 		return nil, false
 	}
-	shown := slices.DeleteFunc(slices.Clone(addrs), func(a string) bool { return sc.hidden[a] })
-	if e.Kind == entity.TargetFQDN && len(addrs) > 0 && len(shown) == 0 {
-		return nil, false // the name stands for hidden devices only
+	return slices.DeleteFunc(slices.Clone(addrs), func(a string) bool { return sc.hidden[a] }), true
+}
+
+// viewerHidden is everything that names a hidden device to a viewer: the
+// hidden devices' own subjects (exclusion.HiddenSubjects), plus each host
+// name exclusion target that stands for one. A name stands for a hidden
+// device when it resolves, or last resolved, to one of its addresses, or
+// when it is the device's name, so a name whose lookup fails is caught too.
+// Exclusion lists and change history filter on it alike (2.0 U5).
+func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[string]bool, error) {
+	hidden := s.exclusions.HiddenSubjects(all)
+	if len(hidden) == 0 {
+		return hidden, nil
 	}
-	return shown, true
+	names := map[string]bool{}
+	for _, h := range all.Hosts {
+		if h.Exclusion == nil || !h.Exclusion.Reach.Hidden() {
+			continue
+		}
+		if n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h.DisplayName), ".")); n != "" && !strings.ContainsAny(n, " \t") {
+			names[n] = true
+			names[firstLabel(n)] = true
+		}
+	}
+	rows, err := s.store.ListExclusions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range rows {
+		if e.Kind != entity.TargetFQDN {
+			continue
+		}
+		if names[e.Target] || names[firstLabel(e.Target)] {
+			hidden[e.Target] = true
+			continue
+		}
+		for _, a := range append(s.exclusions.Addresses(e.ID), e.Resolved...) {
+			if hidden[a] {
+				hidden[e.Target] = true
+				break
+			}
+		}
+	}
+	return hidden, nil
+}
+
+func firstLabel(name string) string {
+	first, _, _ := strings.Cut(name, ".")
+	return first
 }
 
 // coverage maps each exclusion id to the devices it covers in the scope's
@@ -208,6 +256,7 @@ type exclusionUpdate struct {
 	ExpiresInDays int     `json:"expires_in_days,omitempty"` // alternative to expires_at
 	NeverExpires  bool    `json:"never_expires,omitempty"`   // remove the expiry
 	ExpireNow     bool    `json:"expire_now,omitempty"`      // end it now; it stays listed as expired
+	ConfirmBroad  bool    `json:"confirm_broad,omitempty"`   // renewing a range wider than a /16 (IPv4) or /48 (IPv6)
 }
 
 func (s *Server) handleUpdateExclusion(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +349,11 @@ func (s *Server) handleUpdateExclusion(w http.ResponseWriter, r *http.Request) {
 		// Renewing an expired exclusion brings it back into effect; refuse
 		// when another one already does the same job, as creating would.
 		if e.Expired(now) {
+			// Renewing a wide range takes the same second yes as creating one.
+			if exclusion.IsBroad(e.Kind, e.Target) && !req.ConfirmBroad {
+				writeErr(w, http.StatusBadRequest, exclusion.ErrBroad.Error())
+				return
+			}
 			rows, err := s.store.ListExclusions(ctx)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -313,7 +367,16 @@ func (s *Server) handleUpdateExclusion(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if err := s.store.UpdateExclusion(ctx, id, reason, expires); errors.Is(err, store.ErrNotFound) {
+	// Ending early and renewing are recorded, so a window in which probing
+	// resumed shows in the change history.
+	event := ""
+	switch {
+	case req.ExpireNow:
+		event = entity.EventExclusionEnded
+	case setters > 0 && e.Expired(now):
+		event = entity.EventExclusionRenewed
+	}
+	if err := s.store.UpdateExclusion(ctx, id, reason, expires, event); errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "exclusion not found")
 		return
 	} else if err != nil {
@@ -457,7 +520,11 @@ func (s *Server) handleApproveExclusion(w http.ResponseWriter, r *http.Request) 
 
 // loadExclusions rebuilds the shared registry after a change, without DNS.
 func (s *Server) loadExclusions(ctx context.Context) {
-	if err := s.exclusions.Load(ctx); err != nil {
+	// Detached, as in refreshExclusions: a client that hangs up mid-change
+	// must not leave the prober on the old set.
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := s.exclusions.Load(lctx); err != nil {
 		s.log.Warn("exclusions: reload after change failed", "err", err)
 	}
 }

@@ -105,6 +105,8 @@ func exclusionEvent(kind string, e entity.Exclusion) entity.Event {
 		entity.EventExclusionAdded:    "Exclusion added",
 		entity.EventExclusionRemoved:  "Exclusion removed",
 		entity.EventExclusionApproved: "Suggested exclusion approved",
+		entity.EventExclusionEnded:    "Exclusion ended early",
+		entity.EventExclusionRenewed:  "Exclusion renewed",
 	}[kind]
 	msg := verb + ": " + e.Target + " (" + string(e.Reach) + ")"
 	if e.Reason != "" {
@@ -130,16 +132,38 @@ func (s *Store) ClearExclusionExpiry(ctx context.Context, id int64) error {
 
 // UpdateExclusion sets an exclusion's reason and expiry in place, in one
 // statement, so the row is never absent while it changes. A nil expiry means
-// the exclusion stays in effect until removed. store.ErrNotFound when absent.
-func (s *Store) UpdateExclusion(ctx context.Context, id int64, reason string, expires *time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE exclusions SET reason = ?, expires_at = ? WHERE id = ?`, reason, optTime(expires), id)
+// the exclusion stays in effect until removed. When event names a kind
+// (entity.EventExclusionEnded or EventExclusionRenewed), the change history
+// records it in the same transaction. store.ErrNotFound when absent.
+func (s *Store) UpdateExclusion(ctx context.Context, id int64, reason string, expires *time.Time, event string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.ExecContext(ctx, `UPDATE exclusions SET reason = ?, expires_at = ? WHERE id = ?`, reason, optTime(expires), id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return store.ErrNotFound
 	}
-	return nil
+	if event != "" {
+		e, err := scanExclusion(tx.QueryRowContext(ctx, `SELECT `+exclusionCols+` FROM exclusions WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		ev := exclusionEvent(event, e)
+		if event == entity.EventExclusionEnded && expires != nil {
+			// The event and the exclusion's expiry carry the same instant,
+			// so the changes view can tell this end from a natural expiry.
+			ev.At, ev.RecordedAt = *expires, *expires
+		}
+		if err := appendEvents(ctx, tx, []entity.Event{ev}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ApproveExclusion marks a pending suggestion approved. store.ErrNotFound when

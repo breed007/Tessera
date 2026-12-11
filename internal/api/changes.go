@@ -49,7 +49,8 @@ var changeGroups = []struct {
 	{"findings", []string{entity.EventRiskyService}},
 	{"collectors", []string{entity.EventCollectorCollapsed, entity.EventCollectorUnreachable, entity.EventCollectorPartial,
 		entity.EventCollectorRecovered, entity.EventCollectorAccepted}},
-	{"kept_out", []string{entity.EventExclusionAdded, entity.EventExclusionRemoved, entity.EventExclusionApproved, eventExclusionExpired}},
+	{"kept_out", []string{entity.EventExclusionAdded, entity.EventExclusionRemoved, entity.EventExclusionApproved,
+		entity.EventExclusionEnded, entity.EventExclusionRenewed, eventExclusionExpired}},
 }
 
 // eventExclusionExpired is not stored: an expiry is a time passing, not an
@@ -272,7 +273,7 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	expired, err := s.expiredExclusions(r, win.Since, now)
+	expired, err := s.expiredExclusions(r, hidden, win.Since, now)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -404,16 +405,30 @@ func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.Ev
 }
 
 // expiredExclusions lists the exclusions whose expiry passed in [since,
-// now], as items of the kept_out group. A viewer is not shown hidden ones.
-func (s *Server) expiredExclusions(r *http.Request, since, now time.Time) ([]changeItem, error) {
+// now], as items of the kept_out group. A viewer is not shown hidden ones,
+// nor one whose target names a hidden device (hidden, from hiddenSubjects).
+// One an operator ended early is left out: its stored exclusion_ended event,
+// dated at the same instant, already says so.
+func (s *Server) expiredExclusions(r *http.Request, hidden map[string]bool, since, now time.Time) ([]changeItem, error) {
 	rows, err := s.store.ListExclusions(r.Context())
 	if err != nil {
 		return nil, err
 	}
+	ended, err := s.store.PageEvents(r.Context(), entity.EventSummaryFilter{Since: since, Kinds: []string{entity.EventExclusionEnded}}, "", "", 0, 500)
+	if err != nil {
+		return nil, err
+	}
+	endedAt := map[string]bool{}
+	for _, ev := range ended {
+		endedAt[ev.Target+"|"+ev.At.UTC().Format(time.RFC3339)] = true
+	}
 	viewer := !canSeeHidden(r)
 	var out []changeItem
 	for _, e := range rows {
-		if e.ExpiresAt == nil || e.ExpiresAt.Before(since) || e.ExpiresAt.After(now) || (viewer && e.Reach.Hidden()) {
+		if e.ExpiresAt == nil || e.ExpiresAt.Before(since) || e.ExpiresAt.After(now) || (viewer && (e.Reach.Hidden() || hidden[e.Target])) {
+			continue
+		}
+		if endedAt[e.Target+"|"+e.ExpiresAt.UTC().Format(time.RFC3339)] {
 			continue
 		}
 		out = append(out, changeItem{Kind: eventExclusionExpired, At: *e.ExpiresAt, RecordedAt: *e.ExpiresAt,

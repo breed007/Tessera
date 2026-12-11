@@ -666,6 +666,9 @@ async function renderSecurity() {
           catch (e) { err.textContent = `Not accepted: ${e.message}.`; return; }
           toast(`Accepted ${f.title} on ${f.host}. It is listed under Accepted findings.`);
           await renderSecurity();
+          // The row is gone; land on the line that says where it went.
+          const next = $("security-body").querySelector('a[href="#accepted"]') || $("security-body").querySelector("h2");
+          if (next) { if (!next.matches("a")) next.tabIndex = -1; next.focus(); }
           refreshKeepOutCounts();
         });
       };
@@ -2871,8 +2874,15 @@ function wireKeepOutChrome() {
     if (ends && ends.value === "never") body.never_expires = true;
     else if (ends && ends.value) body.expires_in_days = Number(ends.value);
     mutate(async () => {
+      const err = form.querySelector(".ko-error");
       try { await api("PATCH", `/api/exclusions/${x.id}`, body); }
-      catch (e) { form.querySelector(".ko-error").textContent = `Not saved: ${e.message}.`; return; }
+      catch (e) {
+        // Renewing a very wide range needs the same second yes as adding one.
+        if (!/confirm_broad/.test(e.message)) { err.textContent = `Not saved: ${e.message}.`; return; }
+        if (!confirm(`${x.target} is a very wide range. Keep all of it out again?`)) { err.textContent = "Not renewed. Confirm the wide range, or add a narrower one."; return; }
+        try { await api("PATCH", `/api/exclusions/${x.id}`, { ...body, confirm_broad: true }); }
+        catch (e2) { err.textContent = `Not saved: ${e2.message}.`; return; }
+      }
       koSay(`Saved the exclusion on ${x.target}.`);
       await afterExclusionChange(x.id);
     });

@@ -62,12 +62,15 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.securityView(ctx, snap, supps))
+	writeJSON(w, http.StatusOK, s.securityView(ctx, snap, supps, false))
 }
 
 // securityView computes the findings for snap and splits them by the
 // suppressions in force. Expired suppressions are purged as a side effect.
-func (s *Server) securityView(ctx context.Context, snap entity.Snapshot, supps []entity.SecuritySuppression) SecurityView {
+// A device under a no-alert exclusion has no open findings; withIgnored
+// counts its findings anyway, so the accepted list can say what an
+// acceptance on it hides, as the device page does.
+func (s *Server) securityView(ctx context.Context, snap entity.Snapshot, supps []entity.SecuritySuppression, withIgnored bool) SecurityView {
 	now := time.Now().UTC()
 	suppByKey := map[string]entity.SecuritySuppression{}
 	for _, sp := range supps {
@@ -101,7 +104,7 @@ func (s *Server) securityView(ctx context.Context, snap entity.Snapshot, supps [
 			continue
 		}
 		h := host[*sv.HostID]
-		if h.Ignored || !portrisk.Reviewable(h.DeviceClass, h.SuspectedDecoy) {
+		if (h.Ignored && !withIgnored) || !portrisk.Reviewable(h.DeviceClass, h.SuspectedDecoy) {
 			continue
 		}
 		count[*sv.HostID]++
@@ -116,7 +119,7 @@ func (s *Server) securityView(ctx context.Context, snap entity.Snapshot, supps [
 	}
 	for id, n := range count {
 		h := host[id]
-		if h.Ignored || n < largeAttackSurface {
+		if (h.Ignored && !withIgnored) || n < largeAttackSurface {
 			continue
 		}
 		all = append(all, SecFinding{
@@ -185,7 +188,7 @@ func (s *Server) handleAcceptedFindings(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	view := s.securityView(ctx, snap, supps)
+	view := s.securityView(ctx, snap, supps, true)
 	present := map[string]SecFinding{}
 	for _, f := range view.Suppressed {
 		present[suppressionKey(f.StableID, f.Proto, f.Port)] = f

@@ -429,18 +429,32 @@
   // res.cleared counts the rows of theirs a clear removed; when it is zero
   // nothing was handed back (the value came from the sources all along), and
   // saying "handed back" would be false.
+  //
+  // res.handed_back names the emptied fields that held a value of theirs, so
+  // when two were emptied and only one was theirs, each is reported as it is.
   function clearResult(body, res, done) {
     if (!body || !body.clear) return done;
-    const removed = Number(res && res.cleared) > 0;
+    const fields = [...body.clear];
+    const back = res && Array.isArray(res.handed_back)
+      ? fields.filter((f) => res.handed_back.includes(f))
+      : (Number(res && res.cleared) > 0 ? fields : []);
+    const kept = fields.filter((f) => !back.includes(f));
     const onlyClear = Object.keys(body).length === 1;
     // A value set on an identifier other devices share is cleared for all.
     const shared = res && res.cleared_shared ? ". It was set on an identifier other devices share, so it is cleared for them too" : "";
-    if (onlyClear) {
-      return removed ? "Handed back to the sources" + shared
-        : "Nothing to hand back: you had not set it, so the sources' answer stays";
+    const named = (fs) => join(fs.map((f) => "the " + (FIELD_NOUN[f] || f.replace(/_/g, " "))));
+    const which = fields.length > 1;
+    const notYours = kept.length > 1 ? "you had not set them" : "you had not set it";
+    if (onlyClear && !back.length) {
+      return `Nothing to hand back${which ? " for " + named(kept) : ""}: ${notYours}, so the sources' answer stays`;
     }
-    return removed ? done + shared : `${done}. Nothing to hand back for the emptied field: you had not set it`;
+    let msg = onlyClear ? "Handed back to the sources" + (kept.length ? ": " + named(back) : "") : done;
+    msg += shared;
+    if (kept.length) msg += `. Nothing to hand back for ${which || onlyClear ? named(kept) : "the emptied field"}: ${notYours}`;
+    return msg;
   }
+  // What an emptied edit-form field is, inside a sentence.
+  const FIELD_NOUN = { display_name: "name", device_class: "kind", model: "model", os_guess: "operating system" };
 
   root.TesseraLedger = {
     correction, clearResult,

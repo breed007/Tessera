@@ -138,7 +138,7 @@ func TestRenewingABroadRangeNeedsConfirmation(t *testing.T) {
 	if code, out := h.do(h.operator, "PATCH", path, map[string]any{"expire_now": true}); code != 200 {
 		t.Fatal(code, out)
 	}
-	if code, out := h.do(h.operator, "PATCH", path, map[string]any{"never_expires": true}); code != http.StatusBadRequest || !strings.Contains(out, "confirm_broad") {
+	if code, out := h.do(h.operator, "PATCH", path, map[string]any{"never_expires": true}); code != http.StatusBadRequest || !strings.Contains(out, "confirm_broad set to renew") {
 		t.Errorf("unconfirmed renew → %d %s, want 400 naming confirm_broad", code, out)
 	}
 	if code, out := h.do(h.operator, "PATCH", path, map[string]any{"never_expires": true, "confirm_broad": true}); code != 200 {

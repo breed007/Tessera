@@ -296,9 +296,15 @@ func TestViewerClaimsShowNothingOfAHiddenDevice(t *testing.T) {
 		}
 	}
 
+	// The operator still sees the mark. The hidden device's row is not on the
+	// newcomer's page for anyone: it was recorded while the hidden device
+	// held the address, so it is that device's evidence (2.0 B2).
 	_, out = h.do(h.operator, "GET", path, nil)
-	if !strings.Contains(out, oldName) || !strings.Contains(out, exMACa) {
-		t.Error("the operator lost the hidden device's rows or its mark")
+	if !strings.Contains(out, exMACa) {
+		t.Error("the operator lost the hidden device's mark")
+	}
+	if strings.Contains(out, oldName) {
+		t.Error("the newcomer's page lists the previous holder's row as its evidence")
 	}
 }
 

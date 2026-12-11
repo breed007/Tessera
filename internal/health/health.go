@@ -196,7 +196,59 @@ type series struct {
 	// gradual decline drops before it crosses the threshold stay held.
 	good     [2]time.Time
 	boundary time.Time
+
+	// Flapping (2.0 B2). transitions holds the times of the recent changes
+	// the history would record; enough of them inside flapWindow make the
+	// collector flapping, which is recorded once, and its changes are not
+	// recorded again until none has happened for steadyAfter.
+	transitions []time.Time
+	flapping    bool
+	lastFlap    time.Time
 }
+
+// Flapping thresholds. A collector that fails every other poll changed state
+// on every poll: at a five-minute poll that was 288 history rows a day, and a
+// top-bar sentence of 144 warnings. flapCount changes inside flapWindow are
+// one flapping event instead; once a collector has gone steadyAfter without
+// a change, one more event says it is steady and in which state.
+const (
+	flapCount   = 4
+	flapWindow  = 2 * time.Hour
+	steadyAfter = time.Hour
+)
+
+// coalesce turns the transition this sample caused (possibly none) into the
+// one the history records, if any, so a flapping collector writes two events
+// rather than one per poll.
+func (s *series) coalesce(event string, at time.Time) string {
+	if s.flapping {
+		if event != "" {
+			s.lastFlap = at
+			return ""
+		}
+		if elapsed(at, s.lastFlap) < steadyAfter {
+			return ""
+		}
+		s.flapping, s.transitions = false, nil
+		return eventSteady
+	}
+	if event == "" {
+		return ""
+	}
+	cut := at.Add(-flapWindow)
+	s.transitions = slices.DeleteFunc(append(s.transitions, at), func(t time.Time) bool { return t.Before(cut) })
+	if len(s.transitions) >= flapCount {
+		s.flapping, s.lastFlap = true, at
+		return eventFlapping
+	}
+	return event
+}
+
+// The coalesced transitions, as coalesce names them.
+const (
+	eventFlapping = "flapping"
+	eventSteady   = "steady"
+)
 
 // troubled reports whether the collector is holding at t: collapsed,
 // unreachable, or in the grace after a recovery.
@@ -516,7 +568,40 @@ func (t *Tracker) Load(ctx context.Context) error {
 			s.partial = partial
 		}
 	}
+	for name, s := range t.series {
+		v, ok, err := t.st.SettingGet(ctx, flapKey(name))
+		if err != nil {
+			return fmt.Errorf("health: load flapping state: %w", err)
+		}
+		if !ok || v == "" {
+			continue
+		}
+		var f flapState
+		if err := json.Unmarshal([]byte(v), &f); err != nil {
+			t.log.Warn("collector health: flapping state not restored", "collector", name, "err", err)
+			continue
+		}
+		s.flapping, s.lastFlap, s.transitions = f.Flapping, f.LastFlap, f.Transitions
+	}
 	return nil
+}
+
+// flapKey is the settings row holding a collector's flapping state.
+func flapKey(collector string) string { return "health_flap:" + collector }
+
+// flapState is what coalesce keeps, as stored under flapKey.
+type flapState struct {
+	Flapping    bool        `json:"flapping,omitempty"`
+	LastFlap    time.Time   `json:"last_flap,omitzero"`
+	Transitions []time.Time `json:"transitions,omitempty"`
+}
+
+func (s *series) flapState() flapState {
+	return flapState{Flapping: s.flapping, LastFlap: s.lastFlap, Transitions: slices.Clone(s.transitions)}
+}
+
+func (f flapState) equal(g flapState) bool {
+	return f.Flapping == g.Flapping && f.LastFlap.Equal(g.LastFlap) && slices.EqualFunc(f.Transitions, g.Transitions, time.Time.Equal)
 }
 
 // Observe is a collector.CycleObserver. A completed cycle records its device
@@ -603,6 +688,16 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 	if event == "partial" && len(before) > 0 {
 		event = "" // already partial: the history has it
 	}
+	flapBefore := s.flapState()
+	event = s.coalesce(event, now)
+	flapAfter := s.flapState()
+	steadyIn := StateOK
+	switch {
+	case s.failing:
+		steadyIn = StateUnreachable
+	case s.collapsed:
+		steadyIn = StateCollapsed
+	}
 	t.mu.Unlock()
 	if changed {
 		if len(save) == 0 || string(save) == "null" {
@@ -612,8 +707,21 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 			t.log.Warn("collector health: unread parts not stored", "collector", name, "err", err)
 		}
 	}
+	// Flapping is kept across restarts like the unread parts: a restart
+	// mid-flap, or a daemon that keeps crashing, would otherwise start
+	// counting again and write a row per change (2.0 B2).
+	if !flapBefore.equal(flapAfter) {
+		v := ""
+		if flapAfter.Flapping || len(flapAfter.Transitions) > 0 {
+			b, _ := json.Marshal(flapAfter)
+			v = string(b)
+		}
+		if err := t.st.SettingSet(ctx, flapKey(name), v, false); err != nil {
+			t.log.Warn("collector health: flapping state not stored", "collector", name, "err", err)
+		}
+	}
 
-	if ev, ok := healthEvent(name, event, count, frozen, len(unread), cause, now); ok && logEvents != nil {
+	if ev, ok := healthEvent(name, event, count, frozen, len(unread), cause, steadyIn, now); ok && logEvents != nil {
 		if err := logEvents(ctx, []entity.Event{ev}); err != nil {
 			t.log.Warn("collector health: change not recorded in the history", "collector", name, "err", err)
 		}
@@ -634,11 +742,17 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 	case "accepted":
 		t.log.Warn("collector collapse lasted the full window; the smaller count is now its baseline",
 			"collector", name, "count", count, "window", t.p.Window)
+	case eventFlapping:
+		t.log.Warn("collector is flapping; its changes are not recorded one by one until it is steady",
+			"collector", name, "changes", flapCount, "within", flapWindow)
+	case eventSteady:
+		t.log.Info("collector is steady again", "collector", name, "state", steadyIn)
 	}
 }
 
 // healthEvent is the change-history row for a transition of one collector.
-func healthEvent(name, transition string, count int, baseline float64, unread int, cause error, at time.Time) (entity.Event, bool) {
+// steadyIn is the state a collector that stopped flapping settled in.
+func healthEvent(name, transition string, count int, baseline float64, unread int, cause error, steadyIn string, at time.Time) (entity.Event, bool) {
 	ev := entity.Event{At: at, Target: name}
 	switch transition {
 	case StateCollapsed:
@@ -663,6 +777,21 @@ func healthEvent(name, transition string, count int, baseline float64, unread in
 		ev.Kind = entity.EventCollectorAccepted
 		ev.New = strconv.Itoa(count)
 		ev.Message = fmt.Sprintf("%s has reported about %d devices for the whole window, so that is now its usual count. Devices it stopped reporting and that are still gone are reported offline together.", name, count)
+	case eventFlapping:
+		ev.Kind = entity.EventCollectorFlapping
+		ev.New = strconv.Itoa(flapCount)
+		ev.Message = fmt.Sprintf("%s keeps failing and recovering (%d changes in %s). Its changes are not listed one by one until it is steady.", name, flapCount, fmtDur(flapWindow))
+	case eventSteady:
+		ev.Kind = entity.EventCollectorSteady
+		ev.New = steadyIn
+		switch steadyIn {
+		case StateUnreachable:
+			ev.Message = fmt.Sprintf("%s stopped flapping and still cannot be read. Devices only it reports are not marked offline.", name)
+		case StateCollapsed:
+			ev.Message = fmt.Sprintf("%s stopped flapping and still reports fewer devices than usual. Devices it stopped reporting are not marked offline.", name)
+		default:
+			ev.Message = fmt.Sprintf("%s stopped flapping and reported %d devices.", name, count)
+		}
 	default:
 		return entity.Event{}, false
 	}

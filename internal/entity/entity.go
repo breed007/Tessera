@@ -109,6 +109,26 @@ type Address struct {
 	DHCP      string       `json:"dhcp,omitempty"` // "reserved" (static mapping) | "dynamic", from the DHCP server
 	FirstSeen time.Time    `json:"first_seen"`
 	LastSeen  time.Time    `json:"last_seen"`
+	// Foreign lists when another device held the address (2.0 B2): facts
+	// recorded against it then are that device's, not its holder's now.
+	// Not served: when a hidden device held an address is about that device.
+	Foreign []Span `json:"-"`
+}
+
+// Span is a time range, From inclusive and To exclusive. A zero From is
+// open toward the past.
+type Span struct {
+	From, To time.Time
+}
+
+// InSpans reports whether t falls in any of spans.
+func InSpans(spans []Span, t time.Time) bool {
+	for _, s := range spans {
+		if !t.Before(s.From) && t.Before(s.To) {
+			return true
+		}
+	}
+	return false
 }
 
 // Service is an observed listening service on a host/address (§3.2).

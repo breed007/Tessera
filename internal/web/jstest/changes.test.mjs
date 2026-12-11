@@ -39,6 +39,16 @@ test("a collapse released together is one phrase, not one per device", () => {
   assert.equal(C.sentenceText(sum), "Since you last looked: 1 device left, 47 left together, and 2 collector warnings.");
 });
 
+test("the sentence counts devices, not the events about them", () => {
+  const changed = { ...group("changed", 4), devices: 1 };
+  const moved = { ...group("moved", 3), devices: 2 };
+  assert.equal(C.sentenceText(looked([changed, moved], 7)), "Since you last looked: 1 device changed and 2 moved.");
+});
+
+test("a flapping collector is one warning", () => {
+  assert.equal(C.sentenceText(looked([group("collectors", 1, [], { collector_flapping: 1 })], 1)), "Since you last looked: 1 collector warning.");
+});
+
 test("a recovery alone is not a warning", () => {
   assert.equal(C.sentence(looked([group("collectors", 1, [], { collector_recovered: 1 })], 1)), null);
 });

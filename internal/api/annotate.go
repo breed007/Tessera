@@ -176,9 +176,16 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	var cleared int64
 	clearedShared := false
 	clearedNames := dedupe(append([]string(nil), req.Clear...))
+	// handedBack names the cleared fields that held a value of the
+	// operator's, so the reply can say per field what went back to the
+	// sources and what was theirs all along (2.0 B2).
+	handedBack := []string{}
 	for _, c := range clearedNames {
 		n, onShared, err := s.clearManual(ctx, req.StableID, clearable[c])
 		cleared += n
+		if n > 0 {
+			handedBack = append(handedBack, c)
+		}
 		clearedShared = clearedShared || onShared
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -252,6 +259,7 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"status": "ok", "stable_id": req.StableID}
 	if len(clearedNames) > 0 {
 		resp["cleared"] = cleared
+		resp["handed_back"] = handedBack
 		// A value set on an identifier other devices also present is
 		// cleared for all of them, and the caller should say so.
 		if clearedShared {

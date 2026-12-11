@@ -127,13 +127,28 @@ func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[str
 		return hidden, nil
 	}
 	names := map[string]bool{}
-	for _, h := range all.Hosts {
-		if h.Exclusion == nil || !h.Exclusion.Reach.Hidden() {
-			continue
-		}
-		if n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h.DisplayName), ".")); n != "" && !strings.ContainsAny(n, " \t") {
+	addName := func(v string) {
+		if n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), ".")); n != "" && !strings.ContainsAny(n, " \t") {
 			names[n] = true
 			names[firstLabel(n)] = true
+		}
+	}
+	for _, h := range all.Hosts {
+		if h.Exclusion != nil && h.Exclusion.Reach.Hidden() {
+			addName(h.DisplayName)
+		}
+	}
+	// The hostnames the hidden devices were seen with too, not only the
+	// name shown: an operator's label ("Bench unit") replaces the hostname
+	// as the display name, and an FQDN target that names the hostname must
+	// still stay out of a viewer's list (2.0 B2).
+	obs, err := s.store.ForSubjects(ctx, setKeys(hidden))
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range obs {
+		if o.Attribute == observation.AttrHostname {
+			addName(o.Value)
 		}
 	}
 	rows, err := s.store.ListExclusions(ctx)
@@ -351,7 +366,7 @@ func (s *Server) handleUpdateExclusion(w http.ResponseWriter, r *http.Request) {
 		if e.Expired(now) {
 			// Renewing a wide range takes the same second yes as creating one.
 			if exclusion.IsBroad(e.Kind, e.Target) && !req.ConfirmBroad {
-				writeErr(w, http.StatusBadRequest, exclusion.ErrBroad.Error())
+				writeErr(w, http.StatusBadRequest, "target is a very wide range; resend with confirm_broad set to renew it")
 				return
 			}
 			rows, err := s.store.ListExclusions(ctx)

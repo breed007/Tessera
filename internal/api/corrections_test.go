@@ -175,3 +175,24 @@ func TestCorrectionReportEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// Clearing a hand-set value hands it back to the sources, so the verdict it
+// displaced is no longer a disagreement and leaves the list.
+func TestClearDropsTheDisplacedVerdict(t *testing.T) {
+	r := newClearRig(t)
+	const mac = "00:00:5e:00:53:7c"
+	id := "mac:" + mac
+	r.rec(0, observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrDeviceClass, "camera", 85)
+	r.refresh()
+	r.annotate(map[string]any{"stable_id": id, "device_class": "printer"})
+	count := func() int {
+		return len(getJSON[correctionsResponse](t, r.ts.URL+"/api/v1/corrections?id="+id).Hosts)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("before the clear: %d hosts with corrections, want 1", n)
+	}
+	r.annotate(map[string]any{"stable_id": id, "clear": []string{"device_class"}})
+	if n := count(); n != 0 {
+		t.Errorf("after the clear: %d hosts with corrections, want 0", n)
+	}
+}

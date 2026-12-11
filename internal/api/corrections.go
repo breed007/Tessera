@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/fixture"
 )
@@ -43,16 +42,14 @@ type correctionsResponse struct {
 
 // correctionsView is the entity layer as this caller may see it for the
 // correction endpoints. A hidden device is never shown to a viewer, whatever
-// the request asks. An operator sees one when asking for it by id or with
-// include_hidden=true, as on the other read endpoints.
+// the request asks, and a viewer's view carries no marks hidden devices
+// leave on others (2.0 B1). An operator sees one when asking for it by id or
+// with include_hidden=true, as on the other read endpoints.
 func (s *Server) correctionsView(r *http.Request) (entity.Snapshot, error) {
-	snap, err := s.store.LoadEntities(r.Context())
-	if err != nil {
-		return snap, err
+	if r.URL.Query().Get("id") != "" {
+		return s.entitiesFor(r)
 	}
-	p, _ := principalFrom(r.Context())
-	show := account.CanEdit(p.role) && (includeHidden(r) || r.URL.Query().Get("id") != "")
-	return s.exclusions.View(snap, show), nil
+	return s.entities(r)
 }
 
 // visibleDisplaced groups the displaced verdicts by host, keeping only hosts
@@ -222,6 +219,16 @@ func (s *Server) handleCorrectionReport(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if !canSeeHidden(r) {
+		// A host now on a hidden device's last-known address would otherwise
+		// carry that device's rows into the fixture, as on the host endpoint.
+		hidden, err := s.hiddenSubjects(r)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		obs = withoutSubjects(obs, hidden)
 	}
 	cs := make([]fixture.Correction, 0, len(hosts[0].Overrides))
 	for _, d := range hosts[0].Overrides {

@@ -63,6 +63,7 @@ type App struct {
 	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
 	held       *claim                        // data directory lock (and the socket until the API takes it)
+	closeOnce  sync.Once                     // Close runs once (a restart in place closes early)
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
 	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
 	health     *health.Tracker               // collector collapse warning (2.0 E6)
@@ -701,7 +702,7 @@ func (a *App) Run(ctx context.Context) error {
 	if a.api != nil {
 		if err := a.api.Listen(); err != nil {
 			if errors.Is(err, syscall.EADDRINUSE) {
-				return inUse{err.Error()}
+				return portInUse(a.cfg.API.ListenAddr, true)
 			}
 			return err
 		}
@@ -988,10 +989,15 @@ func (a *App) runCollector(ctx context.Context, c collector.Collector) {
 }
 
 // Close releases resources. Safe to call once after Run returns.
+// Close releases the store and the data directory lock. It is safe to call
+// more than once (a restart in place closes before the deferred Close runs).
 func (a *App) Close() error {
-	a.log.Info("closing storage")
-	err := a.store.Close()
-	a.held.release()
+	var err error
+	a.closeOnce.Do(func() {
+		a.log.Info("closing storage")
+		err = a.store.Close()
+		a.held.release()
+	})
 	return err
 }
 

@@ -4,7 +4,8 @@ Documentation=https://github.com/breed007/Tessera
 After=network-online.target
 Wants=network-online.target
 # Give up after 10 starts in 5 minutes rather than loop forever on a fault
-# that a restart cannot fix. An in-app "restart to apply" counts as one.
+# that a restart cannot fix. A restart from the UI does not count: Tessera
+# restarts itself in place, in the same process, so systemd never sees it.
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -13,13 +14,13 @@ Type=simple
 User=tessera
 Group=tessera
 ExecStart=/usr/bin/tessera run -config /etc/tessera/config.yaml
-# 'always' so the in-app "restart to apply settings" (a clean exit) comes back up.
-# An explicit `systemctl stop` still stops it.
+# 'always' brings Tessera back after a crash, or after a clean exit if a
+# restart in place ever fails. An explicit `systemctl stop` still stops it.
 Restart=always
 RestartSec=3
 # Exit status 78: the port or the data directory is held by another process
-# (often a second Tessera). Restarting cannot free it, so don't; the journal
-# says which one.
+# (often a second Tessera), or the data directory cannot be locked at all.
+# Restarting cannot fix either, so don't; the journal says which one.
 RestartPreventExitStatus=78
 
 # Secrets (TESSERA_API_TOKEN, TESSERA_UNIFI_*, TESSERA_FINGERBANK_KEY, ...)

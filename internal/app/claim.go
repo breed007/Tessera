@@ -25,7 +25,25 @@ type inUse struct{ msg string }
 func (e inUse) Error() string        { return e.msg }
 func (e inUse) Is(target error) bool { return target == ErrInUse }
 
-// ExitInUse is the exit status for ErrInUse (EX_CONFIG from sysexits.h).
+// ErrNoLock means the data directory cannot be locked at all: a file
+// system without flock (some network mounts), or no permission to create
+// the lock file. Tessera will not run unlocked, since two instances on one
+// database corrupt each other's view of it. It exits with ExitInUse too.
+var ErrNoLock = errors.New("cannot lock the data directory")
+
+// noLock is an ErrNoLock with the reason.
+type noLock struct {
+	dir string
+	err error
+}
+
+func (e noLock) Error() string {
+	return fmt.Sprintf("cannot lock the data directory %s (%v); keep it on a local file system that supports locking, writable by the user Tessera runs as", e.dir, e.err)
+}
+func (e noLock) Is(target error) bool { return target == ErrNoLock }
+
+// ExitInUse is the exit status for ErrInUse and ErrNoLock (EX_CONFIG from
+// sysexits.h).
 const ExitInUse = 78
 
 // lockFileName is the lock taken on the data directory.
@@ -48,14 +66,14 @@ type claim struct {
 func lockDataDir(dir string) (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(dir, lockFileName), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("app: lock data directory: %w", err)
+		return nil, noLock{dir: dir, err: err}
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, inUse{fmt.Sprintf("another Tessera is already using %s; stop it first", dir)}
 		}
-		return nil, fmt.Errorf("app: lock data directory: %w", err)
+		return nil, noLock{dir: dir, err: err}
 	}
 	return f, nil
 }
@@ -76,12 +94,23 @@ func claimStart(fileCfg config.Config) (*claim, error) {
 	if err != nil {
 		c.release()
 		if errors.Is(err, syscall.EADDRINUSE) {
-			return nil, inUse{fmt.Sprintf("%s is already in use, perhaps by another Tessera; stop it or change api.listen_addr", c.addr)}
+			return nil, portInUse(c.addr, c.addr != fileCfg.API.ListenAddr)
 		}
 		return nil, fmt.Errorf("api: listen %s: %w", c.addr, err)
 	}
 	c.ln = ln
 	return c, nil
+}
+
+// portInUse says a listen address is taken, and where that address comes
+// from: after a restore it is the backup's saved setting, not the file the
+// operator would look in first.
+func portInUse(addr string, fromSettings bool) error {
+	where := "change api.listen_addr in the config file"
+	if fromSettings {
+		where = "free the port: this address comes from Settings in the database, not the config file (a restored backup brings its own, and the database it replaced is kept beside it as .prev)"
+	}
+	return inUse{fmt.Sprintf("%s is already in use, perhaps by another Tessera; stop it, or %s", addr, where)}
 }
 
 // savedListenAddr is the listen address the effective configuration will

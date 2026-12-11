@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/config"
@@ -170,5 +171,35 @@ func TestMigrateWaitsForTheDaemon(t *testing.T) {
 	a.Close()
 	if err := Migrate(ctx, cfg, quiet); err != nil {
 		t.Errorf("migrate after the daemon closed → %v", err)
+	}
+}
+
+// A data directory that cannot be locked at all stops the start with
+// ErrNoLock (exit 78, no restart loop) and a message that says what to fix.
+func TestUnlockableDataDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can create the lock file in a read-only directory")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err := NewDaemon(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet)
+	if !errors.Is(err, ErrNoLock) {
+		t.Fatalf("read-only data directory → %v, want ErrNoLock", err)
+	}
+	if !strings.Contains(err.Error(), "supports locking") {
+		t.Errorf("message does not say what to fix: %v", err)
+	}
+}
+
+// After a restore, a taken address names Settings as its source.
+func TestTakenPortSaysWhereTheAddressComesFrom(t *testing.T) {
+	if msg := portInUse("127.0.0.1:1", true).Error(); !strings.Contains(msg, "Settings") || !strings.Contains(msg, ".prev") {
+		t.Errorf("message from Settings: %q", msg)
+	}
+	if msg := portInUse("127.0.0.1:1", false).Error(); !strings.Contains(msg, "api.listen_addr") {
+		t.Errorf("message from the file: %q", msg)
 	}
 }

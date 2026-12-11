@@ -1,0 +1,41 @@
+# Runs Tessera on the invented network `tessera demo` seeds, to explore the
+# UI without a real network:
+#
+#   ./tessera demo -full
+#   ./tessera run -config configs/demo.yaml
+#
+# Then browse to http://127.0.0.1:10404 and create the first admin with the
+# setup token in tessera-demo/setup-token. Nothing here sends a packet:
+# scanning, listening and every source are off, and the server answers on
+# this machine only.
+
+sensor:
+  enabled: false
+
+active_probe:
+  enabled: false
+  subnets: []
+
+unifi:
+  enabled: false
+
+proxmox:
+  enabled: false
+
+fingerbank:
+  enabled: false
+  mode: "off"
+
+dhcp:
+  enabled: false
+
+dns:
+  enabled: false
+
+api:
+  enabled: true
+  listen_addr: 127.0.0.1:10404
+
+storage:
+  driver: sqlite
+  dsn: tessera-demo/tessera.db

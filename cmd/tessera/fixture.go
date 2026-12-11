@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -10,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/fixture"
 	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
+	"github.com/breed007/Tessera/internal/store"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
@@ -50,11 +51,27 @@ func cmdFixture(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	a, err := app.New(ctx, cfg, log)
-	if err != nil {
-		return err
+	// Read the install as it stands, beside a running daemon if there is
+	// one: read-only, with no migration, no restore swap and no setup token,
+	// so capturing a fixture never changes the install it reads.
+	if cfg.Storage.Driver != "sqlite" {
+		return fmt.Errorf("fixture: storage driver %q is not supported", cfg.Storage.Driver)
 	}
-	defer a.Close()
+	st, err := sqlite.OpenReadOnly(cfg.Storage.DSN)
+	if err != nil {
+		return fmt.Errorf("fixture: %w", err)
+	}
+	defer st.Close()
+	if err := st.CheckSchemaIsCurrent(ctx); err != nil {
+		switch {
+		case errors.Is(err, sqlite.ErrNewerSchema):
+			return fmt.Errorf("fixture: %s was %w; capture with that version of tessera", cfg.Storage.DSN, err)
+		case errors.Is(err, sqlite.ErrOlderSchema):
+			return fmt.Errorf("fixture: %s is %w; start the upgraded daemon once (or run tessera migrate with it stopped), then capture", cfg.Storage.DSN, err)
+		}
+		return fmt.Errorf("fixture: %s: %w", cfg.Storage.DSN, err)
+	}
+	a := readOnlyInstall{st}
 
 	snap, err := a.Store().LoadEntities(ctx)
 	if err != nil {
@@ -310,3 +327,9 @@ func dedupeStrings(in []string) []string {
 	}
 	return out
 }
+
+// readOnlyInstall gives the capture code the one thing it used from the
+// app: the store.
+type readOnlyInstall struct{ st *sqlite.Store }
+
+func (r readOnlyInstall) Store() store.Store { return r.st }

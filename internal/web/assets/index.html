@@ -163,8 +163,12 @@
   <aside id="detail" class="detail hidden" role="dialog" aria-modal="true" aria-label="Details">
     <button id="detail-close" class="close" type="button" aria-label="Close">&times;</button>
     <div id="detail-body"></div>
+    <!-- Results of ledger actions, announced here because the body is
+         redrawn after each one. -->
+    <p id="ledger-live" class="sr-only" role="status" aria-live="polite"></p>
   </aside>
   <div id="overlay" class="overlay hidden"></div>
+  <p id="page-live" class="sr-only" role="status" aria-live="polite"></p>
   <!-- Pointer-only hover detail for tiles; keyboard and screen-reader users
        get the same words from each tile's label and the selection panel. -->
   <div id="tip" class="tip hidden" aria-hidden="true"></div>
@@ -209,6 +213,7 @@
   <script src="icons.js"></script>
   <script src="design.js"></script>
   <script src="mosaic.js"></script>
+  <script src="ledger.js"></script>
   <script src="focus.js"></script>
   <script src="app.js"></script>
 </body>

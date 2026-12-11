@@ -30,6 +30,81 @@ type annotateRequest struct {
 	Tags        *[]string `json:"tags,omitempty"`
 	Notes       *string   `json:"notes,omitempty"`
 	Icon        *string   `json:"icon,omitempty"` // icon id; "" reverts to auto (§M12)
+	// Clear hands claims back to the sources (2.0 U3): every value an
+	// operator set for them on this device is retracted, including a
+	// conflict resolution, so the reconciler's own winner shows again.
+	// Recording an empty value does not do that: an empty kind is dropped
+	// and the older correction stays, and an empty model wins as "unknown".
+	Clear []string `json:"clear,omitempty"` // display_name | device_class | model | os_guess
+}
+
+// clearable maps each claim an operator can hand back to the attributes their
+// own answers for it are recorded under. A name can also have been settled as
+// a hostname conflict.
+var clearable = map[string][]observation.Attribute{
+	"display_name": {observation.AttrDisplayName, observation.AttrHostname},
+	"device_class": {observation.AttrDeviceClass},
+	"model":        {observation.AttrModel},
+	"os_guess":     {observation.AttrOSGuess},
+}
+
+// clearManual retracts the operator's own observations of attrs among the
+// rows the reconciler folds into the device (hostObservations: its key, its
+// hardware addresses, its addresses, a former identifier and the hosts merged
+// into it, and an identifier it shares with other devices) and any
+// resolution recorded under one of its keys. It returns how many log rows
+// were removed and whether any was on a shared identifier, which clears the
+// value for every device that carries it.
+func (s *Server) clearManual(ctx context.Context, stableID string, attrs []observation.Attribute) (removed int64, onShared bool, err error) {
+	keys := []string{stableID}
+	var obs []observation.Observation
+	var shared map[string]bool
+	snap, err := s.entitiesAll(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if h, ok := findHost(snap, stableID); ok {
+		var merged []string
+		if obs, merged, shared, err = s.hostObservations(ctx, snap, h); err != nil {
+			return 0, false, err
+		}
+		keys = append(keys, merged...)
+		for _, i := range snap.Interfaces {
+			if i.HostID == h.ID {
+				keys = append(keys, "mac:"+i.MAC)
+			}
+		}
+		for _, a := range snap.Addresses {
+			if a.HostID != nil && *a.HostID == h.ID {
+				keys = append(keys, "ip:"+a.IP)
+			}
+		}
+	} else if obs, err = s.store.ForSubjects(ctx, []string{stableID, stableIDValue(stableID)}); err != nil {
+		return 0, false, err
+	}
+	want := map[observation.Attribute]bool{}
+	for _, a := range attrs {
+		want[a] = true
+		for _, k := range dedupe(keys) {
+			if err := s.store.DeleteResolution(ctx, k, string(a)); err != nil {
+				return 0, false, err
+			}
+		}
+	}
+	for _, o := range obs {
+		if o.Source != observation.SourceManual || !want[o.Attribute] {
+			continue
+		}
+		n, err := s.store.DeleteObservation(ctx, o.ID)
+		if err != nil {
+			return removed, onShared, err
+		}
+		removed += n
+		if n > 0 && o.SubjectType == observation.SubjectHost && shared[o.Subject] {
+			onShared = true
+		}
+	}
+	return removed, onShared, nil
 }
 
 func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +132,20 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
+	// Clear is checked before anything is written: an unknown name, or a
+	// claim both cleared and set, changes nothing.
+	set := map[string]bool{"display_name": req.DisplayName != nil, "device_class": req.DeviceClass != nil, "model": req.Model != nil}
+	for _, c := range req.Clear {
+		if _, ok := clearable[c]; !ok {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("clear: %q is not one of display_name, device_class, model, os_guess", c))
+			return
+		}
+		if set[c] {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("clear: %s is also being set; do one or the other", c))
+			return
+		}
+	}
+
 	wrote := false
 	// The 1.x ignored flag is an exclusion now. It goes first, so a request
 	// that cannot be honored changes nothing.
@@ -78,6 +167,21 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !*req.Ignored && still != nil {
 			writeErr(w, http.StatusConflict, fmt.Sprintf("exclusion %d (%s, %s) also keeps this device out of review, so nothing was changed; an admin can remove it in Settings, or through DELETE /api/v1/exclusions/%d", still.ID, still.Target, still.Reach, still.ID))
+			return
+		}
+		wrote = true
+	}
+	// cleared is how many of the operator's rows a clear removed. Zero means
+	// there was nothing of theirs to hand back, and the caller should say so.
+	var cleared int64
+	clearedShared := false
+	clearedNames := dedupe(append([]string(nil), req.Clear...))
+	for _, c := range clearedNames {
+		n, onShared, err := s.clearManual(ctx, req.StableID, clearable[c])
+		cleared += n
+		clearedShared = clearedShared || onShared
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		wrote = true
@@ -137,9 +241,24 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.auditf(ctx, who, "host.annotate", "%s", req.StableID)
+	if len(clearedNames) > 0 {
+		// Clearing deletes log rows (ARCHITECTURE.md §3.1), so the audit names
+		// what was handed back and how many rows went, without the values.
+		s.auditf(ctx, who, "host.annotate", "%s cleared %s (%d rows deleted)", req.StableID, strings.Join(clearedNames, ","), cleared)
+	} else {
+		s.auditf(ctx, who, "host.annotate", "%s", req.StableID)
+	}
 	s.reconcileNow(ctx)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "stable_id": req.StableID})
+	resp := map[string]any{"status": "ok", "stable_id": req.StableID}
+	if len(clearedNames) > 0 {
+		resp["cleared"] = cleared
+		// A value set on an identifier other devices also present is
+		// cleared for all of them, and the caller should say so.
+		if clearedShared {
+			resp["cleared_shared"] = true
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // reserveRequest is the body of POST /api/address/reserve.

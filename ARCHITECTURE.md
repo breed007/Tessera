@@ -69,8 +69,15 @@ One immutable assertion, in one shape, from every source:
 | `confidence` | 0–100, this source's confidence in **this specific assertion** |
 | `observed_at` | when the signal was seen, not when it was written |
 
-Append-only. Observations are never updated or deleted in place; a changed fact
-is a new observation, and disagreement is preserved rather than overwritten.
+Append-only. Observations are never updated in place; a changed fact is a new
+observation, and disagreement is preserved rather than overwritten. Rows leave
+the log in three ways only: compaction removes repeated sightings (§9),
+forgetting a device removes its rows, and an operator who clears a claim in
+the device ledger (`clear` on the annotate call) removes their own `manual`
+rows for it from every subject the reconciler folds into that device, so the
+sources' answer shows again. An operator's forget or clear writes an audit row
+with the number of rows removed; a clear's row names the claims, not the
+values.
 
 ### 3.2 The entity layer
 
@@ -830,13 +837,14 @@ go build ./...                              # build
 go test ./...                               # full suite
 go vet ./...                                # vet
 for f in internal/web/assets/*.js; do node --check "$f"; done   # UI syntax (no build step)
-node --test 'internal/web/jstest/*.test.mjs'                     # UI logic (appearance, mosaic)
+node --test 'internal/web/jstest/*.test.mjs'                     # UI logic (appearance, mosaic, ledger)
 ```
 
 **Run all five before committing.** The UI has no build step, so a syntax error
 in `app.js` is only caught by the fourth command. The mosaic's tile classes,
-screen-reader labels, keyboard movement and list sorting live in `mosaic.js`
-with no DOM dependency, so the Node tests cover them without a browser.
+screen-reader labels, keyboard movement and list sorting live in `mosaic.js`,
+and the device ledger's claim wording and markup in `ledger.js`, both with no
+DOM dependency, so the Node tests cover them without a browser.
 
 ```sh
 go build -tags pcap ./...                   # capture-enabled build

@@ -719,8 +719,6 @@ const expectedPill = (v) => v ? `<span class="pill yes">expected</span>` : `<spa
 // brand competes with the family glazes 2.0 uses for color.)
 const iconStyle = (url, fill) => `--i:url('${esc(url)}');background-color:${fill}`;
 
-// confBadge maps a 0–100 confidence to a high/medium/low badge: a strong signal
-// is high, ≥2 agreeing weak signals are medium, a lone hint is low.
 // exclMark shows that an exclusion applies to a device, and why. The reason is
 // the operator's own words, so it goes in the tooltip and the detail page.
 const REACH_LABEL = { "no-probe": "not probed", "no-alert": "no alerts", hidden: "hidden" };
@@ -745,12 +743,6 @@ function exclMark(h) {
   return ` <span class="pill excl" title="${esc(why)}">excluded · ${esc(label)}</span>`;
 }
 
-function confLevel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
-function confBadge(conf) {
-  if (!conf) return "";
-  const lvl = confLevel(conf);
-  return `<span class="conf-badge ${lvl}" title="confidence ${conf}/100">${lvl}</span>`;
-}
 // Inventory sort state (client-side; null key = server order until a header is clicked).
 let hostsData = [];
 let hostSort = { key: null, dir: 1 };
@@ -787,49 +779,6 @@ function ipSortKey(ip) {
   if (p.length === 4 && p.every((o) => /^\d+$/.test(o))) return p.map((o) => o.padStart(3, "0")).join(".");
   return ip;
 }
-
-// identifiedBy renders how a classification was decided: the source that won,
-// and — when that was the inference layer — the rules that voted for it.
-//
-// The rules are the point. "inferred" tells an operator nothing they can act on;
-// "vendor:camera-maker" tells them which rule to argue with, and gives a bug
-// report something to quote.
-function identifiedBy(source, rules) {
-  if (!source) return "";
-  const label = SOURCE_LABELS[source] || source;
-  if (rules && rules.length) {
-    return `<div class="ident-by">via <span class="mono">${esc(label)}</span> — ` +
-      rules.map((r) => `<span class="rule-chip mono">${esc(r)}</span>`).join(" ") + `</div>`;
-  }
-  return `<div class="ident-by">via <span class="mono">${esc(label)}</span></div>`;
-}
-
-// Human-readable names for observation sources, so the identification trail
-// reads as evidence rather than as enum values.
-const SOURCE_LABELS = {
-  active_ntlm: "NTLM challenge (SMB/RDP)",
-  active_proxmox_ve: "Proxmox VE login page",
-  active_esphome: "ESPHome /events",
-  active_ssdp: "SSDP search (UPnP UDN)",
-  active_ssh_hostkey: "SSH host key",
-  active_tls_cert: "TLS certificate",
-  reconcile: "Reconciler",
-  active_media: "AirPlay / Cast probe",
-  active_mdns: "mDNS query",
-  active_snmp: "SNMP",
-  active_tcp: "TCP probe / banner",
-  passive_mdns: "mDNS (passive)",
-  passive_dhcp: "DHCP (passive)",
-  passive_ssdp: "SSDP",
-  passive_arp: "ARP",
-  unifi: "UniFi controller",
-  proxmox: "Proxmox API",
-  fingerbank: "Fingerbank",
-  dhcp_leases: "DHCP leases",
-  dns: "DNS",
-  inferred: "inference",
-  manual: "you",
-};
 
 // osLabel composes the OS name and its release for display. They are stored and
 // contested separately (a service type says "macOS"; only a direct probe says
@@ -1149,8 +1098,12 @@ async function forgetDevice(stableId, name) {
   await mutate(async () => {
     try {
       const r = await post("/api/host/forget", { stable_id: stableId });
-      toast(`Forgotten — ${r.observations_removed} records removed`);
       closePanels();
+      toast(`Forgotten — ${r.observations_removed} records removed`);
+      // Whatever opened the device may be the device itself, about to go:
+      // put focus on the screen's heading rather than leave it on the page.
+      const heading = currentView === "network" ? $("net-title") : document.querySelector(`#view-${currentView} h1`);
+      if (heading) { heading.setAttribute("tabindex", "-1"); heading.focus(); }
       refresh();
     } catch (e) { toast(e.message); }
   });
@@ -1318,178 +1271,366 @@ async function openConflicts() {
   openPanel("detail");
 }
 
+// ── the device ledger (design-2.0 §6) ────────────────────────────────────────
+// ledger.js renders the evidence; this part adds the actions and wires them.
+// openHost shows the full ledger in the device dialog; the network floor's
+// right column shows the same claims for the selected device (renderSelection).
+const LEDGER = window.TesseraLedger;
+const ICON = (n) => window.TesseraIcons.svg(n);
+
+// The exclusion reaches from E2, each explained in one line where it is chosen.
+const REACH_ONE_LINE = {
+  "no-probe": "Not probed: Tessera sends it nothing, but still hears it and lists it.",
+  "no-alert": "No alerts: recorded and listed, but never alerted on or put up for review.",
+  hidden: "Hidden: left out of lists and exports for viewers, and neither probed nor alerted on.",
+};
+
+// keepOutTargets lists what a Keep out from the ledger can exclude, the
+// usual choice first. A fixed hardware address follows the device to any
+// address. A randomized one is the device's own choice and can change, so
+// the address it holds now is offered beside it, and neither is promised to
+// follow it.
+function keepOutTargets(d) {
+  const ifs = d.interfaces || [];
+  const ip = ((d.addresses || [])[0] || {}).ip;
+  const fixed = ifs.find((i) => !i.is_randomized);
+  if (fixed) return [{ target: fixed.mac, what: "its hardware address, so it follows the device to any address" }];
+  const out = [];
+  if (ifs[0]) out.push({ target: ifs[0].mac, what: "its hardware address, which is randomized: the device can change it, and the exclusion will not follow a new one" });
+  if (ip) out.push({ target: ip, what: "the address it holds now, which another device can hold later" });
+  return out;
+}
+
+// claimHint says, under an edit field, where the value shown came from and
+// what saving or clearing it will do.
+function claimHint(d, kind) {
+  const c = (d.claims || []).find((x) => x.kind === kind);
+  if (c && c.by === "manual") return "You set this. Clear it to hand it back to the sources.";
+  if (c && c.value && c.by) return `Now from ${esc(LEDGER.sourcePhrase(c.by))}. What you enter is held over every source.`;
+  return "No source has said. What you enter is held over every source.";
+}
+
+// ledgerExclusions states each exclusion in effect, in one line, with a way
+// to remove the ones the controller did not set.
+function ledgerExclusions(h, canEdit) {
+  return exclList(h).map((x) => {
+    const by = x.origin === "controller" ? "the controller" : x.origin === "operator" ? "an operator" : x.origin;
+    const del = canEdit && x.origin !== "controller"
+      ? ` <button type="button" class="button quiet" data-excl-del="${x.id}">Remove</button>` : "";
+    return `<p class="note kept-out"><b>Kept out.</b> ${esc(REACH_ONE_LINE[x.reach] || x.reach)} Set by ${esc(by)} on ${esc(x.target)}${x.reason ? ": " + esc(x.reason) : ""}.${del}</p>`;
+  }).join("");
+}
+
+// noProbeReason says why a rescan would be refused (E2), or "" if it would not.
+function noProbeReason(h) {
+  const x = exclList(h).find((m) => m.reach === "no-probe" || m.reach === "hidden");
+  // The words of the server's 409 (B1), so the button and a refused request
+  // name the same exclusion the same way.
+  return x ? `Rescan is off: this device is excluded from probing (exclusion ${x.id} on ${x.target}${x.reason ? ": " + x.reason : ""}).` : "";
+}
+
+function ledgerActions(d) {
+  const h = d.host;
+  const named = LEDGER.identified(d) || h.display_name;
+  const refused = noProbeReason(h);
+  const btn = (form, cls, icon, label) =>
+    `<button type="button" class="button${cls}" data-form="${form}" aria-expanded="false" aria-controls="lf-${form}">${ICON(icon)}${label}</button>`;
+  return `<div class="actions ledger-actions" role="group" aria-label="Actions">` +
+    (named ? btn("correct", " primary", "correct", "Correct a claim") + btn("rename", "", "rename", "Rename")
+      : btn("rename", " primary", "rename", "Name this device") + btn("correct", "", "correct", "Correct a claim")) +
+    btn("notes", "", "rename", "Notes and tags") +
+    btn("keepout", "", "keep-out", "Keep out") +
+    `<button type="button" class="button" id="ledger-rescan"${refused ? ' aria-disabled="true" aria-describedby="ledger-rescan-why"' : ""}>${ICON("rescan")}Rescan</button>` +
+    `</div>` +
+    (refused ? `<p class="note" id="ledger-rescan-why">${esc(refused)}</p>` : "") +
+    `<p class="note ledger-status" id="ledger-status"></p>` +
+    ledgerForms(d);
+}
+
+function ledgerForms(d) {
+  const h = d.host;
+  const kos = keepOutTargets(d);
+  const field = (id, label, value, hint, attrs) =>
+    `<div class="control"><label for="${id}">${label}</label><input class="input" type="text" id="${id}" value="${esc(value || "")}"${hint ? ` aria-describedby="${id}-hint"` : ""}${attrs || ""}>` +
+    (hint ? `<p class="hint" id="${id}-hint">${hint}</p>` : "") + `</div>`;
+  const submit = (label) => `<div class="actions"><button type="submit" class="button primary">${label}</button><button type="button" class="button quiet" data-cancel>Cancel</button></div>`;
+  return `<form id="lf-correct" class="ledger-form hidden" aria-label="Correct a claim">` +
+    `<p class="note">Only what you change is saved. A value you set is held over every source until you clear it, which hands it back to the sources.</p>` +
+    field("lf-kind", "Kind", h.device_class, claimHint(d, "kind"), ' placeholder="For example: NAS, printer, camera"') +
+    field("lf-model", "Model", h.model, claimHint(d, "model")) +
+    submit("Save correction") + `</form>` +
+    `<form id="lf-rename" class="ledger-form hidden" aria-label="Rename">` +
+    field("lf-name", "Name", h.display_name, "Shown everywhere in Tessera in place of the name the sources give. " + claimHint(d, "name")) +
+    submit("Rename") + `</form>` +
+    `<form id="lf-notes" class="ledger-form hidden" aria-label="Notes and tags">` +
+    `<div class="control"><label for="lf-note">Notes</label><textarea class="input" id="lf-note" rows="3">${esc(h.notes || "")}</textarea></div>` +
+    field("lf-tags", "Tags", (h.tags || []).join(", "), "Separate tags with commas.") +
+    `<label class="check"><input type="checkbox" id="lf-expected"${h.is_expected ? " checked" : ""}> Expected on this network</label>` +
+    submit("Save notes") + `</form>` +
+    `<form id="lf-keepout" class="ledger-form hidden" aria-label="Keep out">` +
+    (kos.length
+      ? (kos.length === 1
+        ? `<p class="note">Applies to ${esc(kos[0].target)}, ${esc(kos[0].what)}.</p>`
+        : `<fieldset class="reach"><legend>Keep out by</legend>` + kos.map((k, i) =>
+          `<label class="check"><input type="radio" name="lf-target" value="${esc(k.target)}"${i === 0 ? " checked" : ""}> ${esc(k.target)}, ${esc(k.what)}.</label>`).join("") + `</fieldset>`) +
+        `<fieldset class="reach"><legend>What Tessera should stop doing</legend>` +
+        ["no-probe", "no-alert", "hidden"].map((r, i) =>
+          `<label class="check"><input type="radio" name="lf-reach" value="${r}"${i === 0 ? " checked" : ""}> ${esc(REACH_ONE_LINE[r])}</label>`).join("") +
+        `</fieldset>` +
+        field("lf-reason", "Reason", "", "One line, kept with the exclusion so the next person knows why.") +
+        `<div class="control"><label for="lf-days">Ends</label><select class="select" id="lf-days"><option value="">Never</option><option value="7">In 7 days</option><option value="30">In 30 days</option><option value="90">In 90 days</option></select></div>` +
+        submit("Keep out")
+      : `<p class="note">Tessera has neither a hardware address nor an address for this device, so there is nothing to keep out.</p>`) +
+    `</form>`;
+}
+
+// settleConflict offers each side of a disagreement as the answer to keep.
+function settleConflict(c) {
+  const f = c.conflict;
+  const keep = (v, s) => `<button type="button" class="button" data-settle="${esc(f.attribute)}" data-value="${esc(v)}" data-source="${esc(s)}">Keep “${esc(v)}”</button>`;
+  return `<div class="actions settle">${keep(f.value_a, f.source_a)}${keep(f.value_b, f.source_b)}</div>`;
+}
+
+// ledgerMore is the rest of the full ledger: availability, findings, the raw
+// record, merge and split, the icon, and forgetting the device.
+async function ledgerMore(d) {
+  const h = d.host;
+  const canEdit = me.can_edit;
+  let html = `<h3>Notes</h3>` +
+    (h.notes ? `<p class="notes-text">${esc(h.notes)}</p>` : "") +
+    ((h.tags || []).length ? `<div class="tags">${tagChips(h.tags, false)}</div>` : "") +
+    `<p class="note">${h.is_expected ? "Marked as expected on this network." : "Not yet marked as expected."}` +
+    `${!h.notes && !(h.tags || []).length ? " No notes or tags." : ""}</p>`;
+  const av = d.availability;
+  if (av) {
+    html += `<h3>Availability</h3><p class="note">${av.online ? "Online" : "Offline"} since ${esc(fmtTime(av.since))}. ` +
+      `Up ${esc(uptimePct(av.uptime_24h))} of the last day, ${esc(uptimePct(av.uptime_7d))} of the last week and ${esc(uptimePct(av.uptime_30d))} of the last 30 days.</p>`;
+  }
+  if (d.sec_findings) {
+    html += `<div class="finding"><b>${d.sec_findings === 1 ? "1 security finding" : d.sec_findings + " security findings"}${d.sec_high ? `, ${d.sec_high} high` : ""}.</b>` +
+      `<button type="button" class="button quiet" id="ledger-findings">Show findings</button></div>`;
+  }
+  const xbtn = (attrs, what) => canEdit ? ` <button type="button" class="button quiet art-del" ${attrs} aria-label="Delete ${esc(what)}">Delete</button>` : "";
+  const ipById = {};
+  (d.addresses || []).forEach((a) => { ipById[a.id] = a.ip; });
+  const primaryIP = ((d.addresses || [])[0] || {}).ip || "";
+  const list = (items) => items.length ? `<ul class="record">${items.join("")}</ul>` : `<p class="note">None.</p>`;
+  const obsRows = (d.observations || []).map((o) =>
+    `<tr><td><time datetime="${esc(o.observed_at)}">${esc(fmtTime(o.observed_at))}</time></td><td>${esc(LEDGER.sourceLabel(o.source))}</td><td>${esc(o.attribute)}</td><td>${esc(o.value)}</td><td class="num">${o.confidence}</td>` +
+    (canEdit ? `<td>${xbtn(`data-kind="observation" data-id="${o.id}"`, "this observation")}</td>` : "") + `</tr>`).join("");
+  html += `<h3>More</h3>` +
+    `<details class="more"><summary>Everything Tessera recorded (${(d.observations || []).length})</summary>` +
+    `<h4>Hardware addresses</h4>` + list((d.interfaces || []).map((i) => `<li>${esc(i.mac)}${i.is_randomized ? ", randomized" : ""}${i.oui_vendor ? ", " + esc(i.oui_vendor) : ""}${xbtn(`data-kind="interface" data-mac="${esc(i.mac)}"`, i.mac)}</li>`)) +
+    `<h4>Addresses</h4>` + list((d.addresses || []).map((a) => `<li>${esc(a.ip)}, ${esc(a.state)}${a.dhcp ? ", DHCP " + esc(a.dhcp) : ""}, last seen ${esc(fmtTime(a.last_seen))}${xbtn(`data-kind="address" data-ip="${esc(a.ip)}"`, a.ip)}</li>`)) +
+    `<h4>Services</h4>` + list((d.services || []).map((s) => `<li>${esc(s.port)}/${esc(s.proto)}${s.banner ? ", " + esc(s.banner) : ""}${xbtn(`data-kind="service" data-ip="${esc(ipById[s.address_id] || primaryIP)}" data-proto="${esc(s.proto)}" data-port="${s.port}"`, s.port + "/" + s.proto)}</li>`)) +
+    `<h4>Switch ports</h4>` + list((d.topology || []).map((t) => `<li>${esc(t.switch)} port ${esc(t.switch_port)}</li>`)) +
+    `<h4>Observations</h4><div class="table-scroll"><table class="evidence"><thead><tr><th scope="col">When</th><th scope="col">Source</th><th scope="col">Attribute</th><th scope="col">Value</th><th scope="col" class="num">Confidence</th>${canEdit ? '<th scope="col"><span class="sr-only">Delete</span></th>' : ""}</tr></thead><tbody>${obsRows}</tbody></table></div>` +
+    `<p class="note">Identity key: ${esc(h.stable_id)}</p></details>`;
+  if (!canEdit) return html;
+
+  const otherHosts = (hostsData || []).filter((x) => x.stable_id !== h.stable_id)
+    .map((x) => `<option value="${esc(x.stable_id)}">${esc(x.display_name || x.stable_id)}${(x.ips || [])[0] ? ", " + esc(x.ips[0]) : ""}</option>`).join("");
+  html += `<details class="more"><summary>Merge or split</summary>` +
+    `<p class="note">Merge when two records are one physical device (two network stacks, a randomized hardware address, or an address seen before its hardware address). The other record folds into this one; Split undoes it.</p>` +
+    ((d.merged_from || []).length ? `<ul class="record">${d.merged_from.map((s) => `<li>Merged from ${esc(s)} <button type="button" class="button quiet unmerge" data-sec="${esc(s)}">Split</button></li>`).join("")}</ul>` : "") +
+    `<div class="control"><label for="merge-target">Device to merge into this one</label><select class="select" id="merge-target"><option value="">Choose a device</option>${otherHosts}</select></div>` +
+    `<button type="button" class="button" id="merge-btn">Merge</button></details>`;
+  html += `<details class="more"><summary>Icon</summary><div class="icon-picker" id="icon-picker" role="group" aria-label="Icon">` +
+    `<button type="button" class="icon-tile ${h.icon ? "" : "sel"}" data-icon="" aria-pressed="${!h.icon}" aria-label="Automatic" title="Automatic">A</button>` +
+    (await loadIcons()).map((i) => `<button type="button" class="icon-tile ${h.icon === i.id ? "sel" : ""}" data-icon="${esc(i.id)}" aria-pressed="${h.icon === i.id}" title="${esc(i.id)}" aria-label="${esc(i.id)}"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span></button>`).join("") +
+    `</div></details>`;
+  html += `<div class="actions forget"><button type="button" class="button danger" id="forget-host">Forget device</button></div>` +
+    `<p class="note">Forgetting deletes everything Tessera recorded about it. If it is still on the network, it comes back as a new device.</p>`;
+  return html;
+}
+
+// ledgerSay reports the result of an action in the ledger's status line (read
+// out by screen readers) and as a toast.
+// quiet keeps it off the page when the same words are already showing, so it
+// is announced without being printed twice.
+//
+// The announcement goes to #ledger-live, which sits in the dialog outside the
+// ledger's redrawn body, so a redraw after the action cannot wipe it before a
+// screen reader reads it. It is emptied first so the same words twice are
+// announced twice.
+let ledgerLast = { msg: "", quiet: false };
+function ledgerSay(msg, quiet) {
+  ledgerLast = { msg, quiet: Boolean(quiet) };
+  showLedgerStatus();
+  const live = $("ledger-live");
+  live.textContent = "";
+  setTimeout(() => { live.textContent = msg; }, 50);
+  toast(msg);
+}
+function showLedgerStatus() {
+  for (const s of document.querySelectorAll(".ledger-status")) {
+    s.classList.toggle("sr-only", ledgerLast.quiet);
+    s.textContent = ledgerLast.msg;
+  }
+}
+
+// reopenLedger redraws the ledger after an action, keeps the result of the
+// action on screen, and puts focus back on its title, so a keyboard user
+// does not land at the top of the page.
+async function reopenLedger(id) {
+  await openHost(id);
+  showLedgerStatus();
+  const t = $("ledger-title");
+  if (t) t.focus();
+  refresh();
+}
+
+// wireLedger connects the actions in the device dialog's ledger.
+function wireLedger(root, d, id) {
+  const h = d.host;
+  const again = () => reopenLedger(id);
+  for (const b of root.querySelectorAll("[data-form]")) {
+    b.onclick = () => {
+      const form = root.querySelector("#lf-" + b.dataset.form);
+      const open = form.classList.contains("hidden");
+      for (const f of root.querySelectorAll(".ledger-form")) f.classList.add("hidden");
+      for (const x of root.querySelectorAll("[data-form]")) x.setAttribute("aria-expanded", "false");
+      if (!open) return;
+      form.classList.remove("hidden");
+      b.setAttribute("aria-expanded", "true");
+      const first = form.querySelector("input, textarea, select");
+      if (first) first.focus();
+    };
+  }
+  for (const c of root.querySelectorAll("[data-cancel]")) {
+    c.onclick = () => {
+      const form = c.closest("form");
+      form.classList.add("hidden");
+      const opener = root.querySelector(`[data-form="${form.id.slice(3)}"]`);
+      if (opener) { opener.setAttribute("aria-expanded", "false"); opener.focus(); }
+    };
+  }
+  // done is the result message, or a function of the reply that returns it.
+  const annotate = async (body, done) => {
+    await mutate(async () => {
+      try {
+        const res = await post("/api/host/annotate", { stable_id: h.stable_id, ...body });
+        ledgerSay(typeof done === "function" ? done(res) : done);
+        await again();
+      } catch (e) { ledgerSay(e.message); }
+    });
+  };
+  const on = (fid, fn) => { const f = root.querySelector("#" + fid); if (f) f.onsubmit = (e) => { e.preventDefault(); fn(f); }; };
+  // Only what changed is sent; an emptied field is cleared, which hands it
+  // back to the sources instead of pinning an empty value.
+  const correct = (fields, done) => {
+    const body = LEDGER.correction(fields);
+    if (!body) { ledgerSay("Nothing changed"); return; }
+    annotate(body, (res) => LEDGER.clearResult(body, res, done));
+  };
+  on("lf-correct", (f) => correct({
+    device_class: [h.device_class, f.querySelector("#lf-kind").value],
+    model: [h.model, f.querySelector("#lf-model").value],
+  }, "Correction saved"));
+  on("lf-rename", (f) => correct({ display_name: [h.display_name, f.querySelector("#lf-name").value] }, "Renamed"));
+  on("lf-notes", (f) => annotate({ notes: f.querySelector("#lf-note").value, tags: splitList(f.querySelector("#lf-tags").value), is_expected: f.querySelector("#lf-expected").checked }, "Notes saved"));
+  on("lf-keepout", async (f) => {
+    const kos = keepOutTargets(d);
+    if (!kos.length) return;
+    const picked = f.querySelector('input[name="lf-target"]:checked');
+    const body = { target: picked ? picked.value : kos[0].target, reach: f.querySelector('input[name="lf-reach"]:checked').value, reason: f.querySelector("#lf-reason").value.trim() };
+    const days = parseInt(f.querySelector("#lf-days").value, 10);
+    if (days > 0) body.expires_in_days = days;
+    await mutate(async () => {
+      try { await post("/api/exclusions", body); ledgerSay("Kept out"); await again(); }
+      catch (e) { ledgerSay("Could not keep it out: " + e.message); }
+    });
+  });
+  for (const b of root.querySelectorAll("[data-excl-del]")) {
+    b.onclick = async () => {
+      if (!confirm("Remove this exclusion? Tessera starts probing, alerting on or listing the device again.")) return;
+      await mutate(async () => {
+        try { await api("DELETE", "/api/exclusions/" + b.dataset.exclDel); ledgerSay("Exclusion removed"); await again(); }
+        catch (e) { ledgerSay(e.message); }
+      });
+    };
+  }
+  for (const b of root.querySelectorAll("[data-settle]")) {
+    b.onclick = async () => {
+      await mutate(async () => {
+        try {
+          await post("/api/conflict/resolve", { subject: h.stable_id, attribute: b.dataset.settle, value: b.dataset.value, source: b.dataset.source });
+          ledgerSay(`Kept “${b.dataset.value}”`); await again();
+        } catch (e) { ledgerSay(e.message); }
+      });
+    };
+  }
+  const rb = root.querySelector("#ledger-rescan");
+  if (rb) rb.onclick = async () => {
+    // Refused before it is sent when an exclusion keeps the device out of
+    // probing; the server refuses it too (E2), and says why.
+    if (rb.getAttribute("aria-disabled") === "true") { ledgerSay(noProbeReason(h), true); return; }
+    rb.disabled = true;
+    ledgerSay("Rescanning");
+    try {
+      const res = await post("/api/host/rescan", { stable_id: h.stable_id });
+      ledgerSay(`Rescanned ${res.probed === 1 ? "1 address" : res.probed + " addresses"}`);
+      await again();
+    } catch (e) { ledgerSay("Rescan refused: " + e.message); rb.disabled = false; }
+  };
+  const fb = root.querySelector("#forget-host");
+  if (fb) fb.onclick = () => forgetDevice(h.stable_id, h.display_name);
+  const sf = root.querySelector("#ledger-findings");
+  if (sf) sf.onclick = () => { closePanels(); showView("security"); };
+  for (const tile of root.querySelectorAll("#icon-picker .icon-tile")) {
+    tile.onclick = () => annotate({ icon: tile.dataset.icon }, "Icon set");
+  }
+  for (const b of root.querySelectorAll(".art-del")) {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const k = b.dataset.kind;
+      if (!confirm(`Delete this ${k}?\n\nThis removes its stored observations. If it is still on the network it will be seen again on the next scan.`)) return;
+      const body = { stable_id: h.stable_id, kind: k };
+      if (k === "observation") body.id = +b.dataset.id;
+      else if (k === "address") body.ip = b.dataset.ip;
+      else if (k === "interface") body.mac = b.dataset.mac;
+      else if (k === "service") { body.ip = b.dataset.ip; body.proto = b.dataset.proto; body.port = +b.dataset.port; }
+      await mutate(async () => {
+        try { const r = await post("/api/host/delete-artifact", body); ledgerSay(`Removed ${r.observations_removed} records`); await again(); }
+        catch (err) { ledgerSay(err.message); }
+      });
+    };
+  }
+  const mb = root.querySelector("#merge-btn");
+  if (mb) mb.onclick = async () => {
+    const sec = root.querySelector("#merge-target").value;
+    if (!sec) { ledgerSay("Choose a device to merge into this one"); return; }
+    if (!confirm(`Merge that device into “${h.display_name || h.stable_id}”? They will be treated as one device.`)) return;
+    await mutate(async () => {
+      try { await post("/api/host/merge", { primary: h.stable_id, secondary: sec }); ledgerSay("Merged"); await again(); }
+      catch (err) { ledgerSay(err.message); }
+    });
+  };
+  for (const b of root.querySelectorAll(".unmerge")) {
+    b.onclick = async () => {
+      await mutate(async () => {
+        try { await post("/api/host/unmerge", { secondary: b.dataset.sec }); ledgerSay("Split"); await again(); }
+        catch (err) { ledgerSay(err.message); }
+      });
+    };
+  }
+}
+
 async function openHost(id) {
   let d;
   try { d = await getJSON("/api/host?id=" + encodeURIComponent(id)); }
-  catch { toast("That device is no longer here — it may have been forgotten or merged."); return; }
-  const h = d.host;
-  const isAdmin = me.can_edit;
-  const xbtn = (attrs) => isAdmin ? `<button class="art-del" ${attrs} title="Delete this artifact (removes its stored observations)">✕</button>` : "";
-  const ipById = {};
-  (d.addresses || []).forEach((a) => { ipById[a.id] = a.ip; });
-  const primaryIP = (d.addresses || [])[0] ? d.addresses[0].ip : "";
-  const rows = (d.observations || []).map((o) => `<tr><td>${fmtTime(o.observed_at)}</td><td class="src">${esc(o.source)}</td><td>${esc(o.attribute)}</td><td>${esc(o.value)}</td><td class="conf">${o.confidence}</td>${isAdmin ? `<td>${xbtn(`data-kind="observation" data-id="${o.id}"`)}</td>` : ""}</tr>`).join("");
-  const ifaces = (d.interfaces || []).map((i) => `<div class="mono art-row">${esc(i.mac)} ${i.is_randomized ? "· randomized" : ""} ${i.oui_vendor ? "· " + esc(i.oui_vendor) : ""}${xbtn(`data-kind="interface" data-mac="${esc(i.mac)}"`)}</div>`).join("") || "—";
-  // Address history: the server orders these most-current-first (active before
-  // stale, then newest last-seen), so the first row is where the device answers
-  // now and the rest are the addresses it used to hold. The inventory table only
-  // shows the current one — this is where the lineage lives.
-  const addrs = (d.addresses || []).map((a, i) => {
-    const cur = i === 0 && a.state === "active";
-    return `<div class="mono art-row">${esc(a.ip)}
-      ${cur ? `<span class="st-pill on">current</span>` : `<span class="conf">[${esc(a.state)}]</span>`}
-      ${a.dhcp ? `<span class="conf">DHCP ${esc(a.dhcp)}</span>` : ""}
-      <span class="conf addr-seen" title="First seen ${esc(a.first_seen || "")}">last seen ${fmtTime(a.last_seen)}</span>
-      ${xbtn(`data-kind="address" data-ip="${esc(a.ip)}"`)}</div>`;
-  }).join("") || "—";
-  const svcs = (d.services || []).map((s) => `<div class="mono art-row">${esc(s.proto)}/${s.port} ${s.banner ? "· " + esc(s.banner) : ""}${xbtn(`data-kind="service" data-ip="${esc(ipById[s.address_id] || primaryIP)}" data-proto="${esc(s.proto)}" data-port="${s.port}"`)}</div>`).join("") || "—";
-  const topo = (d.topology || []).map((t) => `<div class="mono">${esc(t.switch)} port ${esc(t.switch_port)}</div>`).join("") || "—";
-  const changeLabel = { ip: "IP", firmware: "Firmware", model: "Model", os: "OS", device: "Device", hostname: "Hostname", service: "Service" };
-  const changes = (d.changes || []).map((c) => {
-    const lbl = changeLabel[c.kind] || c.kind;
-    const what = c.kind === "service" ? `New service <b>${esc(c.to)}</b>`
-      : `${lbl}: ${c.from ? esc(c.from) + " → " : ""}<b>${esc(c.to)}</b>`;
-    return `<div class="change"><span class="change-time mono">${fmtTime(c.at)}</span> ${what}</div>`;
-  }).join("");
-  const iconPicker = me.can_edit ? `
-    <h3>Icon</h3>
-    <div class="icon-picker" id="icon-picker">
-      <button class="icon-tile ${h.icon ? "" : "sel"}" data-icon="" title="Auto">A</button>
-      ${(await loadIcons()).map((i) => `<button class="icon-tile ${h.icon === i.id ? "sel" : ""}" data-icon="${esc(i.id)}" title="${esc(i.id)}"><span class="ic" style="${iconStyle(i.url, "var(--ink)")}"></span></button>`).join("")}
-    </div>` : "";
-  const annotate = me.can_edit ? `
-    <h3>Annotate</h3>
-    <form class="annotate" id="annotate-form">
-      <label>Display name</label><input type="text" id="an-name" value="${esc(h.display_name || "")}">
-      <label>Device / Hardware</label><input type="text" id="an-class" value="${esc(h.device_class || "")}">
-      <label>Model</label><input type="text" id="an-model" value="${esc(h.model || "")}" placeholder="e.g. UDM Pro, MacBook Pro 16&quot; M4">
-      <label>Tags (comma-separated)</label><input type="text" id="an-tags" value="${esc((h.tags || []).join(", "))}" placeholder="e.g. iot, cameras, kids">
-      <label>Notes</label><input type="text" id="an-notes" value="${esc(h.notes || "")}">
-      <div class="row"><input type="checkbox" id="an-expected" ${h.is_expected ? "checked" : ""}><label for="an-expected" style="margin:0">Mark as expected</label></div>
-      <div class="row"><input type="checkbox" id="an-ignored" ${h.ignored ? "checked" : ""}><label for="an-ignored" style="margin:0">Ignore (no-alert exclusion: out of review, never alerts)</label></div>
-      <button type="submit" class="primary">Save annotation</button>
-    </form>` : "";
-
-  const av = d.availability;
-  const avBlock = av ? `
-    <h3>Availability</h3>
-    <div class="avail">
-      <div class="avail-now"><span class="pill ${av.online ? "yes" : "no"}">${av.online ? "online" : "offline"}</span> <span class="muted-note">since ${fmtTime(av.since)}</span></div>
-      <div class="uptime-row">
-        <span class="uptime">24h <b>${uptimePct(av.uptime_24h)}</b></span>
-        <span class="uptime">7d <b>${uptimePct(av.uptime_7d)}</b></span>
-        <span class="uptime">30d <b>${uptimePct(av.uptime_30d)}</b></span>
-      </div>
-      ${(av.events || []).length ? `<div class="avail-events">${av.events.map((e) => `<div class="change"><span class="change-time mono">${fmtTime(e.at)}</span> <span class="pill ${e.online ? "yes" : "no"}">${e.online ? "online" : "offline"}</span></div>`).join("")}</div>` : ""}
-    </div>` : "";
-
-  const actions = me.can_edit ? `<div class="detail-actions"><button id="rescan-host" class="ghost" title="Actively probe this host's addresses now">↻ Rescan host</button><button id="forget-host" class="ghost danger" title="Delete all history and let it be rediscovered">⌫ Forget</button></div>` : "";
-
-  const otherHosts = (hostsData || []).filter((x) => x.stable_id !== h.stable_id)
-    .map((x) => `<option value="${esc(x.stable_id)}">${esc(x.display_name || x.stable_id)}${(x.ips || [])[0] ? " · " + esc(x.ips[0]) : ""}</option>`).join("");
-  const mergeUI = isAdmin ? `
-    <h3>Merge</h3>
-    ${(d.merged_from || []).length ? `<div class="merged-list">${d.merged_from.map((s) => `<div class="mono art-row">absorbed ${esc(s)} <button class="ghost unmerge" data-sec="${esc(s)}">↩ Split</button></div>`).join("")}</div>` : ""}
-    <div class="merge-ctl"><select id="merge-target"><option value="">Merge another device into this one…</option>${otherHosts}</select><button class="ghost" id="merge-btn">Merge</button></div>
-    <p class="muted-note">Use when two records are really the same physical device (dual-stack, randomized MAC, or an IP seen before its MAC). The selected device folds into this one; Split undoes it.</p>` : "";
-
-  const online = d.availability ? d.availability.online : (d.addresses || []).some((a) => a.state === "active");
-  const issues = [];
-  if (d.sec_findings) issues.push(`<a class="issue-badge ${d.sec_high ? "high" : "med"}" data-go="security">⚠ ${d.sec_findings} security finding${d.sec_findings > 1 ? "s" : ""}</a>`);
-  if (d.open_conflicts) issues.push(`<a class="issue-badge conflict" data-go="conflicts">⚠ ${d.open_conflicts} conflict${d.open_conflicts > 1 ? "s" : ""}</a>`);
-  // Hardware: lead with the specific model; show the coarse class as a quiet aside.
-  const hardware = esc(h.model || h.device_class || "—") +
-    ((h.device_class || h.os_guess) ? " " + confBadge(h.confidence) : "") +
-    (h.model && h.device_class && h.model !== h.device_class ? ` <span class="topo-sub">${esc(h.device_class)}</span>` : "");
-
-  $("detail-body").innerHTML = `
-    <h2><span class="dev-icon-lg" style="${iconStyle(d.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}</h2>
-    <div class="detail-sub">
-      <span class="pill ${online ? "yes" : "no"}">${online ? "online" : "offline"}</span>
-      ${primaryIP ? `<span class="mono">${esc(primaryIP)}</span>` : ""}
-      ${issues.join("")}
-    </div>
-    ${actions}
-    <dl class="kv">
-      <dt>Hardware</dt><dd>${hardware}${identifiedBy(h.device_class_by, h.device_class_rules)}</dd>
-      <dt>Operating System</dt><dd>${esc(osLabel(h) || "—")} ${h.os_guess ? confBadge(h.confidence) : ""}${identifiedBy(h.os_guess_by, h.os_guess_rules)}</dd>
-      ${h.firmware ? `<dt>Firmware</dt><dd class="mono">${esc(h.firmware)}</dd>` : ""}
-      ${(h.tags || []).length ? `<dt>Tags</dt><dd><div class="tags">${tagChips(h.tags, false)}</div></dd>` : ""}
-      <dt>Expected</dt><dd>${expectedPill(h.is_expected)}</dd>
-      ${exclList(h).map(x => `<dt>Excluded</dt><dd><span class="mono">${esc(x.reach)}</span> by <span class="mono">${esc(x.target)}</span>${x.reason ? " · " + esc(x.reason) : ""} <span class="muted-note">(${esc(x.origin)})</span></dd>`).join("")}
-      <dt>First seen</dt><dd>${fmtTime(h.first_seen)}</dd>
-      <dt>Last seen</dt><dd>${fmtTime(h.last_seen)}</dd>
-      <dt>Notes</dt><dd>${esc(h.notes || "—")}</dd>
-      <dt class="muted-note">Identity</dt><dd class="mono muted-note">${esc(h.stable_id)}</dd>
-    </dl>
-    ${avBlock}
-    <h3>Interfaces</h3>${ifaces}<h3>Addresses</h3>${addrs}<h3>Services</h3>${svcs}<h3>Topology</h3>${topo}
-    ${iconPicker}
-    ${annotate}
-    ${mergeUI}
-    ${(d.changes || []).length ? `<h3>Changes <span class="badge">${d.changes.length}</span></h3><div class="changes">${changes}</div>` : ""}
-    <h3>Observation history <span class="badge">${(d.observations || []).length}</span></h3>
-    <table class="obs"><tbody>${rows}</tbody></table>`;
-
-  for (const b of $("detail-body").querySelectorAll(".issue-badge[data-go]")) {
-    b.onclick = () => { closePanels(); if (b.dataset.go === "conflicts") openConflicts(); else showView("security"); };
-  }
-
-  if (me.can_edit) {
-    $("annotate-form").onsubmit = async (e) => {
-      e.preventDefault();
-      await post("/api/host/annotate", { stable_id: h.stable_id, display_name: $("an-name").value, device_class: $("an-class").value, model: $("an-model").value, notes: $("an-notes").value, is_expected: $("an-expected").checked, ignored: $("an-ignored").checked, tags: splitList($("an-tags").value) });
-      toast("Saved"); closePanels(); refresh();
-    };
-    for (const tile of $("icon-picker").querySelectorAll(".icon-tile")) {
-      tile.onclick = async () => { await post("/api/host/annotate", { stable_id: h.stable_id, icon: tile.dataset.icon }); toast("Icon set"); openHost(id); refresh(); };
-    }
-    const rb = $("rescan-host");
-    if (rb) rb.onclick = async () => {
-      rb.disabled = true; rb.textContent = "Rescanning…";
-      try {
-        const res = await post("/api/host/rescan", { stable_id: h.stable_id });
-        toast(`Rescanned ${res.probed} address(es)`); openHost(id); refresh();
-      } catch (e) { toast(e.message); rb.disabled = false; rb.textContent = "↻ Rescan host"; }
-    };
-    const fb = $("forget-host");
-    if (fb) fb.onclick = () => forgetDevice(h.stable_id, h.display_name);
-    for (const b of $("detail-body").querySelectorAll(".art-del")) {
-      b.onclick = async (e) => {
-        e.stopPropagation();
-        const k = b.dataset.kind;
-        if (!confirm(`Delete this ${k}?\n\nThis removes its stored observations. If it's still live on the network it will be re-observed on the next scan.`)) return;
-        const body = { stable_id: h.stable_id, kind: k };
-        if (k === "observation") body.id = +b.dataset.id;
-        else if (k === "address") body.ip = b.dataset.ip;
-        else if (k === "interface") body.mac = b.dataset.mac;
-        else if (k === "service") { body.ip = b.dataset.ip; body.proto = b.dataset.proto; body.port = +b.dataset.port; }
-        await mutate(async () => {
-          try {
-            const r = await post("/api/host/delete-artifact", body);
-            toast(`Removed ${r.observations_removed} record(s)`);
-            openHost(id); refresh();
-          } catch (err) { toast(err.message); }
-        });
-      };
-    }
-    const mb = $("merge-btn");
-    if (mb) mb.onclick = async () => {
-      const sec = $("merge-target").value;
-      if (!sec) return;
-      if (!confirm(`Merge that device into “${h.display_name || h.stable_id}”? They'll be treated as one device.`)) return;
-      await mutate(async () => {
-        try { await post("/api/host/merge", { primary: h.stable_id, secondary: sec }); toast("Merged"); openHost(id); refresh(); }
-        catch (err) { toast(err.message); }
-      });
-    };
-    for (const b of $("detail-body").querySelectorAll(".unmerge")) {
-      b.onclick = async () => {
-        try { await post("/api/host/unmerge", { secondary: b.dataset.sec }); toast("Split"); openHost(id); refresh(); }
-        catch (err) { toast(err.message); }
-      };
-    }
-  }
+  catch { toast("That device is no longer here. It may have been forgotten or merged."); return; }
+  const canEdit = me.can_edit;
+  const body = $("detail-body");
+  body.className = "ledger";
+  body.innerHTML = LEDGER.render(d, {
+    mode: "full", titleId: "ledger-title", canEdit,
+    extra: ledgerExclusions(d.host, canEdit),
+    actions: canEdit ? ledgerActions(d) : "",
+    conflictActions: canEdit ? settleConflict : null,
+  }) + await ledgerMore(d);
+  $("detail").setAttribute("aria-labelledby", "ledger-title");
+  wireLedger(body, d, id);
   openPanel("detail");
 }
 
@@ -2159,7 +2300,7 @@ function renderFloor(quiet) {
     if (back) back.focus({ preventScroll: true });
   }
   renderLegend();
-  renderSelection();
+  renderSelection(quiet);
 }
 
 function renderBedIndex() {
@@ -2400,13 +2541,15 @@ function renderListRows() {
 }
 
 // ── the selection ──
-function selectionNotes(e) {
+// inLedger leaves out the disagreement notes, which the ledger states in full.
+function selectionNotes(e, inLedger) {
   const notes = [];
   if (MOS.inUse(e) && (e.flags || []).includes("hidden") && !e.family) {
     notes.push(`<p class="note">A hidden exclusion covers the device at this address, so Tessera does not show it here. The address stays in use so it is not offered again.</p>`);
     return notes;
   }
   const f = new Set(e.flags || []);
+  if (inLedger) { f.delete("identity-conflict"); f.delete("conflict"); }
   if (f.has("identity-conflict")) notes.push(`<p class="finding"><b>Sources disagree about what it is</b>Two sources give different answers about its kind, model, vendor or operating system. Open it to see both.</p>`);
   else if (f.has("conflict")) notes.push(`<p class="note">Sources disagree about a detail of this device, such as its name. Open it to see both answers.</p>`);
   if (f.has("decoy")) notes.push(`<p class="note">A decoy: nothing legitimate connects to it, so Tessera never probes it.</p>`);
@@ -2417,20 +2560,36 @@ function selectionNotes(e) {
   return notes;
 }
 
-function renderSelection() {
+// renderSelection fills the floor's right column. For a device it is the
+// device's ledger (design §5, §6): the address summary shows at once, and the
+// claims replace it when the host read arrives. A quiet redraw (the 15-second
+// poll) leaves the column alone while focus is inside it.
+let selLedgerReq = 0;
+function renderSelection(quiet) {
   const el = $("selection");
   el.classList.remove("hidden");
   const e = net.map && net.map.entries.find((x) => x.ip === net.selected);
+  if (quiet && e && el.contains(document.activeElement)) return;
+  selLedgerReq++;
   if (!e) {
+    delete el.dataset.ledger;
+    el.classList.remove("ledger");
     el.innerHTML = `<h2 id="sel-title" class="sr-only">Selected address</h2><p class="note">Choose a tile to see what is at that address. In the mosaic, arrow keys move across the bed and Enter or Space chooses a tile.</p>`;
     return;
   }
+  const hasLedger = MOS.inUse(e) && e.family && e.stable_id;
+  if (hasLedger && quiet && el.dataset.ledger === e.stable_id + " " + e.ip) {
+    showSelectionLedger(e, true);
+    return;
+  }
+  delete el.dataset.ledger;
+  el.classList.remove("ledger");
   const inUse = MOS.inUse(e);
   const title = !inUse ? (e.state === "free" ? "Free address" : MOS.STATE_LABEL[e.state].replace(/^./, (c) => c.toUpperCase()))
     : !e.family ? "Hidden device"
     : e.name || (e.family === "unknown" ? "Not yet identified" : "Unnamed device");
   const what = inUse && e.family
-    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span>${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class && e.device_class.toLowerCase() !== MOS.FAMILY_LABEL[e.family].toLowerCase() ? ", " + esc(e.device_class) : ""}</p>`
+    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span><span class="what-text">${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class && e.device_class.toLowerCase() !== MOS.FAMILY_LABEL[e.family].toLowerCase() ? ", " + esc(e.device_class) : ""}</span></p>`
     : "";
   const row = (k, v) => (v ? `<tr><th scope="row">${k}</th><td><span class="val">${esc(v)}</span></td></tr>` : "");
   const claims = inUse && e.family
@@ -2440,6 +2599,29 @@ function renderSelection() {
   const open = e.stable_id ? `<div class="actions"><button type="button" class="button primary" id="sel-open">Open device</button></div>` : "";
   el.innerHTML = `<p class="addr">${esc(e.ip)}</p><h2 id="sel-title">${esc(title)}</h2>${what}${notes}${claims}${open}`;
   if ($("sel-open")) $("sel-open").onclick = () => openHost(e.stable_id);
+  if (hasLedger) showSelectionLedger(e, false);
+}
+
+// showSelectionLedger swaps the address summary for the device's claims. A
+// later selection wins over an earlier answer still in flight; if the read
+// fails, the summary stays.
+async function showSelectionLedger(e, quiet) {
+  const req = selLedgerReq;
+  let d;
+  try { d = await getJSON("/api/host?id=" + encodeURIComponent(e.stable_id)); } catch { return; }
+  const el = $("selection");
+  if (req !== selLedgerReq || net.selected !== e.ip) return;
+  if (quiet && el.contains(document.activeElement)) return;
+  const hadFocus = el.contains(document.activeElement) ? document.activeElement.id : "";
+  el.innerHTML = LEDGER.render(d, {
+    mode: "aside", titleId: "sel-title", canEdit: me.can_edit, address: e.ip,
+    extra: selectionNotes(e, true).join(""),
+    footer: `<div class="actions"><button type="button" class="button primary" id="sel-open">Open the full ledger</button></div>`,
+  });
+  el.dataset.ledger = e.stable_id + " " + e.ip;
+  el.classList.add("ledger");
+  $("sel-open").onclick = () => openHost(e.stable_id);
+  if (hadFocus && document.getElementById(hadFocus)) document.getElementById(hadFocus).focus();
 }
 
 // ── panels / chrome ──────────────────────────────────────────────────────────
@@ -2460,6 +2642,9 @@ function openPanel(id) {
 function closePanels() {
   const wasOpen = panelOpen();
   $("detail").classList.add("hidden"); $("overlay").classList.add("hidden");
+  // The ledger names the dialog by its title; other panels use the default.
+  $("detail").removeAttribute("aria-labelledby");
+  $("detail-body").className = "";
   if (!wasOpen || !panelOpener) return;
   const o = panelOpener; panelOpener = null;
   FOCUS.restore(o, (id) => document.getElementById(id), null);
@@ -2474,7 +2659,18 @@ $("detail").addEventListener("keydown", (e) => {
   if (e.shiftKey && (document.activeElement === first || !$("detail").contains(document.activeElement))) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
-function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+// toast shows a short result and announces it through #page-live, a live
+// region that is always on the page (a node inserted with its text already in
+// it is not reliably read). With the device dialog open, its own region
+// (#ledger-live) speaks instead, since a modal hides the rest of the page.
+function toast(msg) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; t.setAttribute("aria-hidden", "true");
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+  if (panelOpen()) return;
+  const live = $("page-live");
+  live.textContent = "";
+  setTimeout(() => { live.textContent = msg; }, 50);
+}
 
 $("detail-close").onclick = closePanels;
 $("overlay").onclick = closePanels;

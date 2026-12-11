@@ -123,7 +123,6 @@ func cmdFixture(args []string) error {
 			}
 			r.KnowOthers(names...)
 		}
-		r.Vocabulary(fixture.SnapshotVocabulary(snap)...)
 		r.Redact(f)
 	}
 

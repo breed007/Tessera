@@ -86,12 +86,10 @@ type Redactor struct {
 
 	// known is names registered through Know, and others through
 	// KnowOthers, in the order given. otherKeys is the hosts keys only a
-	// neighbor's name added; extraVocab is words added through Vocabulary.
-	known      []string
-	others     []string
-	otherKeys  map[string]bool
-	extraVocab map[string]bool
-	ownVocab   map[string]bool // words of this fixture's own answers (ownVocabAttrs)
+	// neighbor's name added.
+	known     []string
+	others    []string
+	otherKeys map[string]bool
 }
 
 type scrubRule struct {
@@ -108,7 +106,7 @@ func NewRedactor() *Redactor {
 		v6nets: map[string]int{}, v6next: map[string]int{},
 		issuedIPs: map[string]bool{},
 		deviceIDs: map[string]string{},
-		otherKeys: map[string]bool{}, extraVocab: map[string]bool{}, ownVocab: map[string]bool{},
+		otherKeys: map[string]bool{},
 	}
 }
 
@@ -165,16 +163,6 @@ func (r *Redactor) Redact(f *Fixture) {
 	for _, n := range r.known {
 		r.host(n)
 	}
-	for _, o := range f.Observations {
-		attr := observation.Attribute(o.Attribute)
-		if classificationAttrs[attr] {
-			r.Vocabulary(o.Value)
-		}
-		if ownVocabAttrs[attr] {
-			addWords(r.ownVocab, o.Value)
-		}
-	}
-	r.scrubStale = true
 	for _, n := range r.others {
 		r.other(n)
 	}
@@ -271,50 +259,14 @@ func (r *Redactor) Know(names ...string) {
 // KnowOthers adds other devices' hostnames and display names, which a banner
 // on this device can quote. They are numbered after the fixture's own names.
 //
-// A neighbor's name is weaker than the device's own in two ways. A name that
-// is also a vocabulary word (a protocol, an OS, a vendor, a word in any
-// class, OS, model or vendor value Tessera has seen) is replaced in free text
-// only as a hostname with a domain after it, the way device-class words
-// already are: a neighbor called "linux" or "synology" must not turn every
-// "Linux" into host-3, while "linux.home" in a banner is still its name. And
-// neighbors' names are never applied to answers (expected values, the
-// description and note), which are written by a person or by Tessera.
+// Neighbors' names are never applied to answers (expected values, the
+// description and note), which are written by a person or by Tessera. Like
+// any name, one made only of vocabulary words (see rebuildScrub) is replaced
+// in free text only as a hostname with a domain after it: a neighbor called
+// "linux" must not turn every "Linux" into host-3, while "linux.home" in a
+// banner is still its name.
 func (r *Redactor) KnowOthers(names ...string) {
 	r.others = appendNames(r.others, names)
-}
-
-// Vocabulary adds words that are evidence, not names: the classification
-// values (OS, model, vendor, class, firmware) of the whole install. The
-// fixture's own classification values are added automatically.
-func (r *Redactor) Vocabulary(values ...string) {
-	for _, v := range values {
-		addWords(r.extraVocab, v)
-	}
-	r.scrubStale = true
-}
-
-// addWords adds a value, lower-cased, and each word in it to set.
-func addWords(set map[string]bool, v string) {
-	lv := strings.ToLower(strings.TrimSpace(v))
-	if lv == "" {
-		return
-	}
-	set[lv] = true
-	for _, w := range strings.FieldsFunc(lv, func(c rune) bool { return !isWordRune(c) }) {
-		set[w] = true
-	}
-}
-
-// ownVocabAttrs are the answers whose words make even this device's own name
-// a vocabulary word: a device named exactly what its OS, class or vendor is
-// called carries nothing in that name beyond the answer. A model is left
-// out, since a model string can carry its owner's name.
-var ownVocabAttrs = map[observation.Attribute]bool{
-	observation.AttrOSGuess:     true,
-	observation.AttrOSVersion:   true,
-	observation.AttrDeviceClass: true,
-	observation.AttrOUIVendor:   true,
-	observation.AttrDHCPVendor:  true,
 }
 
 func appendNames(dst, names []string) []string {
@@ -346,21 +298,12 @@ func (r *Redactor) other(n string) {
 	}
 }
 
-// classificationAttrs carry answers, whose words are evidence (Vocabulary).
-var classificationAttrs = map[observation.Attribute]bool{
-	observation.AttrOSGuess:     true,
-	observation.AttrOSVersion:   true,
-	observation.AttrModel:       true,
-	observation.AttrDeviceClass: true,
-	observation.AttrOUIVendor:   true,
-	observation.AttrFirmware:    true,
-	observation.AttrDHCPVendor:  true,
-}
-
 // commonWords are words a banner or an answer uses as evidence that a
 // network may also use as a device's name: protocols and services, operating
-// systems, common server software, and this product's own name. A
-// neighbor's name equal to one is a vocabulary word (KnowOthers).
+// systems, common server software, common vendor and product names, and this
+// product's own name. A name made only of these is a vocabulary word
+// (rebuildScrub). The list is fixed on purpose: words learned from a
+// network's own values could include the very names being removed.
 var commonWords = func() map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.Fields(`
@@ -368,7 +311,12 @@ var commonWords = func() map[string]bool {
 		dhcp dns ntp telnet rdp vnc ipp lpd mqtt ldap smtp imap pop3 tls ssl
 		linux ubuntu debian windows macos osx ios ipados tvos watchos android chromeos freebsd openbsd netbsd
 		darwin centos fedora rhel alpine arch raspbian openwrt ddwrt routeros proxmox truenas unraid dsm
-		openssh dropbear nginx apache lighttpd samba busybox
+		openssh dropbear nginx apache lighttpd samba busybox docker esxi vmware
+		apple iphone ipad macbook imac mac mini homepod appletv airport google pixel nest chromecast
+		amazon echo kindle roku sonos samsung galaxy sony playstation xbox nintendo
+		synology qnap netgear ubiquiti unifi asus linksys mikrotik cisco epson brother canon lenovo dell
+		intel raspberry raspberrypi espressif tasmota shelly tuya philips hue ikea ecobee wyze reolink
+		hikvision dahua eufy arlo homeassistant plex pihole octoprint
 		tessera`) {
 		out[w] = true
 	}
@@ -904,15 +852,20 @@ func (r *Redactor) rebuildScrub() {
 			continue // placeholder keys are not real tokens to search for
 		}
 		other := r.otherKeys[orig]
-		// Protocol, OS and software words are vocabulary for any name: a
-		// device called "ubuntu" or "debian" carries its installer's
-		// default, which identifies nobody, and "Ubuntu" in its banner and
-		// OS is evidence. The install's own words (extraVocab) apply only to
-		// neighbors' names: a word in some model or vendor string may be a
-		// person's name, and this device's own name is what redaction is for.
-		// A dotted name is a hostname with its domain already, never a word.
+		// A name made only of fixed vocabulary words (device classes,
+		// protocols, operating systems, common vendors and products) is
+		// evidence wherever it is not written as a hostname with a domain:
+		// a device called "ubuntu" carries its installer's default, which
+		// identifies nobody, and "Ubuntu" in a banner is evidence.
+		//
+		// Only fixed lists count. Words taken from the network's own values
+		// never make a name vocabulary: an OS string that quotes the
+		// device's hostname ("Linux zebhost 5.10.0"), or a typed model
+		// ("Brian's iPhone"), would otherwise vouch for the very name it
+		// contains. A dotted name already has its domain, so it is never a
+		// word.
 		vocab := vocabulary[orig] || !strings.Contains(orig, ".") && allWords(orig, func(w string) bool {
-			return vocabulary[w] || commonWords[w] || r.ownVocab[w] || (other && r.extraVocab[w])
+			return vocabulary[w] || commonWords[w]
 		})
 		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocab, other: other})
 	}

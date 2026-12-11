@@ -277,24 +277,29 @@ func TestDefaultHostnameDoesNotRewriteItsOS(t *testing.T) {
 		t.Errorf("operator's OS = %q", e)
 	}
 
-	// The same holds for a name that is a word of the device's own OS
-	// answer, even one no list anticipates; a word only a model carries is
-	// still a name.
+	// The same holds for a vendor name in the fixed lists.
+	in = overRedactionInput(nil)
+	in.Observations[1].Value = "synology"
+	rep = NewReport(in)
+	kept := false
+	for _, o := range rep.Fixture.Observations {
+		if o.Attribute == "model" && o.Value == "Synology DS920+" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Error("a hostname that is a listed vendor rewrote the model")
+	}
+
+	// A word no list anticipates is a name, even when the device's own OS
+	// answer carries it: the evidence must not vouch for the name it quotes.
 	in = overRedactionInput(nil)
 	in.Observations[4].Value = "Quartzline OS 3"
 	in.Observations[1].Value = "quartzline"
 	in.Corrections[2].Operator = "Quartzline OS 4"
 	rep = NewReport(in)
-	if e := rep.Fixture.Expect.Hosts[0]["os_guess"]; e != "Quartzline OS 4" {
-		t.Errorf("operator's OS = %q, want it kept", e)
-	}
-	in = overRedactionInput(nil)
-	in.Observations[1].Value = "synology"
-	rep = NewReport(in)
-	for _, o := range rep.Fixture.Observations {
-		if o.Attribute == "model" && o.Value == "Synology DS920+" {
-			t.Errorf("a hostname that only a model uses was kept in the model: %q", o.Value)
-		}
+	if b := string(mustJSON(t, rep)); strings.Contains(strings.ToLower(b), "quartzline") {
+		t.Errorf("a hostname quoted by its own OS answer leaks: %s", b)
 	}
 }
 

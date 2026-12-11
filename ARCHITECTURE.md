@@ -590,16 +590,17 @@ rule. `GET /api/v1/corrections/report?id=…` builds a report for one host
 a fixture whose expect block holds the operator's values, and issue text built
 only from values the fixture's redactor has already rewritten. The redactor is
 also given every hostname and display name the install knows, since a banner
-can quote a neighbor. A neighbor's name that is also a vocabulary word (a
-protocol, an OS, a word in any class, OS, model or vendor value on the
-install, or "tessera") is replaced only where it is written as a hostname with
-a domain, and neighbors' names are never applied to answers: the expected
-values, the description and the note. The device's own name gets the same
-treatment only when every word in it is a protocol, OS or class word, or a
-word of its own OS, class or vendor answer ("ubuntu", "debian-server"); such a
-name identifies nobody. Any other own name is replaced wherever it appears. The redactor registers every name before
-it rewrites any text, in
-a fixed order, so a report is byte-for-byte the same each time. A hostname
+can quote a neighbor. Neighbors' names are never applied to answers: the
+expected values, the description and the note. A name, the device's own or a
+neighbor's, whose every word is on a fixed list (device classes, protocols,
+operating systems, common vendors and products, "tessera") is replaced only
+where it is written as a hostname with a domain; "ubuntu" or "debian-server"
+identifies nobody, and "Ubuntu" in a banner is evidence. Any other name is
+replaced wherever it appears. Only the fixed lists count: words taken from the
+network's own values never vouch for a name, because those values can quote
+the name itself (an SNMP description that contains the hostname, a model typed
+as "Brennick's iPhone"). The redactor registers every name before it rewrites
+any text, in a fixed order, so a report is byte-for-byte the same each time. A hostname
 correction is shown but not asserted, because the operator's name is not in the
 evidence and no replay could produce its replacement. The fixture carries the
 host's merge links, and offsets keep their sub-second part so a replay breaks

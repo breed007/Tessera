@@ -2,7 +2,9 @@ package fixture
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/breed007/Tessera/internal/observation"
 )
@@ -47,39 +49,71 @@ type Report struct {
 	Issue       string       `json:"issue"`
 }
 
-// NewReport builds a correction report for one host from its slice of the log.
-// stableID is the host's stable id, obs every observation keyed to the host,
-// corrections its disagreements in the original (unredacted) values, and
-// version the running build, quoted in the issue.
-func NewReport(stableID string, obs []observation.Observation, corrections []Correction, version string) Report {
-	evidence := make([]observation.Observation, 0, len(obs))
-	for _, o := range obs {
+// ReportInput is everything a report is built from, in original
+// (unredacted) values.
+type ReportInput struct {
+	StableID     string                    // the host's stable id
+	Observations []observation.Observation // every observation keyed to the host
+	Merges       []Merge                   // merge links that fold other keys into the host
+	Corrections  []Correction              // the host's disagreements
+	// Known is every other hostname and display name the install knows. A
+	// banner on this device can quote a neighbor's name, which the fixture's
+	// own evidence never registers.
+	Known   []string
+	Version string // the running build, quoted in the issue
+}
+
+// NewReport builds a correction report for one host. The same input always
+// gives the same bytes.
+//
+// A hostname correction is not asserted in the expect block. The operator's
+// hostname is not in the evidence, so redaction gives it a name of its own
+// that no replay can produce; asserting it would make the fixture fail for a
+// reason no fix can address. The issue text still shows it.
+func NewReport(in ReportInput) Report {
+	evidence := make([]observation.Observation, 0, len(in.Observations))
+	var ownNames []string
+	for _, o := range in.Observations {
 		if o.Source != observation.SourceManual {
 			evidence = append(evidence, o)
+			continue
+		}
+		// What the operator called the device is removed from free text
+		// wherever it appears, like any hostname.
+		if o.Attribute == observation.AttrDisplayName || o.Attribute == observation.AttrHostname {
+			ownNames = append(ownNames, o.Value)
 		}
 	}
 	f := FromObservations("correction", evidence)
 	f.Description = "Correction report: the operator overrode what Tessera concluded about this device."
-	want := map[string]string{"stable_id": stableID}
-	for _, c := range corrections {
+	f.Merges = append([]Merge(nil), in.Merges...)
+	want := map[string]string{"stable_id": in.StableID}
+	for _, c := range in.Corrections {
+		if c.Attribute == string(observation.AttrHostname) {
+			ownNames = append(ownNames, c.Operator)
+			continue
+		}
 		want[c.Attribute] = c.Operator
 	}
 	f.Expect = Expect{Hosts: []map[string]string{want}}
 
 	r := NewRedactor()
+	r.Know(ownNames...)
+	r.Know(sortedUnique(in.Known)...)
 	r.Redact(f)
 
 	// The operator's values are read back from the redacted expectation;
 	// Tessera's go through the same redactor, so a hostname both sides
 	// mention is renamed the same way in each.
 	got := f.Expect.Hosts[0]
-	redacted := make([]Correction, 0, len(corrections))
-	for _, c := range corrections {
+	redacted := make([]Correction, 0, len(in.Corrections))
+	for _, c := range in.Corrections {
 		rc := c
-		rc.Operator = got[c.Attribute]
 		if c.Attribute == string(observation.AttrHostname) {
+			rc.Operator = r.host(c.Operator)
 			rc.Tessera = r.host(c.Tessera)
 		} else {
+			rc.Operator = got[c.Attribute]
 			rc.Tessera = r.scrubText(c.Tessera)
 		}
 		rc.Rules = append([]string(nil), c.Rules...)
@@ -92,8 +126,21 @@ func NewReport(stableID string, obs []observation.Observation, corrections []Cor
 		Name:        f.Name,
 		Fixture:     f,
 		Corrections: redacted,
-		Issue:       issueText(f.Name, redacted, version),
+		Issue:       issueText(f.Name, redacted, in.Version),
 	}
+}
+
+func sortedUnique(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	n := 0
+	for i, s := range out {
+		if i == 0 || s != out[n-1] {
+			out[n] = s
+			n++
+		}
+	}
+	return out[:n]
 }
 
 // reportName names the fixture after the operator's answer, which says what
@@ -123,17 +170,29 @@ func slug(v string) string {
 			b.WriteByte('-')
 			dash = true
 		}
+		if b.Len() >= maxSlug {
+			break
+		}
 	}
 	return strings.TrimRight(b.String(), "-")
 }
 
+// maxSlug caps the fixture name taken from a hand-typed value.
+const maxSlug = 40
+
 // reportNote records the disagreement inside the fixture, so it still makes
 // sense to a reader who never sees the issue.
 func reportNote(cs []Correction) string {
-	lines := make([]string, 0, len(cs)+1)
+	lines := make([]string, 0, len(cs)+2)
 	lines = append(lines, "The expect block holds the operator's values. Tessera concluded otherwise:")
+	hostname := false
 	for _, c := range cs {
-		lines = append(lines, fmt.Sprintf("%s: Tessera %q (%s); operator %q", c.Attribute, c.Tessera, verdictBasis(c), c.Operator))
+		lines = append(lines, fmt.Sprintf("%s: Tessera %q (%s); operator %q",
+			c.Attribute, clean(c.Tessera), verdictBasis(c), clean(c.Operator)))
+		hostname = hostname || c.Attribute == string(observation.AttrHostname)
+	}
+	if hostname {
+		lines = append(lines, "The hostname is not asserted: redaction renames it, and the operator's name is not in the evidence.")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -166,16 +225,18 @@ func issueText(name string, cs []Correction, version string) string {
 	fmt.Fprintf(&b, "Tessera version: %s\n\n", cell(version))
 	b.WriteString("| Field | Tessera concluded | How | Operator set |\n")
 	b.WriteString("|---|---|---|---|\n")
+	hostname := false
 	for _, c := range cs {
 		label := attrLabels[c.Attribute]
 		if label == "" {
-			label = c.Attribute
+			label = cell(c.Attribute)
 		}
-		op := c.Operator
-		if op == "" {
-			op = "(cleared)"
+		op := "(cleared)"
+		if c.Operator != "" {
+			op = cell(c.Operator)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", label, cell(c.Tessera), cell(verdictBasis(c)), cell(op))
+		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", label, cell(c.Tessera), cell(verdictBasis(c)), op)
+		hostname = hostname || c.Attribute == string(observation.AttrHostname)
 	}
 	b.WriteString("\n### What the device is\n\n")
 	b.WriteString("<!-- Make and model, and anything that would let Tessera tell. -->\n\n")
@@ -187,16 +248,61 @@ func issueText(name string, cs []Correction, version string) string {
 		"To replay it, copy it into `internal/reconcile/testdata/fixtures/` and run " +
 		"`go test ./internal/reconcile -run TestIdentificationCorpus`. A verdict that rested on a hostname " +
 		"may not reproduce, because redaction renames hostnames.\n")
+	if hostname {
+		b.WriteString("\nThe hostname correction is not in the expect block: redaction renames hostnames, " +
+			"and the operator's name is not in the evidence, so no replay could produce it.\n")
+	}
 	return b.String()
 }
 
-// cell makes a value safe inside a Markdown table cell.
+// maxCell caps a value quoted in the issue text, in characters.
+const maxCell = 200
+
+// clean removes what must not reach a reader as typed: control characters,
+// and format characters such as the bidirectional overrides that make text
+// display in an order other than the one it is stored in. Runs of space
+// collapse to one, and the result is capped at maxCell characters.
+func clean(v string) string {
+	var b strings.Builder
+	n := 0
+	space := false
+	for _, r := range v {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			if r == '\n' || r == '\r' || r == '\t' {
+				space = b.Len() > 0
+			}
+			continue
+		}
+		if unicode.IsSpace(r) {
+			space = b.Len() > 0
+			continue
+		}
+		if n >= maxCell {
+			b.WriteString("…")
+			break
+		}
+		if space {
+			b.WriteByte(' ')
+			n++
+			space = false
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return b.String()
+}
+
+// cell makes a value safe inside a Markdown table cell of an issue. It is
+// cleaned, then set as inline code, where Markdown renders no HTML, links
+// no @mention and starts no list or heading. A backtick would end the code
+// span, so it becomes an apostrophe; a pipe would end the cell, so it is
+// escaped, which tables honor inside code.
 func cell(v string) string {
-	v = strings.ReplaceAll(v, "\r", " ")
-	v = strings.ReplaceAll(v, "\n", " ")
-	v = strings.ReplaceAll(v, "|", `\|`)
+	v = clean(v)
 	if v == "" {
 		return "(none)"
 	}
-	return v
+	v = strings.ReplaceAll(v, "`", "'")
+	v = strings.ReplaceAll(v, "|", `\|`)
+	return "`" + v + "`"
 }

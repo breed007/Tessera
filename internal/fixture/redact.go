@@ -83,6 +83,9 @@ type Redactor struct {
 	// after any new hostname is registered rather than re-sorted on every call.
 	scrub      []scrubRule
 	scrubStale bool
+
+	// known is names registered through Know, in the order given.
+	known []string
 }
 
 type scrubRule struct {
@@ -133,6 +136,26 @@ func (r *Redactor) Redact(f *Fixture) {
 			}
 		}
 	}
+	// The expectation and merges name hosts too. A hostname that appears
+	// only there (one an operator typed) must be known before any free text
+	// is rewritten, or text quoting it passes through.
+	for _, h := range f.Expect.Hosts {
+		if v := h["stable_id"]; v != "" {
+			r.stableID(v)
+		}
+		if v := h["hostname"]; v != "" {
+			r.host(v)
+		}
+	}
+	for _, m := range f.Merges {
+		r.stableID(m.Secondary)
+		r.stableID(m.Primary)
+	}
+	// Then every other name the caller knows of: neighbors' hostnames and
+	// display names, which a banner on this device can quote.
+	for _, n := range r.known {
+		r.host(n)
+	}
 
 	// Pass 1b — register every address that free text quotes anywhere in the
 	// fixture, before anything is rewritten. The version-word exemption in
@@ -149,9 +172,12 @@ func (r *Redactor) Redact(f *Fixture) {
 	}
 	r.scrubText(f.Description)
 	r.scrubText(f.Note)
+	// Map keys are walked in sorted order here and below: replacements are
+	// numbered as they are issued, so map order would renumber them run to
+	// run.
 	for _, h := range f.Expect.Hosts {
-		for _, v := range h {
-			r.scrubText(v)
+		for _, k := range sortedKeys(h) {
+			r.scrubText(h[k])
 		}
 	}
 
@@ -174,9 +200,13 @@ func (r *Redactor) Redact(f *Fixture) {
 	f.Note = r.scrubText(f.Note)
 
 	// Expectations name the same subjects and values, so they move with them.
+	for i, m := range f.Merges {
+		f.Merges[i] = Merge{Secondary: r.stableID(m.Secondary), Primary: r.stableID(m.Primary)}
+	}
 	for i, h := range f.Expect.Hosts {
 		nh := make(map[string]string, len(h))
-		for k, v := range h {
+		for _, k := range sortedKeys(h) {
+			v := h[k]
 			switch k {
 			case "stable_id":
 				nh[k] = r.stableID(v)
@@ -192,6 +222,32 @@ func (r *Redactor) Redact(f *Fixture) {
 	}
 
 	f.Redacted = true
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Know adds names the fixture's own evidence may not contain but its free
+// text can quote: other devices' hostnames and display names, and a hostname
+// an operator typed. Each is replaced wherever it appears, like a hostname
+// the fixture registers itself; the fixture's own names are numbered first.
+// A name shorter than three characters, or a number, is skipped: as a
+// neighbor's name it identifies little and would rewrite ordinary words and
+// figures in every banner.
+func (r *Redactor) Know(names ...string) {
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if utf8.RuneCountInString(n) < 3 || isNumeric(n) {
+			continue
+		}
+		r.known = append(r.known, n)
+	}
 }
 
 func (r *Redactor) subject(t observation.SubjectType, s string) string {

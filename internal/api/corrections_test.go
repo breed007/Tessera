@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/fixture"
 	"github.com/breed007/Tessera/internal/observation"
 )
@@ -91,6 +92,39 @@ func TestCorrectionsHideHiddenHostsFromViewers(t *testing.T) {
 	}
 	if code, _ := h.do(h.operator, "GET", "/api/v1/corrections/report?id="+hiddenID, nil); code != http.StatusOK {
 		t.Errorf("operator report on a hidden host → %d, want 200", code)
+	}
+}
+
+// A banner on one device quoting another's hostname is redacted in the
+// first device's report: the endpoint hands the redactor every name it knows.
+func TestCorrectionReportRemovesNeighborNames(t *testing.T) {
+	h := newExclusionHarness(t)
+	sink := observation.NewSink("seed", h.st)
+	at := observation.At(time.Now().Add(-2 * time.Minute))
+	if _, err := sink.Record(context.Background(), observation.SourcePassiveDHCP, observation.SubjectMAC, exMACb,
+		observation.AttrHostname, "quillon-nas", 80, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sink.Record(context.Background(), observation.SourceActiveTCP, observation.SubjectIPv4, exIPa,
+		observation.AttrServiceBanner, "tcp/22|backup target quillon-nas", 75, at); err != nil {
+		t.Fatal(err)
+	}
+	overrideBoth(t, h)
+	code, out := h.do(h.viewer, "GET", "/api/v1/corrections/report?id=mac:"+exMACa, nil)
+	if code != http.StatusOK || !strings.Contains(out, "backup target host-") || strings.Contains(out, "quillon") {
+		t.Errorf("report → %d, want the neighbor's name redacted: %s", code, out)
+	}
+}
+
+func TestMergesForFollowsChains(t *testing.T) {
+	host := entity.Host{StableID: "mac:00:00:5e:00:53:01"}
+	got := mergesFor(host, []string{"00:00:5e:00:53:01", "192.0.2.10"}, []entity.HostMerge{
+		{Secondary: "ip:192.0.2.30", Primary: "ip:192.0.2.20"}, // chained through the next one
+		{Secondary: "ip:192.0.2.20", Primary: "ip:192.0.2.10"},
+		{Secondary: "ip:192.0.2.40", Primary: "mac:00:00:5e:00:53:02"}, // another host's
+	})
+	if len(got) != 2 || got[0].Secondary != "ip:192.0.2.20" || got[1].Secondary != "ip:192.0.2.30" {
+		t.Errorf("merges = %+v, want the two that fold into the host", got)
 	}
 }
 

@@ -577,7 +577,10 @@ rewritten from the log on every rebuild and survives one without being stored
 anywhere else. It is recomputed with the running build's rules, so a rule fixed
 since the override stops counting against itself. A row exists only while the
 two disagree (case-insensitively for the free-text fields); an operator who
-filled a gap has corrected nothing. A display name is not tracked: it labels a
+filled a gap has corrected nothing. Nor has a source that reported the
+operator's value within one point of the value that beat it: one mDNS sweep can
+carry a device's old and new answer at equal confidence, and without this rule
+the row would appear and vanish with the sub-second order of each sweep. A display name is not tracked: it labels a
 device and says nothing about how it was identified.
 
 `GET /api/v1/corrections` lists the hosts and ranks rules by how often they
@@ -585,7 +588,15 @@ are overridden; a collector's own verdict is ranked under its source with no
 rule. `GET /api/v1/corrections/report?id=…` builds a report for one host
 (`internal/fixture/report.go`): its observations without the manual ones, as
 a fixture whose expect block holds the operator's values, and issue text built
-only from values the fixture's redactor has already rewritten. Both are
+only from values the fixture's redactor has already rewritten. The redactor is
+also given every hostname and display name the install knows, since a banner
+can quote a neighbor, and registers every name before it rewrites any text, in
+a fixed order, so a report is byte-for-byte the same each time. A hostname
+correction is shown but not asserted, because the operator's name is not in the
+evidence and no replay could produce its replacement. The fixture carries the
+host's merge links, and offsets keep their sub-second part so a replay breaks
+ties as the live install did. Values in the issue text are set as inline code,
+with control and bidirectional characters removed. Both are
 returned to the caller; nothing is sent anywhere. Hidden devices are never
 shown to a viewer on either endpoint.
 

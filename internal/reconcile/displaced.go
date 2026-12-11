@@ -62,6 +62,9 @@ func (e *engine) displaced(h *hostAcc, hostID int64, res inferResult) []entity.D
 				conf *= e.randomizedFactor(h)
 			}
 			d.Confidence = clampConf(conf)
+			if splitVerdict(discovered, alt, attr, d.Manual) {
+				continue
+			}
 		} else {
 			switch attr {
 			case observation.AttrDeviceClass:
@@ -79,6 +82,26 @@ func (e *engine) displaced(h *hostAcc, hostID int64, res inferResult) []entity.D
 		out = append(out, d)
 	}
 	return out
+}
+
+// tieMargin is how much stronger, in effective confidence, the displaced
+// value must be than the same source's support for the operator's value.
+const tieMargin = 1.0
+
+// splitVerdict reports whether the source behind alt also reported the
+// operator's value just as strongly. One mDNS sweep can carry both a
+// device's old and new answer at equal confidence; which one wins then turns
+// on sub-second order, so every sweep would add or remove the disagreement.
+// A source that says both has not contradicted the operator, so nothing is
+// counted as displaced.
+func splitVerdict(r *resolver, alt scored, attr observation.Attribute, manual string) bool {
+	for _, c := range r.cands {
+		if c.obs.Source == alt.obs.Source && c.tier == alt.tier &&
+			sameVerdict(attr, c.obs.Value, manual) && alt.eff-c.eff < tieMargin {
+			return true
+		}
+	}
+	return false
 }
 
 // sameVerdict reports whether Tessera's answer and the operator's say the

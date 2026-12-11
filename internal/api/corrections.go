@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sort"
@@ -157,6 +158,40 @@ func (s *Server) handleCorrections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// mergesFor returns the merge links that fold some key into host: those
+// whose primary is the host or one of its subjects, followed through chains
+// (a key merged into a key that is itself merged into the host).
+func mergesFor(host entity.Host, subjects []string, all []entity.HostMerge) []fixture.Merge {
+	bare := func(k string) string {
+		for _, p := range []string{"mac:", "ip:"} {
+			if v, ok := strings.CutPrefix(k, p); ok {
+				return v
+			}
+		}
+		return k
+	}
+	into := map[string]bool{host.StableID: true, bare(host.StableID): true}
+	for _, s := range subjects {
+		into[s] = true
+	}
+	var out []fixture.Merge
+	taken := map[string]bool{}
+	for grew := true; grew; {
+		grew = false
+		for _, m := range all {
+			if taken[m.Secondary] || !(into[m.Primary] || into[bare(m.Primary)]) {
+				continue
+			}
+			taken[m.Secondary] = true
+			into[m.Secondary], into[bare(m.Secondary)] = true, true
+			out = append(out, fixture.Merge{Secondary: m.Secondary, Primary: m.Primary})
+			grew = true
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Secondary < out[j].Secondary })
+	return out
+}
+
 // handleCorrectionReport serves GET /api/v1/corrections/report?id=…: a
 // redacted fixture of one device's evidence and the issue text describing
 // where Tessera and the operator disagree. download=fixture or download=issue
@@ -195,7 +230,40 @@ func (s *Server) handleCorrectionReport(w http.ResponseWriter, r *http.Request) 
 			Source: d.Source, Confidence: d.Confidence, Rules: d.Rules,
 		})
 	}
-	rep := fixture.NewReport(host.StableID, obs, cs, s.version)
+	merges, err := s.store.ListMerges(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Every name the install knows, hidden devices included: the redactor
+	// removes them, so knowing more only ever removes more.
+	all, err := s.store.LoadEntities(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var known []string
+	for _, h := range all.Hosts {
+		known = append(known, h.DisplayName)
+	}
+	if ns, ok := s.store.(interface {
+		KnownNames(context.Context) ([]string, error)
+	}); ok {
+		names, err := ns.KnownNames(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		known = append(known, names...)
+	}
+	rep := fixture.NewReport(fixture.ReportInput{
+		StableID:     host.StableID,
+		Observations: obs,
+		Merges:       mergesFor(host, snap.SubjectsForHost(host.ID), merges),
+		Corrections:  cs,
+		Known:        known,
+		Version:      s.version,
+	})
 
 	switch r.URL.Query().Get("download") {
 	case "":

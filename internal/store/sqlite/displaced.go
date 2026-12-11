@@ -24,6 +24,27 @@ func insertDisplaced(ctx context.Context, tx *sql.Tx, ds []entity.Displaced) err
 	return nil
 }
 
+// KnownNames returns every distinct hostname and display name the log holds,
+// sorted. A correction report hands them to its redactor (2.0 E7), because a
+// banner on one device can quote another's name.
+func (s *Store) KnownNames(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT value FROM observations
+		WHERE attribute IN ('hostname', 'display_name') AND value != '' ORDER BY value`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: known names: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) loadDisplaced(ctx context.Context) ([]entity.Displaced, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT host_id, stable_id, attribute, manual, manual_at, value, source, confidence, rules
 		FROM displaced_verdicts ORDER BY host_id, attribute`)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/fixture"
@@ -138,7 +139,7 @@ func TestCorrectionReportReplays(t *testing.T) {
 		cs = append(cs, fixture.Correction{Attribute: d.Attribute, Operator: d.Manual, Tessera: d.Value,
 			Source: d.Source, Confidence: d.Confidence, Rules: d.Rules})
 	}
-	rep := fixture.NewReport(h.StableID, obs, cs, "test")
+	rep := fixture.NewReport(fixture.ReportInput{StableID: h.StableID, Observations: obs, Corrections: cs, Version: "test"})
 
 	// Through a file, as a contributor would hand it in.
 	path := t.TempDir() + "/" + rep.Name + ".json"
@@ -166,6 +167,96 @@ func TestCorrectionReportReplays(t *testing.T) {
 		if strings.Contains(blob, bad) {
 			t.Errorf("report leaks %q", bad)
 		}
+	}
+}
+
+// One source reporting both the operator's value and another at the same
+// strength, as an mDNS sweep can, has not contradicted the operator. The
+// verdict is not counted as displaced whichever of the two arrived last,
+// so the row does not come and go from sweep to sweep. A source that has
+// moved on from the operator's value, days later, has contradicted it.
+func TestSplitVerdictDisplacesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		linux, droid  time.Duration // when each value was reported
+		wantDisplaced bool
+	}{
+		{"operator's value last", 100 * time.Millisecond, 200 * time.Millisecond, false},
+		{"other value last", 200 * time.Millisecond, 100 * time.Millisecond, false},
+		{"operator's value days older", 48 * time.Hour, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newStore(t)
+			ctx := context.Background()
+			sink := observation.NewSink("seed", st)
+			rec := func(src observation.Source, v string, at time.Time) {
+				t.Helper()
+				if _, err := sink.Record(ctx, src, observation.SubjectMAC, corrMAC, observation.AttrOSGuess, v, 80, observation.At(at)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec(observation.SourceActiveMDNS, "Linux", testT0.Add(tc.linux))
+			rec(observation.SourceActiveMDNS, "Android", testT0.Add(tc.droid))
+			rec(observation.SourceManual, "Android", testT0)
+			now := testT0.Add(49 * time.Hour)
+			if _, err := New(st, nil, Params{Now: func() time.Time { return now }}).Rebuild(ctx); err != nil {
+				t.Fatal(err)
+			}
+			snap, _ := st.LoadEntities(ctx)
+			if got := len(snap.Displaced) == 1; got != tc.wantDisplaced {
+				t.Errorf("displaced = %+v, want displaced %v", snap.Displaced, tc.wantDisplaced)
+			}
+		})
+	}
+}
+
+// A merged device's report carries the merge, so it replays as the one
+// host the operator corrected rather than as two.
+func TestMergedCorrectionReportReplaysAsOneHost(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	sink := observation.NewSink("seed", st)
+	const loneIP = "192.0.2.72"
+	for _, o := range []struct {
+		sty  observation.SubjectType
+		subj string
+		attr observation.Attribute
+		v    string
+		src  observation.Source
+	}{
+		{observation.SubjectIPv4, loneIP, observation.AttrOpenPort, "tcp/554", observation.SourceActiveTCP},
+		{observation.SubjectMAC, corrMAC, observation.AttrHostname, corrName, observation.SourcePassiveDHCP},
+		{observation.SubjectMAC, corrMAC, observation.AttrDeviceClass, "printer", observation.SourceManual},
+	} {
+		if _, err := sink.Record(ctx, o.src, o.sty, o.subj, o.attr, o.v, 85, observation.At(testT0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetMerge(ctx, entity.HostMerge{Secondary: "ip:" + loneIP, Primary: "mac:" + corrMAC, CreatedAt: testT0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(st, nil, testParams()).Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := st.LoadEntities(ctx)
+	if len(snap.Hosts) != 1 || len(snap.Displaced) != 1 || snap.Displaced[0].Value != "camera" {
+		t.Fatalf("hosts %d, displaced %+v: want one merged host, camera displaced", len(snap.Hosts), snap.Displaced)
+	}
+	h := snap.Hosts[0]
+	obs, err := st.ForSubjects(ctx, append(snap.SubjectsForHost(h.ID), h.StableID, loneIP))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := snap.Displaced[0]
+	rep := fixture.NewReport(fixture.ReportInput{
+		StableID: h.StableID, Observations: obs, Version: "test",
+		Merges:      []fixture.Merge{{Secondary: "ip:" + loneIP, Primary: "mac:" + corrMAC}},
+		Corrections: []fixture.Correction{{Attribute: d.Attribute, Operator: d.Manual, Tessera: d.Value, Source: d.Source, Rules: d.Rules}},
+	})
+	hosts, _ := replayFixture(t, rep.Fixture)
+	got, ok := hosts[rep.Fixture.Expect.Hosts[0]["stable_id"]]
+	if len(hosts) != 1 || !ok || got.DeviceClass != "camera" {
+		t.Errorf("replay = %d hosts (%v), want the one merged host classed camera", len(hosts), hostIDs(hosts))
 	}
 }
 

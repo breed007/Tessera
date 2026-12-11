@@ -46,8 +46,16 @@ func (s *Store) GetExclusion(ctx context.Context, id int64) (entity.Exclusion, e
 // fields in e are ignored except ApprovedAt/ApprovedBy, which a caller sets
 // only when creating an already-approved suggestion: a test, or the decoy
 // heuristic under auto_exclude_suspected_decoys.
+//
+// The change history records the addition in the same transaction (2.0 U4),
+// whoever made it: an operator, the controller sync or the decoy heuristic.
 func (s *Store) AddExclusion(ctx context.Context, e entity.Exclusion) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO exclusions
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.ExecContext(ctx, `INSERT INTO exclusions
 		(target, kind, reach, reason, origin, created_at, created_by, expires_at, approved_at, approved_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.Target, string(e.Kind), string(e.Reach), e.Reason, string(e.Origin), ft(e.CreatedAt), e.CreatedBy,
@@ -55,19 +63,54 @@ func (s *Store) AddExclusion(ctx context.Context, e entity.Exclusion) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if err := appendEvents(ctx, tx, []entity.Event{exclusionEvent(entity.EventExclusionAdded, e)}); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }
 
-// DeleteExclusion removes one exclusion; store.ErrNotFound when absent.
+// DeleteExclusion removes one exclusion; store.ErrNotFound when absent. The
+// change history records the removal in the same transaction.
 func (s *Store) DeleteExclusion(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM exclusions WHERE id = ?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback() //nolint:errcheck
+	e, err := scanExclusion(tx.QueryRowContext(ctx, `SELECT `+exclusionCols+` FROM exclusions WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM exclusions WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := appendEvents(ctx, tx, []entity.Event{exclusionEvent(entity.EventExclusionRemoved, e)}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// exclusionEvent is the change-history row for an exclusion: Target is its
+// target, Old its origin and New its reach, so a reader can leave out the
+// hidden ones without parsing the message.
+func exclusionEvent(kind string, e entity.Exclusion) entity.Event {
+	verb := map[string]string{
+		entity.EventExclusionAdded:    "Exclusion added",
+		entity.EventExclusionRemoved:  "Exclusion removed",
+		entity.EventExclusionApproved: "Suggested exclusion approved",
+	}[kind]
+	msg := verb + ": " + e.Target + " (" + string(e.Reach) + ")"
+	if e.Reason != "" {
+		msg += ", " + e.Reason
+	}
+	return entity.Event{Kind: kind, Target: e.Target, Old: string(e.Origin), New: string(e.Reach), Message: msg}
 }
 
 // ClearExclusionExpiry removes an exclusion's expiry in place, so it stays in
@@ -88,7 +131,12 @@ func (s *Store) ClearExclusionExpiry(ctx context.Context, id int64) error {
 // ApproveExclusion marks a pending suggestion approved. store.ErrNotFound when
 // no pending suggestion has that id.
 func (s *Store) ApproveExclusion(ctx context.Context, id int64, by string, at time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE exclusions SET approved_at = ?, approved_by = ?
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.ExecContext(ctx, `UPDATE exclusions SET approved_at = ?, approved_by = ?
 		WHERE id = ? AND origin = ? AND approved_at = ''`, ft(at), by, id, string(entity.OriginSuggested))
 	if err != nil {
 		return err
@@ -96,7 +144,14 @@ func (s *Store) ApproveExclusion(ctx context.Context, id int64, by string, at ti
 	if n, _ := res.RowsAffected(); n == 0 {
 		return store.ErrNotFound
 	}
-	return nil
+	e, err := scanExclusion(tx.QueryRowContext(ctx, `SELECT `+exclusionCols+` FROM exclusions WHERE id = ?`, id))
+	if err != nil {
+		return err
+	}
+	if err := appendEvents(ctx, tx, []entity.Event{exclusionEvent(entity.EventExclusionApproved, e)}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetExclusionResolved records the addresses an FQDN target resolved to.

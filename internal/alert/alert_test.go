@@ -306,3 +306,57 @@ func TestNoAlertHostNeverAlerts(t *testing.T) {
 		t.Error("the no-alert host's address change is missing from the event history")
 	}
 }
+
+// What a device is, as the history records it (2.0 U4): a change of kind,
+// model, operating system or name is an event with the old and new value,
+// never sent to the webhook. A state saved before these were kept reports
+// nothing on the first run after the upgrade, and a value that goes empty
+// is not a change.
+func TestDeviceChangesReachTheHistoryOnly(t *testing.T) {
+	var hooks int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hooks++ }))
+	defer srv.Close()
+	host := entity.Host{ID: 1, StableID: "mac:00:00:5e:00:53:10", DisplayName: "store-01", DeviceClass: "nas", Model: "ES-410", OSGuess: "Linux"}
+	fs := &fakeStore{kv: map[string]string{}, snap: entity.Snapshot{
+		Hosts:     []entity.Host{host},
+		Addresses: []entity.Address{{IP: "192.0.2.10", HostID: id(1), State: entity.StateActive}},
+	}}
+	// A state from before 2.0 U4: the host is known, its attributes are not.
+	old, _ := json.Marshal(state{Hosts: map[string]hostState{host.StableID: {Online: true, IP: "192.0.2.10"}}})
+	fs.kv[stateKey] = string(old)
+	e := New(fs, Config{Enabled: true, Kind: "webhook", URL: srv.URL, NewDevice: true, Offline: true, Online: true, IPChanged: true}, nil)
+	if err := e.Process(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.events) != 0 {
+		t.Fatalf("upgrade run recorded %+v, want nothing", fs.events)
+	}
+
+	fs.snap.Hosts[0].DeviceClass = "camera"
+	fs.snap.Hosts[0].DisplayName = "Hall camera"
+	fs.snap.Hosts[0].OSVersion = "6.1"
+	fs.snap.Hosts[0].Model = ""
+	if err := e.Process(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][2]string{}
+	for _, ev := range fs.events {
+		got[ev.Kind] = [2]string{ev.Old, ev.New}
+	}
+	want := map[string][2]string{
+		entity.EventKindChanged: {"nas", "camera"},
+		entity.EventNameChanged: {"store-01", "Hall camera"},
+		entity.EventOSChanged:   {"Linux", "Linux 6.1"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("events %+v, want %v", fs.events, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+	if hooks != 0 {
+		t.Errorf("%d webhooks for device changes, want 0", hooks)
+	}
+}

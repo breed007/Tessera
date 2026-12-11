@@ -235,6 +235,14 @@ type Event struct {
 	Message  string    `json:"message"`   // human-readable summary
 	Old      string    `json:"old,omitempty"`
 	New      string    `json:"new,omitempty"`
+	// RecordedAt is when the event was written; At is when the change
+	// happened. They differ for a departure reported late (2.0 U4).
+	RecordedAt time.Time `json:"recorded_at"`
+	// Cause, when set, names why this event was reported together with
+	// others (EventCause*). Target names what the event is about when it is
+	// not a device: an exclusion's target or a collector's name.
+	Cause  string `json:"cause,omitempty"`
+	Target string `json:"target,omitempty"`
 }
 
 // EventFilter selects events for ListEvents. SinceID returns only events with a
@@ -248,6 +256,9 @@ type EventFilter struct {
 	// limit applies, so a page (and the cursor taken from it) holds only
 	// events the reader may see.
 	ExcludeStableIDs []string
+	// HideHiddenExclusions leaves out events about exclusions whose reach is
+	// hidden: they name the device they hide, so a viewer never sees them.
+	HideHiddenExclusions bool
 }
 
 // Snapshot is the full reconciled entity layer at a point in time. The

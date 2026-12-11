@@ -196,6 +196,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/new", s.handleNewDevices)
 	mux.HandleFunc("GET /api/observations", s.handleObservations)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	mux.HandleFunc("GET /api/events/summary", s.handleEventsSummary)
+	mux.HandleFunc("POST /api/events/summary/seen", s.handleChangesSeen)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/coverage", s.handleCoverage)
 	mux.HandleFunc("GET /api/system", s.handleSystem)

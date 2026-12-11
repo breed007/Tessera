@@ -62,6 +62,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -414,6 +415,17 @@ type Tracker struct {
 	watched map[string]bool // configured collectors; empty means all
 	latest  time.Time       // newest reading of the clock, after skew
 	skew    time.Duration   // how far the clock has been set back, absorbed
+	events  func(context.Context, []entity.Event) error
+}
+
+// SetEventLog makes each change of a collector's health an event in the
+// change history (2.0 U4): a collapse, an outage, a partial read beginning,
+// a recovery and an accepted collapse. Replaying stored samples on Load
+// records nothing. Nil records nothing.
+func (t *Tracker) SetEventLog(fn func(context.Context, []entity.Event) error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.events = fn
 }
 
 // clock reads the time, never earlier than the last reading: a clock set back
@@ -587,6 +599,10 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 		save, _ = json.Marshal(s.partial)
 	}
 	frozen := s.frozen
+	logEvents := t.events
+	if event == "partial" && len(before) > 0 {
+		event = "" // already partial: the history has it
+	}
 	t.mu.Unlock()
 	if changed {
 		if len(save) == 0 || string(save) == "null" {
@@ -594,6 +610,12 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 		}
 		if err := t.st.SettingSet(ctx, unreadKey(name), string(save), false); err != nil {
 			t.log.Warn("collector health: unread parts not stored", "collector", name, "err", err)
+		}
+	}
+
+	if ev, ok := healthEvent(name, event, count, frozen, len(unread), cause, now); ok && logEvents != nil {
+		if err := logEvents(ctx, []entity.Event{ev}); err != nil {
+			t.log.Warn("collector health: change not recorded in the history", "collector", name, "err", err)
 		}
 	}
 
@@ -613,6 +635,38 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 		t.log.Warn("collector collapse lasted the full window; the smaller count is now its baseline",
 			"collector", name, "count", count, "window", t.p.Window)
 	}
+}
+
+// healthEvent is the change-history row for a transition of one collector.
+func healthEvent(name, transition string, count int, baseline float64, unread int, cause error, at time.Time) (entity.Event, bool) {
+	ev := entity.Event{At: at, Target: name}
+	switch transition {
+	case StateCollapsed:
+		ev.Kind = entity.EventCollectorCollapsed
+		ev.Old, ev.New = fmtCount(baseline), strconv.Itoa(count)
+		ev.Message = fmt.Sprintf("%s reported %d devices, usually %s. Devices it stopped reporting are not marked offline.", name, count, fmtCount(baseline))
+	case StateUnreachable:
+		ev.Kind = entity.EventCollectorUnreachable
+		ev.Message = fmt.Sprintf("%s could not be read. Devices only it reports are not marked offline.", name)
+		if cause != nil {
+			ev.New = cause.Error()
+		}
+	case "partial":
+		ev.Kind = entity.EventCollectorPartial
+		ev.New = strconv.Itoa(unread)
+		ev.Message = fmt.Sprintf("%s was read only in part. Devices the unread part reported are not marked offline.", name)
+	case "recovered", "reachable":
+		ev.Kind = entity.EventCollectorRecovered
+		ev.New = strconv.Itoa(count)
+		ev.Message = fmt.Sprintf("%s recovered and reported %d devices.", name, count)
+	case "accepted":
+		ev.Kind = entity.EventCollectorAccepted
+		ev.New = strconv.Itoa(count)
+		ev.Message = fmt.Sprintf("%s has reported about %d devices for the whole window, so that is now its usual count. Devices it stopped reporting and that are still gone are reported offline together.", name, count)
+	default:
+		return entity.Event{}, false
+	}
+	return ev, true
 }
 
 func (t *Tracker) counts(name string) bool {

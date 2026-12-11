@@ -28,6 +28,10 @@ header.top .mark { margin: 0; }
 .top-search:hover { color: var(--ink); }
 .top-search span { flex: 1; }
 .top-search kbd { font: inherit; font-size: var(--fs-small); color: var(--ink-2); }
+/* The one sentence of change (design §5): quiet text, each phrase a link. */
+.since { margin: 0; flex: 1 1 240px; font-size: var(--fs-small); color: var(--ink-2); }
+.since a { color: var(--ink); font-weight: var(--w-strong); text-decoration: underline; text-underline-offset: 3px; }
+.since a:hover { text-decoration-thickness: 2px; }
 header.top .userbar { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: var(--fs-small); }
 header.top .userbar .role { color: var(--ink-2); }
 .signout { background: none; border: 0; padding: 2px 4px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -139,6 +143,25 @@ header.top .userbar .role { color: var(--ink-2); }
 .addr-list .nowrap, .addr-list td:first-child { white-space: nowrap; }
 .addr-list .marks { color: var(--ink-2); }
 
+/* ── changes ───────────────────────────────────────────────────────────────── */
+.changes { max-width: 880px; }
+.chg-group { margin: 0 0 28px; }
+.chg-group h2 { font-size: var(--fs-heading); font-weight: var(--w-strong); margin: 0 0 8px; scroll-margin-top: 16px; }
+.chg-list { list-style: none; margin: 0; padding: 0; }
+.chg { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; align-items: start; padding: var(--row-pad) 0; border-top: 1px solid var(--rule); }
+.chg p { margin: 0; overflow-wrap: anywhere; }
+.chg .tile { --tile: 16px; display: inline-block; margin-top: 3px; cursor: default; }
+.chg-dot { width: 16px; height: 16px; margin-top: 3px; border-radius: var(--r-tile); box-shadow: inset 0 0 0 1px var(--ink-3); }
+.chg time { color: var(--ink-2); font-size: var(--fs-small); white-space: nowrap; margin-left: 4px; }
+.chg-dev { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); font-weight: var(--w-strong); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+.chg.batch details { margin-top: 4px; }
+.chg.batch summary { cursor: pointer; color: var(--ink); font-size: var(--fs-small); text-decoration: underline; text-underline-offset: 3px; width: max-content; max-width: 100%; }
+.chg.batch .chg-list { margin-top: 6px; }
+.chg-more { margin-top: 8px; }
+.chg-empty { max-width: 60ch; }
+.chg-empty p { margin: 0 0 12px; }
+#chg-body[aria-busy="true"] { opacity: 0.6; }
+
 /* ── the selection ─────────────────────────────────────────────────────────── */
 .selection {
   background: var(--bed); border-radius: var(--r-panel); box-shadow: inset 0 0 0 1px var(--rule);
@@ -171,6 +194,9 @@ header.top .userbar .role { color: var(--ink-2); }
   .thumb { width: 32px; height: 32px; gap: 0; }
   .shell > main { padding: 16px; }
   .floor-head h1 { font-size: var(--fs-title); }
+  .since { order: 3; flex-basis: 100%; }
+  #chg-ranges { overflow-x: auto; max-width: 100%; }
+  #chg-ranges button { white-space: nowrap; }
   /* Tiles keep the 24 px touch target (tokens.css), so a row of 16 runs past
      the screen: the bed scrolls sideways under row labels that stay put, and
      the tile cut off at the edge plus the hint say there is more. */

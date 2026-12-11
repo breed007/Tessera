@@ -142,3 +142,14 @@ func (m *Manager) SetPreferences(ctx context.Context, username string, patch Pre
 		fmt.Sprintf("appearance=%s text_size=%s density=%s", p.Appearance, p.TextSize, p.Density))
 	return p, nil
 }
+
+// UserID returns the stored id of a user, for state kept per user outside
+// the account package (where the user last looked at the changes view).
+// found is false for a name with no account behind it.
+func (m *Manager) UserID(ctx context.Context, username string) (id int64, found bool, err error) {
+	u, ok, err := m.store.UserByName(ctx, username)
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	return u.ID, true, nil
+}

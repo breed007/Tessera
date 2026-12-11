@@ -164,6 +164,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 	if err := tracker.Load(ctx); err != nil {
 		log.Warn("collector health: history not loaded; learning again", "err", err)
 	}
+	tracker.SetEventLog(st.AppendEvents)
 	for _, c := range collectors {
 		if r, ok := c.(collector.CycleReporter); ok {
 			r.SetCycleObserver(tracker.Observe)

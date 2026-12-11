@@ -11,6 +11,8 @@ import (
 	"net/http/cookiejar"
 	"strings"
 	"time"
+
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // Auth selects how the client authenticates (§4.3). Local methods only by
@@ -113,12 +115,12 @@ func (c *Client) login(ctx context.Context) (err error) {
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return redact.Error(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("unifi: login request: %w", err)
+		return redact.Error(fmt.Errorf("unifi: login request: %w", err))
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body) //nolint:errcheck // drain for connection reuse
@@ -144,7 +146,10 @@ func (c *Client) get(ctx context.Context, apiPath string) ([]byte, error) {
 		data, status, err = c.getOnce(ctx, apiPath)
 	}
 	if err != nil {
-		return nil, err
+		// The client's error quotes the URL; a base URL with credentials in
+		// it must not carry them into the log, the status or the history
+		// (2.0 U6).
+		return nil, redact.Error(err)
 	}
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("unifi: GET %s: HTTP %d", apiPath, status)

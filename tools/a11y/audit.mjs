@@ -178,8 +178,8 @@ const CONFIGS = QUICK ? [
   { id: "390-light", w: 390, os: "light", targets: 44, tab: true },
   { id: "390-dark", w: 390, os: "dark", targets: 44 },
   { id: "320-light", w: 320, os: "light", targets: 44 },
-  { id: "320-dark-large", w: 320, os: "dark", text: "large", targets: 44 },
-  { id: "720-zoom200-light", w: 720, os: "light" },
+  { id: "320-dark-large", w: 320, os: "dark", text: "large", targets: 44, tab: true },
+  { id: "720-zoom200-light", w: 720, os: "light", tab: true },
   { id: "1440-large-compact", w: 1440, os: "light", text: "large", density: "compact" },
   { id: "390-large-compact-dark", w: 390, os: "dark", text: "large", density: "compact", targets: 44 },
   { id: "1440-reduced-motion", w: 1440, os: "light", rm: true },
@@ -319,6 +319,9 @@ async function keyboardScenarios() {
         if (t.classList.contains("conflict") && !l.includes("sources disagree")) out.push(t.id + " is chipped but its label does not say sources disagree: " + l);
         if (t.classList.contains("new") && !/\\bnew\\b/.test(l)) out.push(t.id + " has the new rim but its label does not say new: " + l);
         if (/\\bf-(?!decoy)/.test(t.className) && !fam.some((f) => l.includes(f))) out.push(t.id + " is glazed but its label names no family: " + l);
+        // The tooltip names the family too, named device or not.
+        const e = net.map.entries[Number(t.dataset.i)];
+        if (e && e.family && TesseraMosaic.inUse(e) && !tipText(e).split("\\n").includes(TesseraMosaic.FAMILY_LABEL[e.family])) out.push(t.id + " tooltip has no family line: " + tipText(e).replace(/\\n/g, " | "));
       }
       return { n: document.querySelectorAll(".bed .tile").length, out };
     })()`);
@@ -409,17 +412,39 @@ async function measureTiles(theme) {
   return glaze;
 }
 
-// Color vision: under each simulation, which family glazes become hard to
-// tell apart, by color difference and by lightness alone.
+// Color vision: every pair of family glazes, measured on the rendered tiles,
+// must differ by ΔE ≥ 10 and by a lightness ratio of at least 1.4:1, under
+// normal vision and protanopia, deuteranopia and tritanopia simulation, so a
+// family never rests on hue alone.
+//
+// The glazes sit in four lightness bands (docs/design-2.0.md §4). The two
+// glazes sharing a band cannot meet the lightness bar; those pairs are listed
+// here and reported as open until a non-hue cue separates them. A listed
+// pair still fails if it drops below ΔE 10, and the entry fails as stale once
+// the pair passes on lightness, so the list cannot hide a regression.
+const CVD_MIN_DELTA_E = 10, CVD_MIN_LIGHTNESS = 1.4;
+const AWAITING_CUE = new Set(["infra/media", "compute/personal", "periph/unknown"]);
 function colorVision(glaze, theme, report) {
+  const S = "color-vision";
   const fams = FAMILY_NAMES.filter((f) => glaze[f]);
+  if (fams.length !== FAMILY_NAMES.length) fail(S, S, theme, `only ${fams.length} of ${FAMILY_NAMES.length} family glazes were measured`, theme);
+  const short = new Map();
   for (const kind of ["none", "protanopia", "deuteranopia", "tritanopia"]) {
     for (let i = 0; i < fams.length; i++) for (let j = i + 1; j < fams.length; j++) {
       const a = kind === "none" ? glaze[fams[i]] : A.simulate(glaze[fams[i]], kind);
       const b = kind === "none" ? glaze[fams[j]] : A.simulate(glaze[fams[j]], kind);
-      const de = A.deltaE(a, b), lr = A.ratio(a, b);
-      report.push({ theme, kind, pair: fams[i] + "/" + fams[j], deltaE: +de.toFixed(1), lightness: +lr.toFixed(2) });
+      const de = A.deltaE(a, b), lr = A.ratio(a, b), pair = fams[i] + "/" + fams[j];
+      report.push({ theme, kind, pair, deltaE: +de.toFixed(1), lightness: +lr.toFixed(2) });
+      if (de < CVD_MIN_DELTA_E) fail(S, S, pair, `${theme} ${kind}: ΔE ${de.toFixed(1)}; needs ${CVD_MIN_DELTA_E}`, theme);
+      if (lr < CVD_MIN_LIGHTNESS) {
+        if (!AWAITING_CUE.has(pair)) fail(S, S, pair, `${theme} ${kind}: lightness ${lr.toFixed(2)}:1; needs ${CVD_MIN_LIGHTNESS}:1`, theme);
+        short.set(pair, Math.min(short.get(pair) ?? 9, lr));
+      }
     }
+  }
+  for (const pair of AWAITING_CUE) {
+    if (!short.has(pair)) fail(S, S, pair, `${theme}: meets the lightness bar; remove it from AWAITING_CUE`, theme);
+    else report.push({ theme, kind: "open", pair, lightness: +short.get(pair).toFixed(2), note: "shares a lightness band; needs a non-hue cue" });
   }
 }
 
@@ -434,12 +459,22 @@ async function firstPaint() {
     { id: "dark chosen, OS light, signed out", os: "light", store: "dark", role: null, want: "dark" },
     { id: "light chosen, OS dark, signed out", os: "dark", store: "light", role: null, want: "light" },
     { id: "system, OS dark, signed in", os: "dark", store: null, role: "admin", want: "dark" },
+    // A browser that has never seen this account: nothing saved locally, so
+    // the first frame is right only if the server told the page.
+    { id: "account dark, OS light, nothing saved in the browser", os: "light", store: null, role: "admin", account: "dark", want: "dark" },
   ];
+  const putAppearance = (v) => ev(`fetch("/api/me/preferences", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ appearance: ${JSON.stringify(v)} }) }).then((r) => r.status)`);
+  let restore = null;
   const out = [];
   for (const c of cases) {
     await setCookie(c.role);
     await setView({ w: 1440, os: c.os });
     await send("Page.navigate", { url: BASE + "/" }); await idle(300);
+    if (c.account) {
+      restore = await ev(`fetch("/api/me").then((r) => r.json()).then((m) => m.preferences.appearance)`);
+      const code = await putAppearance(c.account);
+      if (code !== 200) fail("theme-flash", S, "body", `${c.id}: could not set the account preference (HTTP ${code})`, c.id);
+    }
     await ev(`(() => { try { localStorage.clear(); ${c.store ? `localStorage.setItem("tessera.appearance", "${c.store}");` : ""} } catch (e) {} return true; })()`);
     await send("Page.navigate", { url: BASE + "/" }); await idle(600, 8000);
     const r = await ev(`({ first: window.__fp, final: getComputedStyle(document.body).backgroundColor })`);
@@ -447,6 +482,7 @@ async function firstPaint() {
     const firstDark = dark(r.first.bg), finalDark = dark(r.final);
     out.push({ case: c.id, first: r.first.bg, final: r.final });
     if ((c.want === "dark") !== firstDark || r.first.bg !== r.final) fail("theme-flash", S, "body", `${c.id}: first frame ${r.first.bg}, settled ${r.final}`, c.id);
+    if (c.account && restore) { await putAppearance(restore); restore = null; }
   }
   await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: probe.result.identifier });
   return out;
@@ -563,6 +599,7 @@ for (const f of list) byRule[f.rule] = (byRule[f.rule] || 0) + 1;
 console.log(`Tessera accessibility audit: ${visits} screen audits, ${Object.values(report.tabStops).reduce((a, b) => a + b, 0)} tab stops, ${keyChecks} keyboard and tile-label checks, ${tileChecks} tiles measured, ${report.firstPaint.length} theme loads, ${report.seconds}s`);
 const worst = {};
 for (const c of report.cvd) {
+  if (c.kind === "open") { console.log(`  color vision ${c.theme}: ${c.pair} ${c.note} (lightness ${c.lightness}:1)`); continue; }
   const k = `${c.theme} ${c.kind}`;
   if (!worst[k] || c.deltaE < worst[k].deltaE) worst[k] = c;
 }

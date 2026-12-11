@@ -95,7 +95,8 @@ On every visit, from the rendered page:
 
 Then, once per run:
 
-- **Tab walks** through every screen in three configurations, measuring the
+- **Tab walks** through every screen in five configurations (1440 light and
+  dark, 390 light, 320 dark with large text, and 200% zoom), measuring the
   focus ring at each stop (2 px, 3:1 against what it is drawn on), whether the
   focused element is covered, and whether focus stops moving (a trap).
 - **Keyboard paths**: the skip link is the first stop and lands in `main`
@@ -107,18 +108,26 @@ Then, once per run:
   keyboard and close on Escape; a Settings section link moves focus to its
   heading; the live regions exist.
 - **Tile labels**: on every network, each tile's label names its state, and a
-  cut, chipped, new or glazed tile says so in words.
+  cut, chipped, new or glazed tile says so in words; the tooltip of every
+  device in use has a line naming its family, whether or not it has a name.
 - **Tiles in pixels**: every legend tile and every kind of tile on the floor
   is screenshotted at 4x in both themes; its edge must reach 3:1 against the
   mortar beside it, and each mark (the chip, the cut, the rim, the decoy ring,
   the pin-prick) must hold a 3:1 boundary of its own.
-- **Color vision**: the measured glaze of each family, simulated for
-  protanopia, deuteranopia and tritanopia (Machado, Oliveira and Fernandes,
-  2009), compared pair by pair (below).
-- **Theme on first paint**: four real page loads (System with a dark OS, dark
+- **Color vision**: the measured glaze of each family, under normal vision
+  and simulated protanopia, deuteranopia and tritanopia (Machado, Oliveira
+  and Fernandes, 2009), compared pair by pair. Every pair must differ by a
+  CIE76 ΔE of at least 10 and a lightness ratio of at least 1.4:1, in both
+  themes. The three pairs that share a lightness band by design are listed in
+  `AWAITING_CUE` in `audit.mjs` and reported as open rather than failed (see
+  Decisions); they still fail below ΔE 10, and an entry fails as stale once
+  its pair passes on lightness.
+- **Theme on first paint**: five real page loads (System with a dark OS, dark
   chosen over a light OS, light chosen over a dark OS, signed in with a dark
-  OS) read the page color in the first animation frame, before anything is
-  drawn, and compare it with the settled page.
+  OS, and an account set to dark in a browser with nothing saved under a
+  light OS) read the page color in the first animation frame, before anything
+  is drawn, and compare it with the settled page. The last one sets the
+  sandbox admin's preference and puts it back afterward.
 
 ---
 
@@ -146,15 +155,17 @@ fixed as it was built. By kind:
 | Hover only | Tooltips carried the reason a device is kept out, the earlier-address count, what each device-card button does, a port's speed and VLAN, and notes about saved views. | Each is in the text: in a visually hidden phrase where the visible words already say enough, printed in the cell for ports, or in the button's words. |
 | Touch | Most controls were 28 to 38 px tall at phone width; checkboxes were 13 px. | At phone width, and wherever the pointer is coarse, controls are at least 44 px each way, and checkboxes sit in 44 px labels. |
 | Pointer | Claim rows in the ledger showed the 1.x clickable-row cursor and hover. | Removed. |
+| Color | On the floor, families were told apart by hue alone. Under simulation the closest pairs fell to ΔE 6.5 (dark, deuteranopia, media and not yet identified) with lightness ratios near 1:1. | The glazes were re-stepped into four lightness bands (below); every pair now differs by ΔE 10 or more in every simulation, and every pair in different bands by 1.4:1 or more in lightness. The tooltip always names the family. |
+| Theme | An account set to dark, opened in a browser that had never seen it, painted the light page first: the account's choice arrived only with `/api/me`. (Found by reading the code; the audit case was added with the fix.) | The server puts the account's saved choice in a `tessera_prefs` cookie on the page response, and `appearance.js` reads it before the first paint. No inline script, so the CSP is unchanged. |
 
 Nothing was found for overflow at 390, 320 or 200% zoom, overlapping text
-with large text or compact density, motion with reduced motion set, focus
-traps, or the theme on first paint: all four loads paint the chosen theme in
-the first frame.
+with large text or compact density, motion with reduced motion set, or focus
+traps, including the tab walks at 320 and at 200% zoom. All five theme loads
+paint the chosen theme in the first frame.
 
-The final run reports no findings: 709 screen audits, about 6,000 tab stops,
-the keyboard paths and every tile label, 48 tiles in pixels and four theme
-loads.
+The final run reports no findings: 709 screen audits, 10,015 tab stops, 795
+keyboard and tile-label checks, 48 tiles in pixels and five theme loads. It
+lists the three in-band glaze pairs, in each theme, as open.
 
 ---
 
@@ -165,26 +176,30 @@ addresses (§3, as built in U2), and a 44 px tile would make a row 750 px
 wide. Tiles meet the AA minimum (2.5.8), the audit checks them against it,
 and the list view is the full-size alternative with every tile's words.
 
-**Family glazes rely on hue on the floor.** States are carried by shape
-(dashes, cut, chip, rim, ring), and the audit holds each to 3:1 without
-color. Families are not: the floor shows a family only as a glaze. The words
-are always there (each tile's label, the selection, the list's kind column and
-family filter, the legend), but a sighted viewer scanning the mosaic tells
-families apart by color. Measured on the screen, the closest pairs under
-simulation, by CIE76 color difference (above about 10 reads as different at a
-glance):
+**Families are carried by lightness in four bands, and three pairs need one
+more cue.** States are carried by shape (dashes, cut, chip, rim, ring), held
+to 3:1 without color. Families were carried only by hue. Seven glazes cannot
+each sit 1.4:1 from every other: that takes a 7.5:1 span from darkest to
+lightest, and both ends then fail the tile edge, the faded fill or the marks
+against the mortar (a search over every ordering found no seven-step palette
+inside those limits, and six steps forced near-black or near-white glazes).
+Four bands fit, with every glaze close to its old color:
 
-| Theme | Simulation | Closest pair | ΔE | Lightness ratio |
-|---|---|---|---|---|
-| Light | deuteranopia | servers / media | 9.3 | 1.41:1 |
-| Dark | protanopia | computers / IoT | 9.3 | 1.02:1 |
-| Dark | deuteranopia | servers / media | 9.5 | 1.39:1 |
-| Dark | deuteranopia | media / not yet identified | 6.5 | 1.27:1 |
+| Band | Light | Dark |
+|---|---|---|
+| Darkest | lapis, porphyry | lapis, porphyry |
+| | umber, stone | umber, stone |
+| | verdigris, ochre | verdigris, ochre |
+| Lightest | olive | olive |
 
-Every other pair, in every simulation and both themes, is above 11. Fixing
-this means a change to the design (a small family mark on each tile, or new
-glazes for the dark theme), which U8 does not make on its own; the pull
-request raises it.
+Each band is at least 1.4:1 from the next in every simulation. Within a band
+the two glazes differ by ΔE 12 or more but not by lightness, so lapis and
+porphyry, verdigris and ochre, and umber and stone still rest on hue for some
+viewers. The words are always there (each tile's label and tooltip, the
+selection, the list's kind column and family filter, the legend). The
+smallest fix proposed is one non-hue mark on one glaze of each pair
+(porphyry, ochre and stone), such as a fine diagonal hatch at 3:1; it waits
+on a design decision.
 
 **The topology map scales to fit.** Its nodes shrink with the map on a
 phone; zooming in enlarges them, and every device on it is in All devices at
@@ -205,10 +220,6 @@ full size. The audit does not hold the map's nodes to 44 px.
   gradient or an image) and for native checkboxes and radio buttons, which the
   browser draws. Hover colors are not measured.
 - **Forced colors** (Windows high contrast) were not checked.
-- **A fresh browser for an account set to dark** under a light OS: the theme
-  comes from the account once `/api/me` answers, so that first load can show
-  the light page briefly before switching; later loads read the stored choice
-  before painting. This is from the code, not measured.
 - **The audit's own data** is synthetic. A real network with long names,
   hundreds of devices or wide ranges may lay out differently; the layout
   checks are worth running against such a sandbox when one exists.

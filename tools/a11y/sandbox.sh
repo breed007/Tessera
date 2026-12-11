@@ -43,7 +43,8 @@ alerts: {enabled: false}
 EOF
 
 (cd "$repo" && go build -o "$dir/tessera" ./cmd/tessera)
-"$dir/tessera" demo -full -config "$dir/config.yaml" > "$dir/demo.log" 2>&1
+# The demo seeds its own data directory; -data points it at this one.
+"$dir/tessera" demo -full -data "$dir/data" -config "$dir/config.yaml" > "$dir/demo.log" 2>&1
 
 # A few changes, so the changes view and the top-bar sentence have content.
 now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)

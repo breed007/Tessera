@@ -590,8 +590,7 @@ rule. `GET /api/v1/corrections/report?id=…` builds a report for one host
 a fixture whose expect block holds the operator's values, and issue text built
 only from values the fixture's redactor has already rewritten. The redactor is
 also given every hostname and display name the install knows, since a banner
-can quote a neighbor. Neighbors' names are never applied to answers: the
-expected values, the description and the note. A name, the device's own or a
+can quote a neighbor, and so can the operator's own answers. A name, the device's own or a
 neighbor's, whose every word is on a fixed list (device classes, protocols,
 operating systems, common vendors and products, "tessera") is replaced only
 where it is written as a hostname with a domain; "ubuntu" or "debian-server"

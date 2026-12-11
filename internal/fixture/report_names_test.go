@@ -77,6 +77,19 @@ func TestReportRemovesNamesThatNetworkValuesContain(t *testing.T) {
 	}
 }
 
+// An operator can type a neighbor's name into an answer, and the evidence
+// can carry it too (an SNMP description). The answer is redacted like the
+// evidence, not kept as typed.
+func TestReportRemovesNeighborNameFromOperatorAnswer(t *testing.T) {
+	in := namesInput("porchcam", "tcp/80|ready")
+	in.Known = []string{"Vex Lab"}
+	in.Observations[3].Value = "Linux Vex Lab 6.1"
+	in.Corrections[0].Operator = "Debian on Vex Lab"
+	if b := string(mustJSON(t, NewReport(in))); strings.Contains(strings.ToLower(b), "vex lab") {
+		t.Errorf("the neighbor's name survives: %s", b)
+	}
+}
+
 // A neighbor named after a listed product word does not rewrite the
 // device's own model.
 func TestReportKeepsListedProductWords(t *testing.T) {

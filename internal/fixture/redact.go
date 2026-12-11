@@ -85,18 +85,15 @@ type Redactor struct {
 	scrubStale bool
 
 	// known is names registered through Know, and others through
-	// KnowOthers, in the order given. otherKeys is the hosts keys only a
-	// neighbor's name added.
-	known     []string
-	others    []string
-	otherKeys map[string]bool
+	// KnowOthers, in the order given.
+	known  []string
+	others []string
 }
 
 type scrubRule struct {
 	orig  string // lower-cased
 	repl  string
 	vocab bool // a vocabulary word: matched only with a domain after it
-	other bool // only a neighbor's name: not applied to answers (scrubOwn)
 }
 
 func NewRedactor() *Redactor {
@@ -106,7 +103,6 @@ func NewRedactor() *Redactor {
 		v6nets: map[string]int{}, v6next: map[string]int{},
 		issuedIPs: map[string]bool{},
 		deviceIDs: map[string]string{},
-		otherKeys: map[string]bool{},
 	}
 }
 
@@ -164,7 +160,7 @@ func (r *Redactor) Redact(f *Fixture) {
 		r.host(n)
 	}
 	for _, n := range r.others {
-		r.other(n)
+		r.host(n)
 	}
 
 	// Pass 1b — register every address that free text quotes anywhere in the
@@ -180,14 +176,14 @@ func (r *Redactor) Redact(f *Fixture) {
 			r.scrubText(o.Value)
 		}
 	}
-	r.scrubOwn(f.Description)
-	r.scrubOwn(f.Note)
+	r.scrubText(f.Description)
+	r.scrubText(f.Note)
 	// Map keys are walked in sorted order here and below: replacements are
 	// numbered as they are issued, so map order would renumber them run to
 	// run.
 	for _, h := range f.Expect.Hosts {
 		for _, k := range sortedKeys(h) {
-			r.scrubOwn(h[k])
+			r.scrubText(h[k])
 		}
 	}
 
@@ -206,9 +202,9 @@ func (r *Redactor) Redact(f *Fixture) {
 	// The capture command writes a summary of the live entity into Description
 	// (its model string can quote a hostname), and Note is whatever the
 	// contributor typed. Both are free text, written by Tessera or by a
-	// person, and other devices' names are not applied to them (scrubOwn).
-	f.Description = r.scrubOwn(f.Description)
-	f.Note = r.scrubOwn(f.Note)
+	// person.
+	f.Description = r.scrubText(f.Description)
+	f.Note = r.scrubText(f.Note)
 
 	// Expectations name the same subjects and values, so they move with them.
 	for i, m := range f.Merges {
@@ -227,9 +223,8 @@ func (r *Redactor) Redact(f *Fixture) {
 				nh[k] = r.host(v)
 			default:
 				// An expected value is an answer (a class, an OS, a model),
-				// often the operator's own words: other devices' names are
-				// not applied to it.
-				nh[k] = r.scrubOwn(v)
+				// often the operator's own words, which can quote any name.
+				nh[k] = r.scrubText(v)
 			}
 		}
 		f.Expect.Hosts[i] = nh
@@ -259,12 +254,12 @@ func (r *Redactor) Know(names ...string) {
 // KnowOthers adds other devices' hostnames and display names, which a banner
 // on this device can quote. They are numbered after the fixture's own names.
 //
-// Neighbors' names are never applied to answers (expected values, the
-// description and note), which are written by a person or by Tessera. Like
-// any name, one made only of vocabulary words (see rebuildScrub) is replaced
-// in free text only as a hostname with a domain after it: a neighbor called
-// "linux" must not turn every "Linux" into host-3, while "linux.home" in a
-// banner is still its name.
+// They are removed everywhere, the operator's own answers included: an
+// operator can type a neighbor's name into a model or an OS. Like any name,
+// one made only of fixed vocabulary words (see rebuildScrub) is replaced only
+// as a hostname with a domain after it: a neighbor called "linux" must not
+// turn every "Linux" into host-3, while "linux.home" in a banner is still its
+// name.
 func (r *Redactor) KnowOthers(names ...string) {
 	r.others = appendNames(r.others, names)
 }
@@ -278,24 +273,6 @@ func appendNames(dst, names []string) []string {
 		dst = append(dst, n)
 	}
 	return dst
-}
-
-// other registers a neighbor's name, marking every key it adds as a
-// neighbor's. A name the fixture already registered as its own stays its own.
-func (r *Redactor) other(n string) {
-	key := strings.ToLower(strings.TrimSpace(n))
-	short, _, _ := strings.Cut(key, ".")
-	_, hadKey := r.hosts[key]
-	_, hadShort := r.hosts[short]
-	r.host(n)
-	if !hadKey {
-		r.otherKeys[key] = true
-	}
-	if !hadShort {
-		if _, ok := r.hosts[short]; ok {
-			r.otherKeys[short] = true
-		}
-	}
 }
 
 // commonWords are words a banner or an answer uses as evidence that a
@@ -542,21 +519,11 @@ func (r *Redactor) scrubText(v string) string {
 	// Twice: the first pass registers every address in v, so a quad after a
 	// version word is judged against the whole string, not just what came
 	// before it. Only the second pass's output is kept.
-	r.scan(v, true)
-	return r.scan(v, true)
+	r.scan(v)
+	return r.scan(v)
 }
 
-// scrubOwn is scrubText without other devices' names (KnowOthers): for
-// answers written by a person or by Tessera, which name this device.
-func (r *Redactor) scrubOwn(v string) string {
-	if v == "" {
-		return v
-	}
-	r.scan(v, false)
-	return r.scan(v, false)
-}
-
-func (r *Redactor) scan(v string, others bool) string {
+func (r *Redactor) scan(v string) string {
 	r.rebuildScrub()
 	var b strings.Builder
 	for i := 0; i < len(v); {
@@ -570,7 +537,7 @@ func (r *Redactor) scan(v string, others bool) string {
 				continue
 			}
 		} else {
-			if repl, n, ok := r.matchKnownHost(v, i, others); ok {
+			if repl, n, ok := r.matchKnownHost(v, i); ok {
 				b.WriteString(repl)
 				i += n
 				continue
@@ -611,11 +578,8 @@ func atWordEnd(s string, j int) bool {
 // A match swallows any DNS labels that follow it: when only the short name
 // "nas" is known, "nas.smith.example" in a banner must not come out as
 // "host-1.smith.example", because the domain is often the family name.
-func (r *Redactor) matchKnownHost(s string, i int, others bool) (string, int, bool) {
+func (r *Redactor) matchKnownHost(s string, i int) (string, int, bool) {
 	for _, h := range r.scrub {
-		if h.other && !others {
-			continue
-		}
 		j, ok := foldedPrefix(s, i, h.orig)
 		if !ok || !atWordEnd(s, j) {
 			continue
@@ -851,7 +815,6 @@ func (r *Redactor) rebuildScrub() {
 		if strings.HasPrefix(orig, "?") {
 			continue // placeholder keys are not real tokens to search for
 		}
-		other := r.otherKeys[orig]
 		// A name made only of fixed vocabulary words (device classes,
 		// protocols, operating systems, common vendors and products) is
 		// evidence wherever it is not written as a hostname with a domain:
@@ -867,7 +830,7 @@ func (r *Redactor) rebuildScrub() {
 		vocab := vocabulary[orig] || !strings.Contains(orig, ".") && allWords(orig, func(w string) bool {
 			return vocabulary[w] || commonWords[w]
 		})
-		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocab, other: other})
+		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocab})
 	}
 	sort.Slice(r.scrub, func(i, j int) bool {
 		if len(r.scrub[i].orig) != len(r.scrub[j].orig) {

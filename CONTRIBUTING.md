@@ -123,7 +123,10 @@ pairing; extend it.
 
 **A silent probe is indistinguishable from a broken one.** Before concluding a
 detection works, confirm the probe actually executed — an empty debug log is a
-finding, not a dead end.
+finding, not a dead end. On a running instance, `GET /api/v1/coverage` lists
+every inference rule and identity probe with whether it has ever fired there.
+A new inference rule goes in the catalog in `internal/reconcile/rules.go`; a
+test fails until it does.
 
 **Test the refusals too.** A detection PR should assert what your code declines
 to answer, not only what it answers. Refusals are where this project's value

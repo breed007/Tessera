@@ -53,3 +53,6 @@ func (p *pcapHandle) Close() error {
 	p.h.Close()
 	return nil
 }
+
+// CaptureBuilt reports whether this binary can capture packets.
+const CaptureBuilt = true

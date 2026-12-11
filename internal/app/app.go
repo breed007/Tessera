@@ -27,9 +27,11 @@ import (
 	"github.com/breed007/Tessera/internal/collector/proxmox"
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/coverage"
 	"github.com/breed007/Tessera/internal/decoy"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
+	"github.com/breed007/Tessera/internal/health"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
 	"github.com/breed007/Tessera/internal/secret"
@@ -61,6 +63,9 @@ type App struct {
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
 	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
+	health     *health.Tracker               // collector collapse warning (2.0 E6)
+	skipped    []string                      // configured subnets the sweep skips, with why
+	heldAvail  map[string]bool               // hosts whose offline row is held back; touched only by the reconcile loop
 }
 
 // New builds the App: opens the store, applies DB settings over the file config,
@@ -146,6 +151,30 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		return nil, err
 	}
 
+	// Collector health (2.0 E6). The stored samples load before any
+	// collector runs, so a collapse or an outage in progress survives a
+	// restart. A load failure starts the history over rather than the daemon
+	// failing.
+	tracker := health.New(st, health.Params{
+		Fraction:   cfg.Health.CollapseFraction,
+		Window:     cfg.Health.CollapseWindow,
+		MinCycles:  cfg.Health.CollapseMinCycles,
+		StaleAfter: cfg.Reconcile.StaleAfter,
+	}, log)
+	if err := tracker.Load(ctx); err != nil {
+		log.Warn("collector health: history not loaded; learning again", "err", err)
+	}
+	for _, c := range collectors {
+		if r, ok := c.(collector.CycleReporter); ok {
+			r.SetCycleObserver(tracker.Observe)
+			tracker.Watch(c.Name())
+		}
+	}
+	var skipped []string
+	if cfg.ActiveProbe.Enabled {
+		_, skipped, _ = active.EnumerateTargets(cfg.ActiveProbe.Subnets)
+	}
+
 	a := &App{
 		cfg:        cfg,
 		log:        log,
@@ -161,6 +190,8 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		probeGate:  gate,
 		started:    time.Now(),
 		decoys:     st,
+		health:     tracker,
+		skipped:    skipped,
 		alerts: alert.New(excludingStore{Store: st, excl: excl}, alert.Config{
 			Enabled: cfg.Alerts.Enabled, Kind: cfg.Alerts.Kind, URL: cfg.Secrets.AlertWebhookURL,
 			NewDevice: cfg.Alerts.NewDevice, Offline: cfg.Alerts.Offline, Online: cfg.Alerts.Online,
@@ -194,6 +225,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			Rescan:          a.Rescan,
 			ProbeReady:      a.probeReady,
 			Statuses:        a.Statuses,
+			Coverage:        a.Coverage,
 			Dropped:         func() int64 { return a.obsBuf.Dropped() },
 			Version:         Version,
 			Build:           Build,
@@ -202,7 +234,46 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 		})
 	}
 
+	a.alerts.SetAbsenceHold(a.holdAbsence)
+
 	return a, nil
+}
+
+// holdAbsence reports whether a host that has gone offline should not be
+// reported as offline, because every collector that saw it is in collapse.
+func (a *App) holdAbsence(ctx context.Context, snap entity.Snapshot, h entity.Host) bool {
+	return a.health.Holds(ctx, a.store.CollectorsForSubjects, snap, h)
+}
+
+// Coverage assembles GET /api/v1/coverage (2.0 E6).
+func (a *App) Coverage(ctx context.Context) (coverage.Report, error) {
+	firings, err := a.store.ListCoverage(ctx)
+	if err != nil {
+		return coverage.Report{}, err
+	}
+	excl, err := a.store.ListExclusions(ctx)
+	if err != nil {
+		return coverage.Report{}, err
+	}
+	v := coverage.Visibility{
+		Unprivileged:  coverage.Unprivileged(),
+		CaptureBuilt:  passive.CaptureBuilt,
+		SensorEnabled: a.cfg.Sensor.Enabled && len(a.cfg.Sensor.Sources) > 0,
+		ProberEnabled: a.cfg.ActiveProbe.Enabled,
+		ICMPMode:      active.ICMPOff,
+		Skipped:       a.skipped,
+		Statuses:      a.Statuses(),
+		Exclusions:    excl,
+	}
+	for _, c := range a.collectors {
+		switch c := c.(type) {
+		case *passive.Sensor:
+			v.SensorTried, v.SensorOpen = c.Capturing()
+		case *active.Prober:
+			v.ICMPMode = c.ICMP()
+		}
+	}
+	return coverage.Build(time.Now(), firings, a.health.States(), v), nil
 }
 
 // SetRestart provides the callback that triggers a graceful restart (main wires
@@ -735,23 +806,48 @@ func (a *App) trackAvailability(ctx context.Context) {
 		a.log.Error("availability: latest lookup failed", "err", err)
 		return
 	}
+	if a.heldAvail == nil {
+		a.heldAvail = map[string]bool{}
+	}
+	hold := func(h entity.Host) bool { return a.holdAbsence(ctx, snap, h) }
+	evs := availabilityChanges(snap, last, time.Now().UTC(), hold, a.heldAvail)
+	if err := a.store.AppendAvailability(ctx, evs); err != nil {
+		a.log.Error("availability: append failed", "err", err)
+	}
+}
+
+// availabilityChanges returns the availability rows for one reconcile: one
+// per host whose online state differs from its last row. An offline that
+// collector health holds is skipped (2.0 E6) and remembered in held; when the
+// hold ends and the host is still gone, its row is stamped when it was last
+// seen, not when the hold ended.
+func availabilityChanges(snap entity.Snapshot, last map[string]bool, now time.Time, hold func(entity.Host) bool, held map[string]bool) []entity.AvailabilityEvent {
 	online := map[int64]bool{}
 	for _, ad := range snap.Addresses {
 		if ad.HostID != nil && ad.State == entity.StateActive {
 			online[*ad.HostID] = true
 		}
 	}
-	now := time.Now().UTC()
 	var evs []entity.AvailabilityEvent
 	for _, h := range snap.Hosts {
 		cur := online[h.ID]
-		if prev, known := last[h.StableID]; !known || prev != cur {
-			evs = append(evs, entity.AvailabilityEvent{StableID: h.StableID, Online: cur, At: now})
+		prev, known := last[h.StableID]
+		if known && prev && !cur && hold(h) {
+			held[h.StableID] = true
+			continue // a collector collapse, not a departure
+		}
+		at := now
+		if held[h.StableID] {
+			delete(held, h.StableID)
+			if !cur && !h.LastSeen.IsZero() && h.LastSeen.Before(now) {
+				at = h.LastSeen.UTC()
+			}
+		}
+		if !known || prev != cur {
+			evs = append(evs, entity.AvailabilityEvent{StableID: h.StableID, Online: cur, At: at})
 		}
 	}
-	if err := a.store.AppendAvailability(ctx, evs); err != nil {
-		a.log.Error("availability: append failed", "err", err)
-	}
+	return evs
 }
 
 // pruneLoop periodically forgets devices that haven't been seen on the network

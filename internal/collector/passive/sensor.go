@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/breed007/Tessera/internal/observation"
@@ -19,6 +20,15 @@ type Sensor struct {
 	dedupeWindow time.Duration
 	protocols    Protocols
 	log          *slog.Logger
+
+	opened atomic.Int32 // capture sources opened by Run
+	tried  atomic.Bool  // Run has tried to open every source
+}
+
+// Capturing reports whether Run has tried its sources yet, and how many of
+// them it opened.
+func (s *Sensor) Capturing() (tried bool, open int) {
+	return s.tried.Load(), int(s.opened.Load())
 }
 
 // NewSensor builds a passive sensor over the given capture sources, decoding
@@ -55,6 +65,7 @@ func (s *Sensor) Run(ctx context.Context, sink *observation.Sink) error {
 			continue
 		}
 		started++
+		s.opened.Add(1)
 		s.log.Info("passive capture started", "nic", src.NIC, "kind", src.Kind)
 		wg.Add(1)
 		go func(src CaptureConfig, h captureHandle) {
@@ -63,6 +74,7 @@ func (s *Sensor) Run(ctx context.Context, sink *observation.Sink) error {
 		}(src, h)
 	}
 
+	s.tried.Store(true)
 	<-ctx.Done()
 	wg.Wait()
 	if started == 0 {

@@ -39,6 +39,10 @@ type inferResult struct {
 	// The rules behind each answer, so the engine can record why.
 	deviceRules []string
 	osRules     []string
+	// fired is every rule that cast a vote, for either answer and for any
+	// candidate, sorted. Rule coverage (rules.go) counts these: a rule that
+	// matched the evidence fired, whether or not its candidate won.
+	fired []string
 }
 
 // signal categories — confidence scales with how many DISTINCT categories agree.
@@ -297,6 +301,7 @@ func inferIdentity(in inferInput) inferResult {
 	}
 
 	var res inferResult
+	res.fired = firedRules(dev, os)
 	if c, conf, rules := dev.winner(); c != "" {
 		res.deviceClass, res.deviceConf, res.deviceRules = c, conf, rules
 	}
@@ -304,6 +309,24 @@ func inferIdentity(in inferInput) inferResult {
 		res.osGuess, res.osConf, res.osRules = c, conf, rules
 	}
 	return res
+}
+
+// firedRules is the sorted set of rules that voted in any of the voters.
+func firedRules(vs ...voter) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range vs {
+		for _, t := range v {
+			for _, r := range t.rules {
+				if !seen[r] {
+					seen[r] = true
+					out = append(out, r)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // applyAppleFamily turns an Apple cue (vendor or hostname) into the most specific

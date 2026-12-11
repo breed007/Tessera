@@ -17,6 +17,7 @@ type Poller struct {
 	name     string
 	interval time.Duration
 	log      *slog.Logger
+	parts    collector.Parts // what each guest last returned, for partial reads (2.0 E6)
 	*collector.Health
 }
 
@@ -61,27 +62,43 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	nodes, err := p.client.fetchNodes(ctx)
 	if err != nil {
 		p.Failure(err)
+		if ctx.Err() == nil {
+			p.CycleFailed(err)
+		}
 		return err
 	}
 	var emits []emit
 	var firstErr error
+	// Each guest is a part of the read; a node whose guest list fails, or a
+	// guest whose config fails, holds only the devices it returned last time.
+	read := map[string]collector.Part{}
+	var failed []string
 	for _, n := range nodes {
 		for _, kind := range []string{"qemu", "lxc"} {
 			guests, err := p.client.fetchGuests(ctx, n.Node, kind)
 			if err != nil {
 				firstErr = errOnce(firstErr, err)
+				failed = append(failed, n.Node+"/"+kind)
 				continue
 			}
 			for _, g := range guests {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				key := fmt.Sprintf("%s/%s/%d", n.Node, kind, g.VMID)
 				cfg, err := p.client.fetchConfig(ctx, n.Node, kind, g.VMID)
 				if err != nil {
 					firstErr = errOnce(firstErr, err)
+					failed = append(failed, key)
 					continue
 				}
-				emits = append(emits, mapGuest(kind, g.Name, cfg)...)
+				out := mapGuest(kind, g.Name, cfg)
+				part := collector.Part{Devices: 1}
+				for _, e := range out {
+					part.Subjects = append(part.Subjects, e.subject)
+				}
+				read[key] = part
+				emits = append(emits, out...)
 			}
 		}
 	}
@@ -103,6 +120,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	} else {
 		p.Success(fmt.Sprintf("polled — %d guest observations", written))
 	}
+	p.parts.Report(p.Health, read, failed, firstErr)
 	return firstErr
 }
 

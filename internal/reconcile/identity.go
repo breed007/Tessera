@@ -55,8 +55,11 @@ import (
 //     order). Failing that it stays "ip:". An identifier stops claiming an
 //     address once another device answers there: something answered a probe
 //     on it after the identifier's last sighting, and the identifier has
-//     since been seen elsewhere or went unseen there for longer than
-//     StaleAfter (claimEnded).
+//     since been seen on another address (claimEnded). Time alone ends no
+//     claim: a device that keeps answering but stops presenting its
+//     identifier (a probe that is off, filtered or failing) is still the
+//     same device, and splitting it off as a new host after StaleAfter was
+//     wrong (2.0 B1).
 //
 // Annotations and merges follow the key. An annotation made on an identifier
 // key is recorded against that key (a "host" subject), and an operator merge
@@ -300,7 +303,7 @@ func (e *engine) resolveIdentities() {
 			if last.Before(newest[ip].Add(-coWindow)) {
 				continue
 			}
-			if ids.claimEnded(id, ip, last, gap) {
+			if ids.claimEnded(id, ip, last) {
 				continue
 			}
 			ids.ipLatest[ip] = append(ids.ipLatest[ip], id)
@@ -325,18 +328,16 @@ func (e *engine) resolveIdentities() {
 // claimEnded reports whether something other than the identifier's device
 // answers on ip now. The identifier was last seen there at last; an answer on
 // the address after that (beyond the same pass) is someone else's when the
-// identifier has since been seen on another address (its device moved), or
-// when it is more than gap later (the identifier went stale there while the
-// address stayed live). A device that misses one identifier probe and stays
-// put keeps the address; one that moves keeps its old address as history
-// until another device answers on it.
-func (ids *identities) claimEnded(id, ip string, last time.Time, gap time.Duration) bool {
+// identifier has since been seen on another address: its device moved. A
+// device that stays put keeps the address however long it goes without
+// presenting the identifier; one that moves keeps its old address as history
+// until another device answers on it. (Another device that presents an
+// identifier of its own takes the address through the newest-pass rule in
+// resolveIdentities, not here.)
+func (ids *identities) claimEnded(id, ip string, last time.Time) bool {
 	answered := ids.answered[ip]
 	if !answered.After(last.Add(coWindow)) {
 		return false
-	}
-	if answered.Sub(last) > gap {
-		return true
 	}
 	for other, ts := range ids.sightings[id] {
 		if other != ip && ts[len(ts)-1].After(last) {
@@ -555,6 +556,26 @@ func (e *engine) ipKey(ip string) string {
 		return k
 	}
 	return "ip:" + ip
+}
+
+// hostDeviceIDs maps each host key to the identifiers that resolve to it now,
+// sorted: every unshared identifier in a usable group, under the group's key
+// after the operator's merges. A shared or ambiguous identifier belongs to no
+// host, and an identifier seen only on an address another device has since
+// taken belongs to the device it describes, not to the address's new owner.
+func (e *engine) hostDeviceIDs() map[string][]string {
+	out := map[string][]string{}
+	for _, id := range sortedKeys(e.ids.parent) {
+		g := e.ids.groupOf(id)
+		if g == nil {
+			continue
+		}
+		k := e.canonical(g.groupKey())
+		if _, ok := e.hosts[k]; ok {
+			out[k] = append(out[k], id)
+		}
+	}
+	return out
 }
 
 // sharedIDs lists the identifiers that are shared, sorted.

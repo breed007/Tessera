@@ -224,11 +224,13 @@ the fold, from the log alone:
   its latest pass, keyed on the group's anchor MAC or else its strongest
   identifier. The claim ends when another device answers on the address:
   something answered a probe there after the identifier was last seen on it,
-  and the identifier has since been seen on another address or went unseen
-  there for longer than `stale_after`. The address then becomes whatever now
-  answers on it, an `ip:` host if that device publishes nothing. A device that
-  moves keeps its old address as history until something else answers there,
-  as a MAC host does.
+  and the identifier has since been seen on another address; or another
+  identifier was seen there in a later pass. The address then becomes
+  whatever now answers on it, an `ip:` host if that device publishes nothing.
+  Time alone ends no claim: a device that keeps answering but stops presenting
+  its identifier for longer than `stale_after` is still the same host. A
+  device that moves keeps its old address as history until something else
+  answers there, as a MAC host does.
 
 **Annotations and merges follow the key.** An annotation on an
 identifier-keyed host is recorded against the key (subject type `host`), and

@@ -611,6 +611,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 
 	// Stable host ids: sort by stable_id.
 	hostKeys := sortedKeys(e.hosts)
+	deviceIDs := e.hostDeviceIDs()
 	hostID := map[string]int64{}
 	for i, k := range hostKeys {
 		hostID[k] = int64(i + 1)
@@ -641,6 +642,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			StableID:  h.stableID,
 			FirstSeen: h.firstSeen,
 			LastSeen:  h.lastSeen,
+			DeviceIDs: deviceIDs[k],
 		}
 		// Display name: an explicit manual display_name annotation wins; otherwise
 		// fall back to the best discovered hostname.

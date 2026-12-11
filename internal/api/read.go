@@ -182,12 +182,14 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		detail.Availability = buildAvailability(evs, time.Now().UTC())
 	}
 	if ms, err := s.store.ListMerges(r.Context()); err == nil {
+		// The identifiers the reconciler resolves to this host now, not every
+		// identifier ever seen on its addresses: an address that changed hands
+		// carries the previous device's identifiers, and a shared identifier
+		// names no device at all (2.0 B1).
 		former := map[string]bool{}
-		for _, o := range obs {
-			if o.Attribute == observation.AttrDeviceID {
-				if id, err := observation.NormalizeDeviceID(o.Value); err == nil && id != host.StableID {
-					former[id] = true
-				}
+		for _, id := range host.DeviceIDs {
+			if id != host.StableID {
+				former[id] = true
 			}
 		}
 		detail.MergedFrom = mergedInto(ms, host.StableID, former)

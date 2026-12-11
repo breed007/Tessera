@@ -59,6 +59,12 @@ type Host struct {
 	OSGuessBy        string   `json:"os_guess_by,omitempty"`
 	OSGuessRules     []string `json:"os_guess_rules,omitempty"`
 
+	// DeviceIDs are the device identifiers (2.0 E4) that resolve to this
+	// host now, sorted. A shared identifier resolves to no host and is never
+	// listed. Merges stored against one of these still apply to the host
+	// after it is re-keyed.
+	DeviceIDs []string `json:"device_ids,omitempty"`
+
 	IsExpected bool      `json:"is_expected"`
 	Ignored    bool      `json:"ignored"`        // an exclusion keeps this device out of alerts and review (no-alert or hidden)
 	Tags       []string  `json:"tags,omitempty"` // operator tags (free-form, multiple)

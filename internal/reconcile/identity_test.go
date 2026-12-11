@@ -355,10 +355,11 @@ func TestReusedAddressWithoutIdentifierLeavesTheKey(t *testing.T) {
 	}
 }
 
-// A device that stays put but stops presenting its identifier, while
-// something keeps answering on the address for longer than an address stays
-// fresh, no longer proves the address is that device's.
-func TestIdentifierGoneStaleLeavesTheAddress(t *testing.T) {
+// A device that stays put but stops presenting its identifier for longer
+// than stale_after (its identity probe off, filtered or failing) while it
+// keeps answering is still the same device: the host is not split into a new
+// provisional one (2.0 B1).
+func TestIdentifierUnseenPastStaleAfterKeepsTheHost(t *testing.T) {
 	l := newIDLog(t)
 	t0 := testT0
 	l.seen(t0, "192.0.2.11", udnA)
@@ -367,8 +368,8 @@ func TestIdentifierGoneStaleLeavesTheAddress(t *testing.T) {
 		l.seen(t0.Add(time.Duration(h)*time.Hour), "192.0.2.11")
 	}
 	snap := l.rebuild()
-	if got := hostKeys(snap); !reflect.DeepEqual(got, []string{"ip:192.0.2.11"}) {
-		t.Errorf("hosts = %v, want the address provisional again", got)
+	if got := hostKeys(snap); !reflect.DeepEqual(got, []string{udnA}) {
+		t.Errorf("hosts = %v, want the address kept on %s", got, udnA)
 	}
 }
 

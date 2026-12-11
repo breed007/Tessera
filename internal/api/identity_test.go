@@ -164,3 +164,90 @@ func TestMergedFromFollowsRekey(t *testing.T) {
 		t.Errorf("merged_from = %v, want the stored secondary ip:%s", detail.MergedFrom, other)
 	}
 }
+
+// mergedFromOf rebuilds and returns merged_from for a host.
+func mergedFromOf(t *testing.T, h *exclusionHarness, stableID string) []string {
+	t.Helper()
+	if _, err := reconcile.New(h.st, nil, reconcile.Params{}).Rebuild(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	code, out := h.do(testToken, "GET", "/api/v1/host?id="+url.QueryEscape(stableID), nil)
+	if code != 200 {
+		t.Fatalf("host %s → %d %s", stableID, code, out)
+	}
+	var detail HostDetail
+	_ = json.Unmarshal([]byte(out), &detail)
+	return detail.MergedFrom
+}
+
+// An address that changed hands (DHCP churn) still carries the previous
+// device's identifier in the log. The merges stored against that identifier
+// are the previous device's, and are not listed on the address's new owner.
+func TestMergedFromIgnoresChurnedAddress(t *testing.T) {
+	h := newExclusionHarness(t)
+	ctx := context.Background()
+	const (
+		churned = "198.51.100.40" // the other device's old address, now this host's
+		moved   = "198.51.100.41" // where the other device went
+		merged  = "198.51.100.42" // merged into the other device
+		mac     = "00:00:5e:00:53:62"
+		udn     = "udn:00000000-0000-4000-8000-000000000062"
+	)
+	sink := observation.NewSink("seed", h.st)
+	now := time.Now()
+	rec := func(ago time.Duration, src observation.Source, sty observation.SubjectType, subj string, attr observation.Attribute, v string) {
+		t.Helper()
+		if _, err := sink.Record(ctx, src, sty, subj, attr, v, 90, observation.At(now.Add(-ago))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(3*time.Hour, observation.SourceActiveICMP, observation.SubjectIPv4, churned, observation.AttrLiveness, "up")
+	rec(3*time.Hour, observation.SourceActiveSSDP, observation.SubjectIPv4, churned, observation.AttrDeviceID, udn)
+	rec(2*time.Hour, observation.SourceActiveICMP, observation.SubjectIPv4, moved, observation.AttrLiveness, "up")
+	rec(2*time.Hour, observation.SourceActiveSSDP, observation.SubjectIPv4, moved, observation.AttrDeviceID, udn)
+	rec(2*time.Hour, observation.SourceActiveICMP, observation.SubjectIPv4, merged, observation.AttrLiveness, "up")
+	rec(time.Hour, observation.SourcePassiveDHCP, observation.SubjectMAC, mac, observation.AttrIPBinding, churned)
+	if err := h.st.SetMerge(ctx, entity.HostMerge{Secondary: "ip:" + merged, Primary: udn}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mergedFromOf(t, h, "mac:"+mac); len(got) != 0 {
+		t.Errorf("merged_from on the address's new owner = %v, want none", got)
+	}
+	if got := mergedFromOf(t, h, udn); !slices.Equal(got, []string{"ip:" + merged}) {
+		t.Errorf("merged_from on %s = %v, want its own merge", udn, got)
+	}
+}
+
+// A merge stored against an identifier that has since turned out to be
+// shared (a cloned host key) names no device, so no host lists it.
+func TestMergedFromIgnoresSharedIdentifier(t *testing.T) {
+	h := newExclusionHarness(t)
+	ctx := context.Background()
+	const (
+		ip     = "198.51.100.50"
+		clone  = "198.51.100.51"
+		merged = "198.51.100.52"
+		mac    = "00:00:5e:00:53:63"
+	)
+	key := observation.SSHFingerprintID([]byte("api test cloned key"))
+	sink := observation.NewSink("seed", h.st)
+	at := time.Now().Add(-time.Hour)
+	rec := func(src observation.Source, sty observation.SubjectType, subj string, attr observation.Attribute, v string) {
+		t.Helper()
+		if _, err := sink.Record(ctx, src, sty, subj, attr, v, 90, observation.At(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []string{ip, clone} {
+		rec(observation.SourceActiveICMP, observation.SubjectIPv4, a, observation.AttrLiveness, "up")
+		rec(observation.SourceActiveSSH, observation.SubjectIPv4, a, observation.AttrDeviceID, key)
+	}
+	rec(observation.SourceActiveICMP, observation.SubjectIPv4, merged, observation.AttrLiveness, "up")
+	rec(observation.SourcePassiveARP, observation.SubjectMAC, mac, observation.AttrIPBinding, ip)
+	if err := h.st.SetMerge(ctx, entity.HostMerge{Secondary: "ip:" + merged, Primary: key}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mergedFromOf(t, h, "mac:"+mac); len(got) != 0 {
+		t.Errorf("merged_from = %v, want none: the merge names a shared identifier", got)
+	}
+}

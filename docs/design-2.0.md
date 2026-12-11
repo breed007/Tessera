@@ -268,10 +268,19 @@ explained in one line each.
   and operating system only), the rules behind an inferred answer, other
   answers sources gave, and a disclosure listing every source with what it
   said, how often, how sure and when.
-- **Confidence** for the kind is the reconciler's own figure, decayed with
-  age. For everything else it is the highest confidence a source stated for
-  the held value. An operating system inferred after a kind was found shows
-  no meter rather than borrowing the kind's figure.
+- **Confidence:** the reconciler keeps one figure per device, decayed with
+  age, and it belongs to whichever of kind and operating system it scored
+  first (a stated kind, then a stated OS, then an inferred kind, then an
+  inferred OS). That claim shows it; any other shows the highest confidence a
+  source stated for its value. An inferred answer whose own figure is not kept
+  says "No confidence figure for this inference" rather than borrowing
+  another claim's. A figure that has decayed to nothing says the evidence is
+  old. A value the operator set reads "Set by you".
+- **Correct a claim and Rename** send only the fields the operator changed.
+  Emptying a field hands it back: the operator's own answers for it on this
+  device, including a settled disagreement, are retracted (`clear` on the
+  annotate call), and the sources' winner shows again. Recording an empty
+  value instead would pin "unknown" over every source.
 - **Disagreements** are a sentence each ("According to the controller, its
   model is ..."), disagreements about what the device is first. An operator
   can settle one in place by keeping either answer; a settled one leaves the
@@ -280,7 +289,12 @@ explained in one line each.
   claims section is called "What Tessera has", and the first action is
   "Name this device".
 - **Keep out** excludes the device's hardware address, which follows it to
-  any address, or its address when Tessera has no hardware address.
+  any address, or its address when Tessera has no hardware address. When the
+  only hardware address is randomized, both are offered, and neither is
+  described as following the device.
+- **Results of an action** stay on screen after the ledger redraws and are
+  announced through a live region outside the redrawn part. After Forget,
+  focus goes to the screen's heading.
 - **Rescan** for a device an exclusion keeps out of probing is marked
   unavailable, with the reason beside it, and still says why when pressed.
   The server refuses it too (E2).

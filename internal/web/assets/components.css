@@ -231,6 +231,10 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
    One renderer serves the device dialog (#detail-body.ledger) and the floor's
    right column (.selection.ledger). The name is the one bold thing; the rest
    is quiet ink on the bed. */
+/* Values come from the network and can be one long word (a model with no
+   spaces); they break anywhere rather than widen the page. */
+.ledger, .selection { min-width: 0; overflow-wrap: anywhere; }
+.what-text { min-width: 0; }
 .ledger .addr { color: var(--ink-2); margin: 0; }
 .ledger > h2 { font-size: var(--fs-title); line-height: 1.2; font-weight: var(--w-display); letter-spacing: -0.015em; margin: 2px 0 6px; overflow-wrap: anywhere; }
 .ledger .what { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }

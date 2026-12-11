@@ -218,6 +218,65 @@ func TestClaimConflictFollowsResolution(t *testing.T) {
 	}
 }
 
+// TestClearHandsClaimsBack: an operator's correction can be taken back, and
+// the sources' answer shows again. Recording an empty value could not do it.
+func TestClearHandsClaimsBack(t *testing.T) {
+	ts := setupClaims(t)
+	id := "mac:" + claimMAC
+	hostURL := ts.URL + "/api/v1/host?id=" + url.QueryEscape(id)
+	before := getJSON[HostDetail](t, hostURL).Claims
+	origKind, origModel := claimByKind(t, before, claimKind), claimByKind(t, before, claimModel)
+
+	post := func(body map[string]any, want int) {
+		t.Helper()
+		body["stable_id"] = id
+		r := authPost(t, ts.URL+"/api/v1/host/annotate", body)
+		r.Body.Close()
+		if r.StatusCode != want {
+			t.Fatalf("annotate %v -> %d, want %d", body, r.StatusCode, want)
+		}
+	}
+
+	// Changing one claim leaves the others with their sources.
+	post(map[string]any{"device_class": "printer", "model": "ES-999", "display_name": "Front store"}, 200)
+	got := getJSON[HostDetail](t, hostURL).Claims
+	if k := claimByKind(t, got, claimKind); k.Value != "printer" || k.By != "manual" {
+		t.Fatalf("kind after correction = %q by %q", k.Value, k.By)
+	}
+
+	// Clearing hands each back: the source's value and source return.
+	post(map[string]any{"clear": []string{"device_class", "model", "display_name"}}, 200)
+	got = getJSON[HostDetail](t, hostURL).Claims
+	k, m, n := claimByKind(t, got, claimKind), claimByKind(t, got, claimModel), claimByKind(t, got, claimName)
+	if k.Value != origKind.Value || k.By == "manual" {
+		t.Errorf("kind after clear = %q by %q, want %q from a source", k.Value, k.By, origKind.Value)
+	}
+	if m.Value != origModel.Value || m.By == "manual" {
+		t.Errorf("model after clear = %q by %q, want %q from a source", m.Value, m.By, origModel.Value)
+	}
+	if n.Value != "basement-store" || n.By != "passive_dhcp" {
+		t.Errorf("name after clear = %q by %q", n.Value, n.By)
+	}
+	for _, c := range got {
+		for _, s := range c.Sources {
+			if s.Source == "manual" && (c.Kind == claimKind || c.Kind == claimModel || c.Kind == claimName) {
+				t.Errorf("%s still lists a manual answer %q after clear", c.Kind, s.Value)
+			}
+		}
+	}
+
+	// A settled disagreement is handed back too, and opens again.
+	r := authPost(t, ts.URL+"/api/conflict/resolve", map[string]any{"subject": id, "attribute": "model", "value": "ES-420", "source": "passive_mdns"})
+	r.Body.Close()
+	post(map[string]any{"clear": []string{"model"}}, 200)
+	if m := claimByKind(t, getJSON[HostDetail](t, hostURL).Claims, claimModel); m.Conflict == nil || m.By == "manual" {
+		t.Errorf("model after clearing a resolution = %+v, want the open disagreement back", m)
+	}
+
+	post(map[string]any{"clear": []string{"os_guess"}}, 400)
+	post(map[string]any{"clear": []string{"model"}, "model": "ES-1"}, 400)
+}
+
 // TestBuildClaimsEdges covers what the seeded device does not: an inferred
 // kind with its rules, a component name that is no model, a maker read from
 // the registry, an identity the device publishes about itself, and a
@@ -285,6 +344,33 @@ func TestBuildClaimsEdges(t *testing.T) {
 		if c.Kind == claimFirmware {
 			t.Error("a firmware claim with nothing behind it")
 		}
+	}
+}
+
+// TestClaimConfidenceIsNeverBorrowed: host.Confidence holds one claim's
+// figure. When a source states the OS and inference fills the kind, the
+// number is the OS's; the inferred kind must not show it as its own. An
+// operator's own value reads as theirs, not as a decayed figure.
+func TestClaimConfidenceIsNeverBorrowed(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	h := entity.Host{
+		StableID: "mac:00:00:5e:00:53:31", DeviceClass: "server", DeviceClassBy: "inferred",
+		DeviceClassRules: []string{"port:ssh"}, OSGuess: "Linux", OSGuessBy: "unifi", Confidence: 80,
+	}
+	obs := []observation.Observation{{Source: observation.SourceUniFi, Subject: "00:00:5e:00:53:31", Attribute: observation.AttrOSGuess, Value: "Linux", Confidence: 85, ObservedAt: at}}
+	cs := buildClaims(h, nil, nil, obs, nil)
+	if k := claimByKind(t, cs, claimKind); k.Confidence != 0 {
+		t.Errorf("inferred kind confidence = %d, want 0 (80 belongs to the OS)", k.Confidence)
+	}
+	if o := claimByKind(t, cs, claimOS); o.Confidence != 80 {
+		t.Errorf("os confidence = %d, want the host's 80", o.Confidence)
+	}
+
+	// An operator's kind: their stated confidence, whatever the decayed figure.
+	h = entity.Host{StableID: "mac:00:00:5e:00:53:32", DeviceClass: "printer", DeviceClassBy: "manual", Confidence: 0}
+	obs = []observation.Observation{{Source: observation.SourceManual, Subject: "mac:00:00:5e:00:53:32", Attribute: observation.AttrDeviceClass, Value: "printer", Confidence: 100, ObservedAt: at}}
+	if k := claimByKind(t, buildClaims(h, nil, nil, obs, nil), claimKind); k.By != "manual" || k.Confidence != 100 {
+		t.Errorf("manual kind = %q at %d, want manual at 100", k.By, k.Confidence)
 	}
 }
 

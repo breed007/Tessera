@@ -30,6 +30,60 @@ type annotateRequest struct {
 	Tags        *[]string `json:"tags,omitempty"`
 	Notes       *string   `json:"notes,omitempty"`
 	Icon        *string   `json:"icon,omitempty"` // icon id; "" reverts to auto (§M12)
+	// Clear hands claims back to the sources (2.0 U3): every value an
+	// operator set for them on this device is retracted, including a
+	// conflict resolution, so the reconciler's own winner shows again.
+	// Recording an empty value does not do that: an empty kind is dropped
+	// and the older correction stays, and an empty model wins as "unknown".
+	Clear []string `json:"clear,omitempty"` // display_name | device_class | model
+}
+
+// clearable maps each claim an operator can hand back to the attributes their
+// own answers for it are recorded under. A name can also have been settled as
+// a hostname conflict.
+var clearable = map[string][]observation.Attribute{
+	"display_name": {observation.AttrDisplayName, observation.AttrHostname},
+	"device_class": {observation.AttrDeviceClass},
+	"model":        {observation.AttrModel},
+}
+
+// clearManual retracts the operator's own observations of attrs on the
+// device's subjects (its key and its hardware addresses) and any recorded
+// resolution, returning how many log rows were removed.
+func (s *Server) clearManual(ctx context.Context, stableID string, attrs []observation.Attribute) (int64, error) {
+	subjects := []string{stableID, stableIDValue(stableID)}
+	if snap, err := s.entitiesAll(ctx); err == nil {
+		if h, ok := findHost(snap, stableID); ok {
+			for _, i := range snap.Interfaces {
+				if i.HostID == h.ID {
+					subjects = append(subjects, i.MAC)
+				}
+			}
+		}
+	}
+	obs, err := s.store.ForSubjects(ctx, dedupe(subjects))
+	if err != nil {
+		return 0, err
+	}
+	want := map[observation.Attribute]bool{}
+	for _, a := range attrs {
+		want[a] = true
+		if err := s.store.DeleteResolution(ctx, stableID, string(a)); err != nil {
+			return 0, err
+		}
+	}
+	var removed int64
+	for _, o := range obs {
+		if o.Source != observation.SourceManual || !want[o.Attribute] {
+			continue
+		}
+		n, err := s.store.DeleteObservation(ctx, o.ID)
+		if err != nil {
+			return removed, err
+		}
+		removed += n
+	}
+	return removed, nil
 }
 
 func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +111,20 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
+	// Clear is checked before anything is written: an unknown name, or a
+	// claim both cleared and set, changes nothing.
+	set := map[string]bool{"display_name": req.DisplayName != nil, "device_class": req.DeviceClass != nil, "model": req.Model != nil}
+	for _, c := range req.Clear {
+		if _, ok := clearable[c]; !ok {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("clear: %q is not one of display_name, device_class, model", c))
+			return
+		}
+		if set[c] {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("clear: %s is also being set; do one or the other", c))
+			return
+		}
+	}
+
 	wrote := false
 	// The 1.x ignored flag is an exclusion now. It goes first, so a request
 	// that cannot be honored changes nothing.
@@ -78,6 +146,13 @@ func (s *Server) handleAnnotate(w http.ResponseWriter, r *http.Request) {
 		}
 		if !*req.Ignored && still != nil {
 			writeErr(w, http.StatusConflict, fmt.Sprintf("exclusion %d (%s, %s) also keeps this device out of review, so nothing was changed; an admin can remove it in Settings, or through DELETE /api/v1/exclusions/%d", still.ID, still.Target, still.Reach, still.ID))
+			return
+		}
+		wrote = true
+	}
+	for _, c := range dedupe(append([]string(nil), req.Clear...)) {
+		if _, err := s.clearManual(ctx, req.StableID, clearable[c]); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		wrote = true

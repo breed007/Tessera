@@ -1098,8 +1098,12 @@ async function forgetDevice(stableId, name) {
   await mutate(async () => {
     try {
       const r = await post("/api/host/forget", { stable_id: stableId });
-      toast(`Forgotten — ${r.observations_removed} records removed`);
       closePanels();
+      toast(`Forgotten — ${r.observations_removed} records removed`);
+      // Whatever opened the device may be the device itself, about to go:
+      // put focus on the screen's heading rather than leave it on the page.
+      const heading = currentView === "network" ? $("net-title") : document.querySelector(`#view-${currentView} h1`);
+      if (heading) { heading.setAttribute("tabindex", "-1"); heading.focus(); }
       refresh();
     } catch (e) { toast(e.message); }
   });
@@ -1281,15 +1285,29 @@ const REACH_ONE_LINE = {
   hidden: "Hidden: left out of lists and exports for viewers, and neither probed nor alerted on.",
 };
 
-// keepOutTarget is what a Keep out from the ledger excludes: the device's
-// hardware address, which follows it to any address, or failing that the
-// address it holds now.
-function keepOutTarget(d) {
+// keepOutTargets lists what a Keep out from the ledger can exclude, the
+// usual choice first. A fixed hardware address follows the device to any
+// address. A randomized one is the device's own choice and can change, so
+// the address it holds now is offered beside it, and neither is promised to
+// follow it.
+function keepOutTargets(d) {
   const ifs = d.interfaces || [];
-  const mac = (ifs.find((i) => !i.is_randomized) || ifs[0] || {}).mac;
-  if (mac) return { target: mac, what: "its hardware address, so it follows the device to any address" };
   const ip = ((d.addresses || [])[0] || {}).ip;
-  return ip ? { target: ip, what: "the address it holds now" } : null;
+  const fixed = ifs.find((i) => !i.is_randomized);
+  if (fixed) return [{ target: fixed.mac, what: "its hardware address, so it follows the device to any address" }];
+  const out = [];
+  if (ifs[0]) out.push({ target: ifs[0].mac, what: "its hardware address, which is randomized: the device can change it, and the exclusion will not follow a new one" });
+  if (ip) out.push({ target: ip, what: "the address it holds now, which another device can hold later" });
+  return out;
+}
+
+// claimHint says, under an edit field, where the value shown came from and
+// what saving or clearing it will do.
+function claimHint(d, kind) {
+  const c = (d.claims || []).find((x) => x.kind === kind);
+  if (c && c.by === "manual") return "You set this. Clear it to hand it back to the sources.";
+  if (c && c.value && c.by) return `Now from ${esc(LEDGER.sourcePhrase(c.by))}. What you enter is held over every source.`;
+  return "No source has said. What you enter is held over every source.";
 }
 
 // ledgerExclusions states each exclusion in effect, in one line, with a way
@@ -1323,24 +1341,24 @@ function ledgerActions(d) {
     `<button type="button" class="button" id="ledger-rescan"${refused ? ' aria-disabled="true" aria-describedby="ledger-rescan-why"' : ""}>${ICON("rescan")}Rescan</button>` +
     `</div>` +
     (refused ? `<p class="note" id="ledger-rescan-why">${esc(refused)}</p>` : "") +
-    `<p class="note ledger-status" id="ledger-status" role="status"></p>` +
+    `<p class="note ledger-status" id="ledger-status"></p>` +
     ledgerForms(d);
 }
 
 function ledgerForms(d) {
   const h = d.host;
-  const ko = keepOutTarget(d);
+  const kos = keepOutTargets(d);
   const field = (id, label, value, hint, attrs) =>
     `<div class="control"><label for="${id}">${label}</label><input class="input" type="text" id="${id}" value="${esc(value || "")}"${hint ? ` aria-describedby="${id}-hint"` : ""}${attrs || ""}>` +
     (hint ? `<p class="hint" id="${id}-hint">${hint}</p>` : "") + `</div>`;
   const submit = (label) => `<div class="actions"><button type="submit" class="button primary">${label}</button><button type="button" class="button quiet" data-cancel>Cancel</button></div>`;
   return `<form id="lf-correct" class="ledger-form hidden" aria-label="Correct a claim">` +
-    `<p class="note">What you enter here is held over every source until you change it. Clear a field to hand it back to the sources.</p>` +
-    field("lf-kind", "Kind", h.device_class, "", ' placeholder="For example: NAS, printer, camera"') +
-    field("lf-model", "Model", h.model, "") +
+    `<p class="note">Only what you change is saved. A value you set is held over every source until you clear it, which hands it back to the sources.</p>` +
+    field("lf-kind", "Kind", h.device_class, claimHint(d, "kind"), ' placeholder="For example: NAS, printer, camera"') +
+    field("lf-model", "Model", h.model, claimHint(d, "model")) +
     submit("Save correction") + `</form>` +
     `<form id="lf-rename" class="ledger-form hidden" aria-label="Rename">` +
-    field("lf-name", "Name", h.display_name, "Shown everywhere in Tessera in place of the name the sources give.") +
+    field("lf-name", "Name", h.display_name, "Shown everywhere in Tessera in place of the name the sources give. " + claimHint(d, "name")) +
     submit("Rename") + `</form>` +
     `<form id="lf-notes" class="ledger-form hidden" aria-label="Notes and tags">` +
     `<div class="control"><label for="lf-note">Notes</label><textarea class="input" id="lf-note" rows="3">${esc(h.notes || "")}</textarea></div>` +
@@ -1348,8 +1366,11 @@ function ledgerForms(d) {
     `<label class="check"><input type="checkbox" id="lf-expected"${h.is_expected ? " checked" : ""}> Expected on this network</label>` +
     submit("Save notes") + `</form>` +
     `<form id="lf-keepout" class="ledger-form hidden" aria-label="Keep out">` +
-    (ko
-      ? `<p class="note">Applies to ${esc(ko.target)}, ${esc(ko.what)}.</p>` +
+    (kos.length
+      ? (kos.length === 1
+        ? `<p class="note">Applies to ${esc(kos[0].target)}, ${esc(kos[0].what)}.</p>`
+        : `<fieldset class="reach"><legend>Keep out by</legend>` + kos.map((k, i) =>
+          `<label class="check"><input type="radio" name="lf-target" value="${esc(k.target)}"${i === 0 ? " checked" : ""}> ${esc(k.target)}, ${esc(k.what)}.</label>`).join("") + `</fieldset>`) +
         `<fieldset class="reach"><legend>What Tessera should stop doing</legend>` +
         ["no-probe", "no-alert", "hidden"].map((r, i) =>
           `<label class="check"><input type="radio" name="lf-reach" value="${r}"${i === 0 ? " checked" : ""}> ${esc(REACH_ONE_LINE[r])}</label>`).join("") +
@@ -1425,18 +1446,33 @@ async function ledgerMore(d) {
 // out by screen readers) and as a toast.
 // quiet keeps it off the page when the same words are already showing, so it
 // is announced without being printed twice.
+//
+// The announcement goes to #ledger-live, which sits in the dialog outside the
+// ledger's redrawn body, so a redraw after the action cannot wipe it before a
+// screen reader reads it. It is emptied first so the same words twice are
+// announced twice.
+let ledgerLast = { msg: "", quiet: false };
 function ledgerSay(msg, quiet) {
-  for (const s of document.querySelectorAll(".ledger-status")) {
-    s.classList.toggle("sr-only", Boolean(quiet));
-    s.textContent = msg;
-  }
+  ledgerLast = { msg, quiet: Boolean(quiet) };
+  showLedgerStatus();
+  const live = $("ledger-live");
+  live.textContent = "";
+  setTimeout(() => { live.textContent = msg; }, 50);
   toast(msg);
 }
+function showLedgerStatus() {
+  for (const s of document.querySelectorAll(".ledger-status")) {
+    s.classList.toggle("sr-only", ledgerLast.quiet);
+    s.textContent = ledgerLast.msg;
+  }
+}
 
-// reopenLedger redraws the ledger after an action and puts focus back on its
-// title, so a keyboard user does not land at the top of the page.
+// reopenLedger redraws the ledger after an action, keeps the result of the
+// action on screen, and puts focus back on its title, so a keyboard user
+// does not land at the top of the page.
 async function reopenLedger(id) {
   await openHost(id);
+  showLedgerStatus();
   const t = $("ledger-title");
   if (t) t.focus();
   refresh();
@@ -1474,13 +1510,24 @@ function wireLedger(root, d, id) {
     });
   };
   const on = (fid, fn) => { const f = root.querySelector("#" + fid); if (f) f.onsubmit = (e) => { e.preventDefault(); fn(f); }; };
-  on("lf-correct", (f) => annotate({ device_class: f.querySelector("#lf-kind").value.trim(), model: f.querySelector("#lf-model").value.trim() }, "Correction saved"));
-  on("lf-rename", (f) => annotate({ display_name: f.querySelector("#lf-name").value.trim() }, "Renamed"));
+  // Only what changed is sent; an emptied field is cleared, which hands it
+  // back to the sources instead of pinning an empty value.
+  const correct = (fields, done) => {
+    const body = LEDGER.correction(fields);
+    if (!body) { ledgerSay("Nothing changed"); return; }
+    annotate(body, body.clear && Object.keys(body).length === 1 ? "Handed back to the sources" : done);
+  };
+  on("lf-correct", (f) => correct({
+    device_class: [h.device_class, f.querySelector("#lf-kind").value],
+    model: [h.model, f.querySelector("#lf-model").value],
+  }, "Correction saved"));
+  on("lf-rename", (f) => correct({ display_name: [h.display_name, f.querySelector("#lf-name").value] }, "Renamed"));
   on("lf-notes", (f) => annotate({ notes: f.querySelector("#lf-note").value, tags: splitList(f.querySelector("#lf-tags").value), is_expected: f.querySelector("#lf-expected").checked }, "Notes saved"));
   on("lf-keepout", async (f) => {
-    const ko = keepOutTarget(d);
-    if (!ko) return;
-    const body = { target: ko.target, reach: f.querySelector('input[name="lf-reach"]:checked').value, reason: f.querySelector("#lf-reason").value.trim() };
+    const kos = keepOutTargets(d);
+    if (!kos.length) return;
+    const picked = f.querySelector('input[name="lf-target"]:checked');
+    const body = { target: picked ? picked.value : kos[0].target, reach: f.querySelector('input[name="lf-reach"]:checked').value, reason: f.querySelector("#lf-reason").value.trim() };
     const days = parseInt(f.querySelector("#lf-days").value, 10);
     if (days > 0) body.expires_in_days = days;
     await mutate(async () => {
@@ -2536,7 +2583,7 @@ function renderSelection(quiet) {
     : !e.family ? "Hidden device"
     : e.name || (e.family === "unknown" ? "Not yet identified" : "Unnamed device");
   const what = inUse && e.family
-    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span>${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class && e.device_class.toLowerCase() !== MOS.FAMILY_LABEL[e.family].toLowerCase() ? ", " + esc(e.device_class) : ""}</p>`
+    ? `<p class="what"><span class="${MOS.tileClass(e)}" aria-hidden="true"></span><span class="what-text">${esc(MOS.FAMILY_LABEL[e.family])}${e.device_class && e.device_class.toLowerCase() !== MOS.FAMILY_LABEL[e.family].toLowerCase() ? ", " + esc(e.device_class) : ""}</span></p>`
     : "";
   const row = (k, v) => (v ? `<tr><th scope="row">${k}</th><td><span class="val">${esc(v)}</span></td></tr>` : "");
   const claims = inUse && e.family
@@ -2606,7 +2653,18 @@ $("detail").addEventListener("keydown", (e) => {
   if (e.shiftKey && (document.activeElement === first || !$("detail").contains(document.activeElement))) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
-function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+// toast shows a short result and announces it through #page-live, a live
+// region that is always on the page (a node inserted with its text already in
+// it is not reliably read). With the device dialog open, its own region
+// (#ledger-live) speaks instead, since a modal hides the rest of the page.
+function toast(msg) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; t.setAttribute("aria-hidden", "true");
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
+  if (panelOpen()) return;
+  const live = $("page-live");
+  live.textContent = "";
+  setTimeout(() => { live.textContent = msg; }, 50);
+}
 
 $("detail-close").onclick = closePanels;
 $("overlay").onclick = closePanels;

@@ -242,8 +242,19 @@
   // lone hint is low.
   function confLabel(conf) { return conf >= 70 ? "high" : conf >= 40 ? "medium" : "low"; }
 
+  // confidenceHtml is the confidence line for a claim with a value. An
+  // operator's own value reads as theirs. A zero says why there is no meter:
+  // a source's figure fades as its evidence ages (it is not a guess that got
+  // worse), and an inferred kind whose figure is not kept shows none rather
+  // than borrowing another claim's.
+  function confidenceHtml(c) {
+    if (c.by === "manual") return `<span class="conf-words">Set by you</span>`;
+    if (c.confidence) return meter(c.confidence);
+    if (c.by === "inferred") return `<span class="conf-words">No confidence figure for this inference</span>`;
+    return `<span class="conf-words">Confidence has faded: the evidence is old</span>`;
+  }
+
   function meter(n) {
-    if (!n) return "";
     const v = Math.max(0, Math.min(100, Math.round(n)));
     return `<span class="conf-words">${cap(confLabel(v))} confidence</span><span class="meter" role="img" aria-label="Confidence ${v} out of 100" title="Confidence ${v} out of 100"><b style="width:${v}%"></b></span>`;
   }
@@ -266,7 +277,7 @@
     const label = c.kind === "address" && i > 0 ? "Earlier address" : CLAIM_LABEL[c.kind] || c.kind;
     const v = claimValue(c);
     const val = v ? `<span class="val">${esc(v)}</span>` : `<span class="val none">Unknown</span>`;
-    const conf = v && (c.kind === "kind" || c.kind === "model" || c.kind === "os") ? meter(c.confidence) : "";
+    const conf = v && (c.kind === "kind" || c.kind === "model" || c.kind === "os") ? confidenceHtml(c) : "";
     const rules = c.rules && c.rules.length
       ? `<span class="rules">Rules: ${c.rules.map((r) => `<code class="rule-chip">${esc(r)}</code>`).join(" ")}</span>` : "";
     const other = !c.conflict && c.kind !== "identity" && c.kind !== "address" ? otherAnswers(c) : [];
@@ -275,7 +286,7 @@
     const flag = c.conflict ? `<span class="disputed">Disputed</span>` : "";
     const meta = conf || flag ? `<span class="meta">${flag}${conf}</span>` : "";
     const n = (c.sources || []).length;
-    const srcs = n ? `<details class="sources"><summary>${n === 1 ? "1 source" : n + " sources"}</summary><ul>${(c.sources || []).map((s) => sourceItem(c, s)).join("")}</ul></details>` : "";
+    const srcs = n ? `<details class="sources"><summary>${n === 1 ? "1 source" : n + " sources"}<span class="sr-only"> for ${esc(label.toLowerCase())}</span></summary><ul>${(c.sources || []).map((s) => sourceItem(c, s)).join("")}</ul></details>` : "";
     return `<tr${c.conflict ? ' class="disputed-row"' : ""}><th scope="row">${esc(label)}</th>` +
       `<td>${val}${meta}<span class="why">${esc(whyLine(c, ctx))}</span>${rules}${otherLine}${srcs}</td></tr>`;
   }
@@ -332,7 +343,7 @@
 
     let html = `<p class="addr">${addrLine}</p>` +
       `<h2 id="${esc(tid)}" tabindex="-1">${esc(title(d))}</h2>` +
-      `<p class="what"><span class="tile f-${esc(fam)}" aria-hidden="true"></span>${esc(what || "Kind not known")}</p>`;
+      `<p class="what"><span class="tile f-${esc(fam)}" aria-hidden="true"></span><span class="what-text">${esc(what || "Kind not known")}</span></p>`;
 
     const cs = conflicts(claims);
     if (cs.length) {
@@ -391,7 +402,27 @@
     return items.length ? `<ol class="timeline">${items.join("")}</ol>` : `<p class="note">Nothing has changed since Tessera first saw it.</p>`;
   }
 
+  // correction turns what an operator left in an edit form into an annotate
+  // request: only the fields they changed, and a field they emptied is
+  // cleared, which hands it back to the sources. fields maps an API field
+  // (display_name, device_class, model) to [what was shown, what is there
+  // now]. Returns null when nothing changed.
+  function correction(fields) {
+    const body = {};
+    const clear = [];
+    for (const [k, [was, now]] of Object.entries(fields)) {
+      const before = String(was || "").trim();
+      const after = String(now || "").trim();
+      if (after === before) continue;
+      if (after === "") clear.push(k);
+      else body[k] = after;
+    }
+    if (clear.length) body.clear = clear;
+    return Object.keys(body).length ? body : null;
+  }
+
   root.TesseraLedger = {
+    correction,
     SOURCE_LABELS, sourceLabel, sourcePhrase, CLAIM_LABEL, fmtDay, join,
     whyLine, otherAnswers, conflicts, conflictSentence, conflictTitle, claimValue,
     identified, title, render, historyList, confLabel,

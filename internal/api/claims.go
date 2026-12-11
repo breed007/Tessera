@@ -52,8 +52,10 @@ type Claim struct {
 	By    string   `json:"by,omitempty"`
 	Rules []string `json:"rules,omitempty"`
 	// Confidence is 0-100 for the held value, 0 when nothing scores it. For
-	// kind it is the reconciler's own figure (decayed with age); otherwise it
-	// is the highest confidence a source stated for the held value.
+	// whichever of kind and os the reconciler scored (see confidenceOwner) it
+	// is the reconciler's own figure, decayed with age, so it can reach 0;
+	// otherwise, and for a value an operator set, it is the highest
+	// confidence a source stated for the held value.
 	Confidence int `json:"confidence"`
 	// FirstSeen and LastSeen bound the evidence for the held value.
 	FirstSeen *time.Time `json:"first_seen,omitempty"`
@@ -221,8 +223,13 @@ func buildClaims(h entity.Host, ifaces []entity.Interface, addrs []entity.Addres
 		return deviceclass.Normalize(o.Value)
 	}).claim(claimKind, h.DeviceClassBy)
 	kind.Rules = h.DeviceClassRules
-	if h.DeviceClass != "" {
+	owner := confidenceOwner(h)
+	if owner == claimKind && kind.By != string(observation.SourceManual) {
 		kind.Confidence = h.Confidence
+	} else if kind.By == string(observation.SourceInferred) {
+		// The host's figure belongs to the OS here, and the inference's own
+		// figure is not kept: no number rather than a borrowed one.
+		kind.Confidence = 0
 	}
 	out = append(out, kind)
 
@@ -251,12 +258,12 @@ func buildClaims(h entity.Host, ifaces []entity.Interface, addrs []entity.Addres
 	}
 	out = append(out, vc)
 
-	// Operating system. Its confidence is the host's only when the OS set it
-	// (no kind was found); otherwise the highest an agreeing source stated.
+	// Operating system. Its confidence is the host's only when the OS set it;
+	// otherwise the highest an agreeing source stated.
 	osc := byAttr(h.OSGuess, one(observation.AttrOSGuess), raw).claim(claimOS, h.OSGuessBy)
 	osc.Detail = h.OSVersion
 	osc.Rules = h.OSGuessRules
-	if h.OSGuess != "" && h.DeviceClass == "" {
+	if owner == claimOS && osc.By != string(observation.SourceManual) {
 		osc.Confidence = h.Confidence
 	}
 	out = append(out, osc)
@@ -307,6 +314,26 @@ func buildClaims(h entity.Host, ifaces []entity.Interface, addrs []entity.Addres
 		}
 	}
 	return out
+}
+
+// confidenceOwner names the claim whose figure the reconciler stored in
+// host.Confidence. It sets the field once, in this order: a kind a source
+// stated, then an OS a source stated, then an inferred kind, then an inferred
+// OS (reconcile/engine.go). Any other claim showing that number would be
+// borrowing it.
+func confidenceOwner(h entity.Host) string {
+	stated := func(by string) bool { return by != "" && by != string(observation.SourceInferred) }
+	switch {
+	case h.DeviceClass != "" && stated(h.DeviceClassBy):
+		return claimKind
+	case h.OSGuess != "" && stated(h.OSGuessBy):
+		return claimOS
+	case h.DeviceClass != "":
+		return claimKind
+	case h.OSGuess != "":
+		return claimOS
+	}
+	return ""
 }
 
 // identityClaim says what keys the device: a MAC, an identifier it publishes

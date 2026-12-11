@@ -142,3 +142,32 @@ test("the confidence meter is labeled and never the only carrier", () => {
   assert.equal(L.confLabel(40), "medium");
   assert.equal(L.confLabel(70), "high");
 });
+
+test("a correction sends only what changed, and an emptied field is handed back", () => {
+  // Changing only the kind leaves the model alone.
+  assert.deepEqual({ ...L.correction({ device_class: ["NAS", "printer"], model: ["ES-410", "ES-410"] }) }, { device_class: "printer" });
+  // Clearing a field asks the server to retract the operator's value rather
+  // than record an empty one.
+  const cleared = L.correction({ device_class: ["printer", "  "], model: ["ES-410", "ES-999"] });
+  assert.equal(cleared.model, "ES-999");
+  assert.deepEqual([...cleared.clear], ["device_class"]);
+  assert.equal("device_class" in cleared, false);
+  // Whitespace-only edits are no change at all.
+  assert.equal(L.correction({ display_name: ["Basement store", " Basement store "] }), null);
+  // Filling an empty field sets it.
+  assert.deepEqual({ ...L.correction({ model: ["", "ES-1"] }) }, { model: "ES-1" });
+});
+
+test("a claim with no meter says why", () => {
+  const row = (c) => L.render({ host: { device_class: "x" }, claims: [c] }, { mode: "aside" });
+  assert.match(row({ kind: "kind", value: "printer", by: "manual", confidence: 100, sources: [] }), /<span class="conf-words">Set by you<\/span>/);
+  assert.doesNotMatch(row({ kind: "kind", value: "printer", by: "manual", confidence: 100, sources: [] }), /class="meter"/);
+  assert.match(row({ kind: "kind", value: "server", by: "inferred", rules: ["port:ssh"], confidence: 0, sources: [] }), /No confidence figure for this inference/);
+  assert.match(row({ kind: "kind", value: "NAS", by: "unifi", confidence: 0, sources: [] }), /Confidence has faded: the evidence is old/);
+});
+
+test("each source disclosure names its claim for screen readers", () => {
+  const html = L.render(nas(), { mode: "aside" });
+  assert.match(html, /<summary>3 sources<span class="sr-only"> for kind<\/span><\/summary>/);
+  assert.match(html, /<summary>1 source<span class="sr-only"> for operating system<\/span><\/summary>|<summary>1 source<span class="sr-only"> for maker<\/span><\/summary>/);
+});

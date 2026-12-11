@@ -188,10 +188,13 @@ else:
 - each run of another MAC's bindings to the address, from ten minutes before
   its first binding to ten minutes after its last (one pass records a name
   seconds before or after the binding that goes with it). A binding made
-  within ten minutes of one by the owner is not another holder's: two MACs
-  that answer for the address together (a MAC-translating extender, a shared
-  VRRP or CARP address) are co-holders, and what is recorded then stays with
-  the device the address is keyed to;
+  within ten minutes of one by the owner, when the owner binds again before
+  the other MAC's last binding, is not another holder's: two MACs that answer
+  for the address together (a MAC-translating extender, a shared VRRP or
+  CARP address) are co-holders, and what is recorded then stays with the
+  device the address is keyed to. A newcomer that takes the address minutes
+  after the owner's last binding, and has gone before the owner returns, is
+  a successive holder, not a co-holder;
 - each episode of an identifier seen there that is not the current device's
   (for a MAC owner: any identifier not anchored to that MAC), widened the
   same way;

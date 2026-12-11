@@ -6,12 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -300,9 +299,25 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 		where = append(where, c)
 		args = append(args, a...)
 	}
-	if c, a := excludeSpans(f.ExcludeSpans); c != "" {
-		where = append(where, c)
-		args = append(args, a...)
+	// The spans go in an indexed temporary table on a connection of this
+	// call's own, so each row is matched against its address's spans only.
+	var db interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	} = s.db
+	if len(f.ExcludeSpans) > 0 {
+		conn, err := s.db.Conn(ctx)
+		if err != nil {
+			return nil, 0, fmt.Errorf("sqlite: observations connection: %w", err)
+		}
+		defer conn.Close()
+		if err := loadSpans(ctx, conn, f.ExcludeSpans); err != nil {
+			return nil, 0, err
+		}
+		defer conn.ExecContext(context.WithoutCancel(ctx), `DELETE FROM temp.foreign_spans`) //nolint:errcheck // emptied again before the next use
+		db = conn
+		where = append(where, `NOT EXISTS (SELECT 1 FROM temp.foreign_spans AS sp WHERE sp.ip = observations.subject
+			AND sp.from_at <= observations.observed_at AND observations.observed_at < sp.to_at)`)
 	}
 	clause := ""
 	if len(where) > 0 {
@@ -310,7 +325,7 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 	}
 
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(1) FROM observations "+clause, args...).Scan(&total); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(1) FROM observations "+clause, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("sqlite: count observations: %w", err)
 	}
 	limit := f.Limit
@@ -321,7 +336,7 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := db.QueryContext(ctx, `
 		SELECT id, observed_at, source, collector_id, subject_type, subject, attribute, value, confidence, raw
 		FROM observations `+clause+` ORDER BY observed_at DESC, id DESC LIMIT ? OFFSET ?`,
 		append(append([]any{}, args...), limit, offset)...)
@@ -370,27 +385,41 @@ func excludeSubjects(subjects []string) (string, []any) {
 	return "subject NOT IN (" + marks + ") AND value NOT IN (" + marks + ")", args
 }
 
-// excludeSpans builds the clause leaving out rows about each address
-// recorded inside one of its spans (From inclusive, To exclusive, a zero From
-// open to the past).
-func excludeSpans(spans map[string][]entity.Span) (string, []any) {
-	var parts []string
-	var args []any
-	for _, ip := range slices.Sorted(maps.Keys(spans)) {
-		for _, sp := range spans[ip] {
-			if sp.From.IsZero() {
-				parts = append(parts, "(subject = ? AND observed_at < ?)")
-				args = append(args, ip, ft(sp.To))
-				continue
+// loadSpans fills the connection's temporary foreign_spans table with the
+// spans to leave out: rows about each address recorded inside one of its
+// spans (From inclusive, To exclusive, a zero From open to the past). The
+// spans travel as one JSON parameter, because an address that changed hands
+// often has many, and a clause per span would pass SQLite's limits on
+// expression depth and bound parameters (2.0 B2 follow-up).
+func loadSpans(ctx context.Context, conn *sql.Conn, spans map[string][]entity.Span) error {
+	var rows [][3]string
+	for ip, list := range spans {
+		for _, sp := range list {
+			from := ""
+			if !sp.From.IsZero() {
+				from = ft(sp.From)
 			}
-			parts = append(parts, "(subject = ? AND observed_at >= ? AND observed_at < ?)")
-			args = append(args, ip, ft(sp.From), ft(sp.To))
+			rows = append(rows, [3]string{ip, from, ft(sp.To)})
 		}
 	}
-	if len(parts) == 0 {
-		return "", nil
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return fmt.Errorf("sqlite: foreign spans: %w", err)
 	}
-	return "NOT (" + strings.Join(parts, " OR ") + ")", args
+	for _, q := range []string{
+		`CREATE TEMP TABLE IF NOT EXISTS foreign_spans (ip TEXT NOT NULL, from_at TEXT NOT NULL, to_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS temp.foreign_spans_ip ON foreign_spans (ip, from_at)`,
+		`DELETE FROM temp.foreign_spans`,
+	} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("sqlite: foreign spans: %w", err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO temp.foreign_spans (ip, from_at, to_at)
+		SELECT value->>0, value->>1, value->>2 FROM json_each(?)`, string(b)); err != nil {
+		return fmt.Errorf("sqlite: foreign spans: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]string, []string, error) {

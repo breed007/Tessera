@@ -45,7 +45,8 @@ type Client struct {
 	http     *http.Client
 	unifiOS  bool // UniFi OS console (proxy path + /api/auth/login) vs legacy software controller
 	loggedIn bool
-	relogged bool // a 401 has already led to a new login this poll
+	relogged bool  // a 401 has already led to a new login this poll
+	loginErr error // this poll's failed login, returned without trying again
 }
 
 // New builds a Client. TLS verification is controlled by cfg.VerifyTLS;
@@ -83,12 +84,25 @@ func normalizeBaseURL(u string) string {
 	return u
 }
 
+// newPoll starts a poll cycle's login budget: one new login after a 401,
+// and no second try after a failed login.
+func (c *Client) newPoll() {
+	c.relogged = false
+	c.loginErr = nil
+}
+
 // login establishes a session for username/password auth. No-op for API-key auth.
-// It must never log the credential.
-func (c *Client) login(ctx context.Context) error {
+// It must never log the credential. A login that failed is not tried again in
+// the same poll: a wrong password would otherwise cost one failed login per
+// endpoint.
+func (c *Client) login(ctx context.Context) (err error) {
 	if c.cfg.Auth.usesAPIKey() || c.loggedIn {
 		return nil
 	}
+	if c.loginErr != nil {
+		return c.loginErr
+	}
+	defer func() { c.loginErr = err }()
 	path := "/api/login"
 	if c.unifiOS {
 		path = "/api/auth/login" // UniFi OS consoles authenticate at the root, not under /proxy/network

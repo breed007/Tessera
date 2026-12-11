@@ -90,7 +90,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	now := time.Now()
 	var emits []emit
 	var firstErr error
-	p.client.relogged = false
+	p.client.newPoll()
 
 	// Honeypots first: the exclusions are in place before anything else this
 	// poll writes, and before the first sweep (which waits for this poll).

@@ -1786,8 +1786,9 @@ function wireSecrets(root) {
       replace.textContent = "Replace";
       replace.setAttribute("aria-expanded", "false");
       clear.textContent = clearing ? "Undo" : "Clear";
-      word.textContent = clearing ? SET.SECRET_WORDS.clear : SET.SECRET_WORDS.set;
-      setSay(clearing ? "Will be cleared when you save." : "Kept.");
+      const clearWords = box.dataset.env ? SET.SECRET_WORDS.clearEnv : SET.SECRET_WORDS.clear;
+      word.textContent = clearing ? clearWords : SET.SECRET_WORDS.set;
+      setSay(clearing ? clearWords : "Kept.");
     }
   });
 }
@@ -1866,14 +1867,21 @@ const SECTION_RENDER = {
         return;
       }
       form.reset();
-      setSay("Password changed. Use it the next time you sign in.");
+      setSay(SET.PASSWORD_SAID);
+    });
+    $("so-go").addEventListener("click", async () => {
+      const out = $("so-result");
+      out.textContent = "";
+      try { await post("/api/me/logout-others", {}); }
+      catch (e) { out.textContent = `Not done: ${errText(e)}. Try again.`; return; }
+      out.textContent = SET.OTHERS_SAID;
     });
   },
 
   async scanning(body, head) {
     const e = st.s.editable;
     const nets = await getJSON("/api/setup/networks").then((r) => r.networks || []).catch(() => []);
-    body.innerHTML = head + SET.scanningHTML(e, { networks: nets });
+    body.innerHTML = head + SET.scanningHTML(e, { networks: nets, savedWarnings: st.s.scan_warnings });
     const form = $("st-form");
     const update = () => {
       const chk = SET.scanCheck($("scan-ranges").value, e.active_probe_subnets);
@@ -1910,7 +1918,7 @@ const SECTION_RENDER = {
   },
 
   sources(body, head, params) {
-    body.innerHTML = head + SET.sourcesHTML(st.s.editable, st.s.secrets_set, st.s.can_store_secrets);
+    body.innerHTML = head + SET.sourcesHTML(st.s.editable, SET.secretStates(st.s.secrets_set, st.s.secrets_env), st.s.can_store_secrets);
     const form = $("st-form");
     wireSecrets(form);
     form.addEventListener("change", (ev) => {
@@ -1971,7 +1979,7 @@ const SECTION_RENDER = {
   },
 
   notifications(body, head) {
-    body.innerHTML = head + SET.notificationsHTML(st.s.editable, st.s.secrets_set, st.s.can_store_secrets);
+    body.innerHTML = head + SET.notificationsHTML(st.s.editable, SET.secretStates(st.s.secrets_set, st.s.secrets_env), st.s.can_store_secrets);
     const form = $("st-form");
     wireSecrets(form);
     $("alert-test").onclick = (ev) => runSettingsTest(ev.currentTarget, "/api/test/alert", { kind: fval("alert-kind"), url: typedSecret(form, "alert_url") });

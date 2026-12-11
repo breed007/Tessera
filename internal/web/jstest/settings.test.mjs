@@ -201,6 +201,43 @@ test("appearance choices are radios that say what they do", () => {
   assert.equal(S.prefSaid("density", "compact"), "Density set to compact.");
 });
 
+test("a secret from the environment says so and cannot be changed or cleared here", () => {
+  const st = S.secretStates(
+    { fingerbank_key_set: false, alert_url_set: true, unifi_api_key_set: true, proxmox_tokens_set: [true, false] },
+    { fingerbank_key_set: true, alert_url_set: false, unifi_api_key_set: true, proxmox_tokens_set: [false, true] });
+  assert.equal(st.fingerbank_key_set, "env");
+  assert.equal(st.alert_url_set, "set");
+  assert.equal(st.unifi_api_key_set, "both");
+  assert.deepEqual([...st.proxmox_tokens_set], ["set", "env"]);
+  const env = S.secretHTML("fingerbank_key", "API key", "env", true);
+  assert.match(text(env), /Set in the environment/);
+  assert.match(env, /data-state="env"/);
+  assert.doesNotMatch(env, /<input|data-secret-act/);
+  const both = S.secretHTML("unifi_api_key", "API key", "both", true);
+  assert.match(both, /data-env="1"/);
+  assert.match(text(both), /Clear it to go back to that one/);
+  assert.match(S.SECRET_WORDS.clearEnv, /environment then applies/);
+  assert.match(S.secretHTML("alert_url", "Webhook address", true, true), /data-state="set"/);
+});
+
+test("Your account offers to sign out everywhere else, and a password change says it did", () => {
+  const html = S.accountHTML("vera", "viewer");
+  assert.match(html, /id="so-go"[^>]*>Sign out everywhere else</);
+  assert.match(S.PASSWORD_SAID, /other sessions of yours were signed out/);
+  assert.match(S.OTHERS_SAID, /This session stays signed in/);
+});
+
+test("saved scan values that break a later rule are warnings, not errors", () => {
+  assert.equal(S.savedWarningsHTML([]), "");
+  const html = S.savedWarningsHTML(["198.18.0.0/15 is wider than a /16, the most Tessera sweeps, so it is skipped. Split it into /16 ranges or narrower."]);
+  assert.match(text(html), /Saved settings to fix/);
+  assert.match(text(html), /do not stop you saving other changes/);
+  const chk = S.scanCheck("2001:db8::/64\n192.0.2.0/24", []);
+  assert.deepEqual([...chk.v6], ["2001:db8::/64"]);
+  assert.equal(chk.bad.length, 0);
+  assert.match(S.scanWarnings(chk).join(" "), /2001:db8::\/64 is an IPv6 range. Tessera sweeps IPv4 only/);
+});
+
 test("every section reads as sentence case, with no arrows and no UK spellings", () => {
   const e = { active_probe_subnets: [], proxmox_instances: [] };
   const all = [

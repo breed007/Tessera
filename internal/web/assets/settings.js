@@ -103,28 +103,61 @@
   // secretHTML is a write-only credential. A stored one is shown as set,
   // never echoed, with Replace and Clear; app.js keeps the choice in
   // data-state (set, replace, clear or unset) and sends only what changed.
-  function secretHTML(name, label, isSet, canStore, hint) {
+  // secretStates merges which secrets are stored (secrets_set) with which
+  // the service's environment supplies (secrets_env) into one state per
+  // secret: "set", "env" (environment only), "both" (stored, overriding the
+  // environment) or "" (neither).
+  function secretStates(stored, env) {
+    const one = (a, b) => (a && b ? "both" : a ? "set" : b ? "env" : "");
+    const out = {};
+    const st = stored || {};
+    const en = env || {};
+    for (const k of new Set([...Object.keys(st), ...Object.keys(en)])) {
+      if (Array.isArray(st[k]) || Array.isArray(en[k])) {
+        const a = st[k] || [];
+        const b = en[k] || [];
+        out[k] = Array.from({ length: Math.max(a.length, b.length) }, (_, i) => one(a[i], b[i]));
+      } else {
+        out[k] = one(st[k], en[k]);
+      }
+    }
+    return out;
+  }
+
+  const ENV_HINT = "Settings cannot change or clear it. To change it, edit the environment of the Tessera service and restart it.";
+
+  // secretHTML draws a write-only secret field. state is "set", "env",
+  // "both" or "" (true and false are read as "set" and "").
+  function secretHTML(name, label, state, canStore, hint) {
     const id = "sec-" + name.replace(/[^a-z0-9]+/gi, "-");
+    const st = state === true ? "set" : state || "";
+    if (st === "env") {
+      return `<div class="control secret" data-secret="${esc(name)}" data-state="env"><span class="label">${esc(label)}</span>` +
+        `<p class="secret-state"><span class="secret-word">Set in the environment</span></p>` +
+        `<p class="hint">${ENV_HINT}</p></div>`;
+    }
     if (!canStore) {
       return `<div class="control secret" data-secret="${esc(name)}" data-state="locked"><span class="label">${esc(label)}</span>` +
         `<p class="hint">Tessera has no key to store credentials with, so this can only be set in the environment of the service.</p></div>`;
     }
     const input = `<input class="input" type="password" id="${id}" autocomplete="new-password" spellcheck="false"${hint ? ` aria-describedby="${id}-hint"` : ""}>`;
     const hintHTML = hint ? `<p class="hint" id="${id}-hint">${hint}</p>` : "";
-    if (!isSet) {
+    if (!st) {
       return `<div class="control secret" data-secret="${esc(name)}" data-state="unset"><label for="${id}">${esc(label)}</label>${input}${hintHTML}</div>`;
     }
-    return `<div class="control secret" data-secret="${esc(name)}" data-state="set">` +
+    const envNote = st === "both" ? `<p class="hint">This replaces a value set in the environment. Clear it to go back to that one.</p>` : "";
+    return `<div class="control secret" data-secret="${esc(name)}" data-state="set"${st === "both" ? ' data-env="1"' : ""}>` +
       `<label for="${id}">${esc(label)}</label>` +
       `<p class="secret-state"><span class="secret-word">Set</span> <button type="button" class="button quiet" data-secret-act="replace" aria-controls="${id}">Replace</button>` +
       `<button type="button" class="button quiet" data-secret-act="clear">Clear</button></p>` +
-      `<div class="secret-new hidden">${input}</div>${hintHTML}</div>`;
+      `<div class="secret-new hidden">${input}</div>${hintHTML}${envNote}</div>`;
   }
 
   // secretWords is what a secret field says in each state, for app.js.
   const SECRET_WORDS = {
     set: "Set",
     clear: "Will be cleared when you save.",
+    clearEnv: "Will be cleared when you save. The value set in the environment then applies.",
   };
 
   const saveRow = (id, label) =>
@@ -162,8 +195,15 @@
       field("pw-cur", "Current password", "", { type: "password", autocomplete: "current-password" }) +
       field("pw-new", "New password", "", { type: "password", autocomplete: "new-password", hint: "At least 8 characters." }) +
       field("pw-again", "New password again", "", { type: "password", autocomplete: "new-password" }) +
-      `<p class="set-error" id="pw-error" role="alert"></p>` + saveRow("pw-save", "Change password") + `</form>`;
+      `<p class="set-error" id="pw-error" role="alert"></p>` + saveRow("pw-save", "Change password") + `</form>` +
+      `<section class="set-form" aria-labelledby="so-h"><h3 id="so-h">Other sessions</h3>` +
+      `<p class="hint" id="so-hint">Signed in on another device or browser you no longer use? Sign it out here. This session stays signed in. Changing your password does this too.</p>` +
+      `<div class="set-actions"><button type="button" class="button" id="so-go" aria-describedby="so-hint">Sign out everywhere else</button></div>` +
+      `<p class="set-result" id="so-result" role="status" aria-live="polite"></p></section>`;
   }
+
+  const PASSWORD_SAID = "Password changed. Any other sessions of yours were signed out; this one stays signed in.";
+  const OTHERS_SAID = "Signed out everywhere else. This session stays signed in.";
 
   // ── scanning ──
 
@@ -198,11 +238,14 @@
   // (and new), and which cannot be swept. previous is the list in effect.
   function scanCheck(text, previous) {
     const had = new Set((previous || []).map((p) => String(p).trim()));
-    const out = { ranges: [], addresses: 0, wide: [], bad: [], tooWide: [] };
+    const out = { ranges: [], addresses: 0, wide: [], bad: [], tooWide: [], v6: [] };
     for (const r of ranges(text)) {
+      // A saved range the sweep cannot use is reported once, in the saved
+      // warnings above (savedWarningsHTML); only new ones are warned here.
+      if (r.includes(":")) { if (!had.has(r)) out.v6.push(r); continue; }
       const bits = rangeBits(r);
-      if (bits < 0) { out.bad.push(r); continue; }
-      if (bits < WIDEST_BITS) { out.tooWide.push(r); continue; }
+      if (bits < 0) { if (!had.has(r)) out.bad.push(r); continue; }
+      if (bits < WIDEST_BITS) { if (!had.has(r)) out.tooWide.push(r); continue; }
       out.ranges.push(r);
       out.addresses += usable(bits);
       const canon = r.includes("/") ? r : r + "/32";
@@ -224,6 +267,7 @@
   function scanWarnings(check) {
     const w = [];
     if (check.bad.length) w.push(`${check.bad.join(", ")} ${check.bad.length === 1 ? "is not a range" : "are not ranges"}. Write each as an address and prefix length, such as 192.0.2.0/24.`);
+    if (check.v6.length) w.push(`${check.v6.join(", ")} ${check.v6.length === 1 ? "is an IPv6 range" : "are IPv6 ranges"}. Tessera sweeps IPv4 only, so remove ${check.v6.length === 1 ? "it" : "them"}.`);
     if (check.tooWide.length) w.push(`${check.tooWide.join(", ")} ${check.tooWide.length === 1 ? "is" : "are"} wider than a /16, the most Tessera sweeps. Split it into /16 ranges or narrower.`);
     for (const x of check.wide) w.push(`${x.range} is ${num(x.addresses)} addresses, far more than most home or office networks. Check that it is the range you mean; Tessera asks again before it saves.`);
     if (check.addresses > 65536) w.push(`These ranges add up to ${num(check.addresses)} addresses; Tessera sweeps at most 65,536.`);
@@ -262,6 +306,16 @@
 
   const techOn = (e, k) => (k === "disc_active_identity" ? e[k] !== false : !!e[k]);
 
+  // savedWarningsHTML lists saved scan values the sweep cannot use, as the
+  // server reports them (scan_warnings). They were saved before a rule
+  // existed; they are kept and never block a save until they are changed.
+  function savedWarningsHTML(list) {
+    if (!list || !list.length) return "";
+    return `<div class="set-saved-warn" role="note" aria-labelledby="scan-saved-h"><p id="scan-saved-h"><b>Saved settings to fix.</b> ` +
+      `These were saved before Tessera checked them. They stay as they are and do not stop you saving other changes.</p>` +
+      `<ul class="set-warn">${list.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>`;
+  }
+
   function scanningHTML(e, opts) {
     const o = opts || {};
     const minutes = e.active_probe_interval_minutes || 15;
@@ -281,7 +335,7 @@
       field("scan-ranges", "Ranges to scan", lines(e.active_probe_subnets), {
         multiline: true, rows: 4, placeholder: "For example, 192.0.2.0/24",
         hint: "One per line, as an address and prefix length. A single address is a range of one.",
-      }) + sugg +
+      }) + sugg + savedWarningsHTML(o.savedWarnings) +
       `<ul class="set-warn" id="scan-warn" aria-live="polite">${scanWarnings(chk).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` +
       select("scan-interval", "How often", minutes, ivals.map((m) => [m, "Every " + intervalWords(m)])) +
       `<p class="set-sentence" id="scan-sentence">${esc(scanSentence(e.active_probe_enabled, chk, minutes))}</p>` +
@@ -626,8 +680,8 @@
     SECTIONS, ROLES, ROLE_ORDER, APPEARANCE, TECHNIQUES, ALERT_EVENTS, INTERVALS, PROXMOX_SLOTS, BROAD_BITS, WIDEST_BITS,
     SECRET_WORDS, SETUP_TOKEN_HINT, TOKEN_ENDS,
     sectionsFor, sectionFor, navHTML, roleName, rolesHTML,
-    secretHTML, appearanceHTML, prefSaid, accountHTML,
-    ranges, rangeBits, usable, scanCheck, scanSentence, scanWarnings, intervalWords, scanningHTML,
+    secretHTML, secretStates, appearanceHTML, prefSaid, accountHTML, PASSWORD_SAID, OTHERS_SAID,
+    ranges, rangeBits, usable, scanCheck, scanSentence, scanWarnings, savedWarningsHTML, intervalWords, scanningHTML,
     sourcesHTML, testSaid, notificationsHTML,
     adminCount, userLimits, usersHTML, tokenState, tokensHTML, tokenMadeHTML,
     backupHTML, sizeWords, restoreConfirmHTML, serverHTML, iconsHTML, aboutHTML, restartBannerHTML,

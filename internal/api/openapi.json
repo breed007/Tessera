@@ -33,6 +33,12 @@
         "responses": { "200": { "description": "The saved preferences", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preferences" } } } }, "400": { "description": "Unknown field, value outside the allowed set, empty body, or data after the object" }, "403": { "description": "Not a signed-in user (API token or open mode)" } }
       }
     },
+    "/me/logout-others": {
+      "post": {
+        "tags": ["account"], "summary": "Sign the signed-in account out of every session except this one. Session only; an API token gets 403. Changing your password does the same.",
+        "responses": { "200": { "description": "Other sessions ended" }, "403": { "description": "Not a signed-in user (API token or open mode)" } }
+      }
+    },
     "/summary": {
       "get": { "tags": ["metrics"], "summary": "Top-line counts (hosts, addresses, subnets, services, conflicts, observations)", "parameters": [{ "$ref": "#/components/parameters/IncludeHidden" }], "responses": { "200": { "description": "Counts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Summary" } } } } } }
     },

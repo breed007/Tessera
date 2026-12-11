@@ -253,7 +253,6 @@ func TestScanRanges(t *testing.T) {
 		want    string
 	}{
 		{[]string{"192.0.2.0/33"}, true, "not a range"},
-		{[]string{"192.0.2.7/24"}, true, "host bits"},
 		{[]string{"198.18.0.0/15"}, true, "wider than a /16"},
 		{[]string{"2001:db8::/64"}, true, "IPv4"},
 		{[]string{"198.18.0.0/16", "198.19.0.0/16"}, true, "at most 65536"},
@@ -263,6 +262,13 @@ func TestScanRanges(t *testing.T) {
 		if code != 400 || !strings.Contains(body, c.want) {
 			t.Errorf("subnets %v → %d %s, want 400 naming %q", c.subnets, code, body, c.want)
 		}
+	}
+	// Host bits are masked, not refused.
+	if code, body := put([]string{"192.0.2.7/24"}, true, false, 0); code != 200 {
+		t.Fatalf("range with host bits → %d %s, want it saved masked", code, body)
+	}
+	if _, body := u7Do(t, ts, testToken, "", "GET", "/api/settings", nil); !strings.Contains(body, `"active_probe_subnets":["192.0.2.0/24"]`) {
+		t.Errorf("host bits not masked on save: %s", body)
 	}
 	// A /24 and a single address need no second yes.
 	if code, body := put([]string{" 192.0.2.0/24 ", "198.51.100.9"}, true, false, 0); code != 200 {
@@ -384,5 +390,72 @@ func TestSetupNetworksForAdmin(t *testing.T) {
 	code, body := u7Do(t, ts, testToken, "", "GET", "/api/v1/setup/networks", nil)
 	if code != 200 || !strings.Contains(body, `"cidr":"192.0.2.0/24"`) || !strings.Contains(body, `"addresses":254`) {
 		t.Errorf("setup networks → %d %s", code, body)
+	}
+}
+
+// TestScanRulesDoNotBlockUpgrades covers an install whose saved ranges and
+// interval predate the U7 rules: every other setting still saves, the old
+// values are kept and reported as warnings, and only a change is held to the
+// rules.
+func TestScanRulesDoNotBlockUpgrades(t *testing.T) {
+	ts, st, _ := u7Server(t)
+	cipher, _ := secret.New(secret.GenerateKey())
+	old := settings.Editable{
+		APIListenAddr:              "127.0.0.1:10404",
+		ActiveProbeEnabled:         true,
+		ActiveProbeSubnets:         []string{"198.18.0.0/15", "2001:db8::/64", "192.0.2.7/24"},
+		ActiveProbeIntervalMinutes: 2,
+	}
+	if err := settings.New(st, cipher).SaveEditable(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	_, body := u7Do(t, ts, testToken, "", "GET", "/api/settings", nil)
+	for _, want := range []string{"198.18.0.0/15 is wider", "2001:db8::/64 is an IPv6 range", "every 2 minutes"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET scan_warnings missing %q: %s", want, body)
+		}
+	}
+	put := func(e map[string]any) (int, string) {
+		return u7Do(t, ts, testToken, "", "PUT", "/api/settings", map[string]any{"editable": e})
+	}
+	base := func() map[string]any {
+		return map[string]any{
+			"api_listen_addr": "127.0.0.1:10404", "active_probe_enabled": true,
+			"active_probe_subnets":          []string{"198.18.0.0/15", "2001:db8::/64", "192.0.2.7/24"},
+			"active_probe_interval_minutes": 2, "fingerbank_enabled": true,
+		}
+	}
+	// An unrelated edit saves; the old values stay, host bits masked.
+	code, body := put(base())
+	if code != 200 || !strings.Contains(body, "warnings") || !strings.Contains(body, "wider than a /16") {
+		t.Fatalf("unrelated edit on an upgraded install → %d %s, want 200 with warnings", code, body)
+	}
+	_, body = u7Do(t, ts, testToken, "", "GET", "/api/settings", nil)
+	if !strings.Contains(body, `"active_probe_subnets":["198.18.0.0/15","2001:db8::/64","192.0.2.0/24"]`) {
+		t.Errorf("old ranges not kept as saved: %s", body)
+	}
+	// A new out-of-rule range is still refused.
+	e := base()
+	e["active_probe_subnets"] = []string{"198.18.0.0/15", "2001:db8::/64", "192.0.2.0/24", "2001:db8:1::/48"}
+	if code, body := put(e); code != 400 || !strings.Contains(body, "IPv6 range") {
+		t.Errorf("new wide range → %d %s, want 400", code, body)
+	}
+	// So is a new out-of-range interval.
+	e = base()
+	e["active_probe_interval_minutes"] = 3
+	if code, _ := put(e); code != 400 {
+		t.Errorf("changed interval out of range → %d, want 400", code)
+	}
+	// Scanning that was on with no ranges keeps saving, with a warning.
+	old.ActiveProbeSubnets = nil
+	old.ActiveProbeIntervalMinutes = 0
+	if err := settings.New(st, cipher).SaveEditable(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	e = base()
+	e["active_probe_subnets"] = []string{}
+	e["active_probe_interval_minutes"] = 0
+	if code, body := put(e); code != 200 || !strings.Contains(body, "no ranges") {
+		t.Errorf("scanning on, no ranges, unchanged → %d %s, want 200 with a warning", code, body)
 	}
 }

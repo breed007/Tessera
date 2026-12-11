@@ -102,28 +102,30 @@ func (s *Store) CountAdmins(ctx context.Context) (int, error) {
 
 // ── sessions ─────────────────────────────────────────────────────────────────
 
-func (s *Store) CreateSession(ctx context.Context, token, username string, role account.Role, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token, username, role, expires_at) VALUES (?, ?, ?, ?)`,
-		token, username, string(role), ft(expires))
+func (s *Store) CreateSession(ctx context.Context, token string, userID int64, username string, role account.Role, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token, user_id, username, role, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		token, userID, username, string(role), ft(expires))
 	return err
 }
 
-func (s *Store) Session(ctx context.Context, token string) (string, account.Role, bool, error) {
-	var username, role, expires string
-	err := s.db.QueryRowContext(ctx, `SELECT username, role, expires_at FROM sessions WHERE token = ?`, token).
-		Scan(&username, &role, &expires)
+// Session returns the account id a live session belongs to.
+func (s *Store) Session(ctx context.Context, token string) (int64, bool, error) {
+	var userID int64
+	var expires string
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token = ?`, token).
+		Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return "", "", false, err
+		return 0, false, err
 	}
 	exp, _ := parseTime(expires)
 	if time.Now().After(exp) {
 		_ = s.DeleteSession(ctx, token)
-		return "", "", false, nil
+		return 0, false, nil
 	}
-	return username, account.Role(role), true, nil
+	return userID, true, nil
 }
 
 func (s *Store) DeleteSession(ctx context.Context, token string) error {
@@ -131,11 +133,11 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 	return err
 }
 
-// DeleteSessionsForUser logs a user out everywhere — used when their role
-// changes or their account is removed, so revoked privilege stops immediately
-// instead of lingering until the session expires.
-func (s *Store) DeleteSessionsForUser(ctx context.Context, username string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE username = ?`, username)
+// DeleteSessionsForUser signs an account out everywhere except, when keep is
+// not empty, the session with that token: used when the account's role or
+// password changes or it is removed, so the change takes effect at once.
+func (s *Store) DeleteSessionsForUser(ctx context.Context, userID int64, keep string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token != ?`, userID, keep)
 	return err
 }
 
@@ -175,7 +177,7 @@ func (s *Store) ListAPITokens(ctx context.Context) ([]account.APIToken, error) {
 		t.Role = account.Role(role)
 		t.CreatedAt, _ = parseTime(at)
 		t.LastUsedAt, _ = parseTime(lu)
-		t.ExpiresAt = parseOptTime(exp)
+		t.ExpiresAt = tokenExpiry(exp)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -200,7 +202,7 @@ func (s *Store) LookupAPIToken(ctx context.Context, hash string) (account.APITok
 	t.Role = account.Role(role)
 	t.CreatedAt, _ = parseTime(at)
 	t.LastUsedAt, _ = parseTime(lu)
-	t.ExpiresAt = parseOptTime(exp)
+	t.ExpiresAt = tokenExpiry(exp)
 	return t, true, nil
 }
 
@@ -229,4 +231,18 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]account.AuditEntry,
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// tokenExpiry reads an API token's expires_at: "" is no expiry. A value that
+// does not parse reads as long expired, never as "no expiry", so a damaged
+// row cannot turn a limited token into a permanent one.
+func tokenExpiry(s string) *time.Time {
+	if s == "" {
+		return nil
+	}
+	if t, err := parseTime(s); err == nil {
+		return &t
+	}
+	t := time.Unix(0, 0).UTC()
+	return &t
 }

@@ -56,8 +56,10 @@ func secProxmoxPassword(i int) string {
 
 // Editable is the UI-editable surface of the configuration (non-secret).
 type Editable struct {
+	// A tls_enabled field stored before 2.0 was never applied (TLS comes
+	// from api.tls in the file); reading it is harmless and it is dropped at
+	// the next save.
 	APIListenAddr string `json:"api_listen_addr"`
-	TLSEnabled    bool   `json:"tls_enabled"`
 
 	UniFiEnabled    bool   `json:"unifi_enabled"`
 	UniFiBaseURL    string `json:"unifi_base_url"`
@@ -258,12 +260,8 @@ func (e Editable) Validate() error {
 		return fmt.Errorf("%w: listen port must be 1-65535", ErrInvalid)
 	}
 	_ = host // empty host (":10404") is a legitimate all-interfaces bind
-	if m := e.ActiveProbeIntervalMinutes; m != 0 && (m < MinSweepMinutes || m > MaxSweepMinutes) {
-		return fmt.Errorf("%w: the sweep interval must be between %d and %d minutes", ErrInvalid, MinSweepMinutes, MaxSweepMinutes)
-	}
-	if e.ActiveProbeEnabled && len(e.ActiveProbeSubnets) == 0 {
-		return fmt.Errorf("%w: add at least one range to scan, or turn scanning off", ErrInvalid)
-	}
+	// The scan fields are checked against what is in effect (CheckScan), so
+	// a value saved before a rule existed never blocks an unrelated edit.
 	return nil
 }
 
@@ -323,6 +321,23 @@ func (s *Service) secretFlags(ctx context.Context) SecretFlags {
 	for i := 0; i < config.MaxProxmoxInstances; i++ {
 		f.ProxmoxTokens[i] = isSet(secProxmoxToken(i))
 		f.ProxmoxPasswords[i] = isSet(secProxmoxPassword(i))
+	}
+	return f
+}
+
+// EnvSecretFlags reports which secrets the base configuration (the
+// service's environment) supplies. A stored value overrides one of these;
+// clearing the stored value brings it back, and Settings cannot change or
+// clear it, so the UI says where it comes from.
+func EnvSecretFlags(base config.Secrets) SecretFlags {
+	f := SecretFlags{
+		UniFiUsername: base.UniFiUsername != "", UniFiPassword: base.UniFiPassword != "", UniFiAPIKey: base.UniFiAPIKey != "",
+		DNSServerToken: base.DNSServerToken != "", SNMPCommunity: base.SNMPCommunity != "",
+		FingerbankKey: base.FingerbankKey != "", AlertURL: base.AlertWebhookURL != "",
+	}
+	for i := 0; i < config.MaxProxmoxInstances; i++ {
+		f.ProxmoxTokens[i] = base.ProxmoxTokens[i] != ""
+		f.ProxmoxPasswords[i] = base.ProxmoxPasswords[i] != ""
 	}
 	return f
 }

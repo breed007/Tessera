@@ -186,3 +186,14 @@ func TestExclusionStoreRoundTrip(t *testing.T) {
 		t.Errorf("second delete: %v, want ErrNotFound", err)
 	}
 }
+
+// An API token's expiry that does not parse reads as expired, never as none.
+func TestTokenExpiryUnreadableIsExpired(t *testing.T) {
+	if tokenExpiry("") != nil {
+		t.Error(`"" should mean no expiry`)
+	}
+	got := tokenExpiry("not a time")
+	if got == nil || got.After(time.Now()) {
+		t.Errorf("unreadable expiry → %v, want a time in the past", got)
+	}
+}

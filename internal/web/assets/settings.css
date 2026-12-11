@@ -84,6 +84,10 @@
 .set-user h4 { margin-top: 0; }
 .set-audit td, .set-audit th { white-space: normal; }
 .set-audit td:first-child { white-space: nowrap; }
+.set-audit td { overflow-wrap: anywhere; }
+/* Saved scan values that break a rule added later: kept, and said plainly. */
+.set-saved-warn { margin: 0 0 12px; max-width: 66ch; }
+.set-saved-warn p { font-size: var(--fs-small); margin: 0 0 6px; }
 .set-made, .set-confirm { padding: 14px; margin: 10px 0 14px; max-width: 640px;
   background: var(--raised); border-radius: var(--r-panel); box-shadow: inset 0 0 0 2px var(--ink); }
 .set-made:focus-visible, .set-confirm:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -131,4 +135,7 @@
   .set-nav a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--ink); }
   .set-roles div, .set-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .set-head .button { margin-left: 0; }
+  /* The audit table fits the screen: fixed columns, and every cell wraps. */
+  .set-audit { width: 100%; table-layout: fixed; }
+  .set-audit td:first-child { white-space: normal; }
 }

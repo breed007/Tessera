@@ -220,6 +220,7 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			Accounts:        accounts,
 			Settings:        settingsSvc,
 			EffectiveConfig: cfg,
+			BaseConfig:      &fileCfg,
 			Store:           st,
 			Exclusions:      excl,
 			Reconcile:       func(ctx context.Context) error { _, e := a.recon.Rebuild(ctx); return e },
@@ -597,12 +598,15 @@ func applyPendingRestore(dsn string, log *slog.Logger) {
 // migrations without error. Migrating the staged copy here is what startup would
 // do to it anyway — doing it before the swap means a failure costs nothing.
 func validateRestore(path string) error {
+	ctx := context.Background()
+	if err := sqlite.CheckRestore(ctx, path); err != nil {
+		return fmt.Errorf("staged database cannot be restored: %w", err)
+	}
 	st, err := sqlite.Open(path)
 	if err != nil {
 		return fmt.Errorf("cannot open staged database: %w", err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	if n, err := st.AppliedMigrations(ctx); err != nil || n == 0 {
 		return errors.New("staged file is not a Tessera database (no migration history)")
 	}

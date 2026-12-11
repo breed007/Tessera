@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	neturl "net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/account"
@@ -24,21 +27,26 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
-	editable, flags, err := s.settings.Current(r.Context(), s.cfg)
+	editable, flags, err := s.settings.Current(r.Context(), s.base)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"editable":                editable,
-		"secrets_set":             flags,
+		"editable":    editable,
+		"secrets_set": flags,
+		// Secrets the service's environment supplies. One that is not also
+		// stored is shown as set there, and Settings cannot change it.
+		"secrets_env":             settings.EnvSecretFlags(s.base.Secrets),
 		"can_store_secrets":       s.settings.CanStoreSecrets(),
 		"restart_pending":         s.restartPending.Load(),
 		"secret_decrypt_failures": s.settings.DecryptFailures(r.Context()),
 		// Where this install keeps its data (2.0 U7, Settings > About). Paths
 		// on the server, not secrets; admin-only like the rest of this.
 		"data_dir": s.dataDir,
-		"database": s.dsn,
+		// Values in effect that the sweep cannot use, kept until changed.
+		"scan_warnings": nonNil(settings.ScanWarnings(editable)),
+		"database":      s.dsn,
 	})
 }
 
@@ -63,12 +71,15 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	scope, err := settings.CheckScanScope(req.Editable.ActiveProbeSubnets, current.ActiveProbeSubnets, req.ConfirmBroad)
+	checked, warnings, err := settings.CheckScan(req.Editable, current, req.ConfirmBroad)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	req.Editable.ActiveProbeSubnets = scope
+	req.Editable = checked
+	if warnings == nil {
+		warnings = []string{}
+	}
 	if err := s.settings.SaveEditable(r.Context(), req.Editable); err != nil {
 		if errors.Is(err, settings.ErrInvalid) {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -85,7 +96,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.restartPending.Store(true)
 	_ = s.accounts.Audit(r.Context(), p.username, "settings.update", "")
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "restart_required": true, "warnings": warnings})
 }
 
 // ── users ────────────────────────────────────────────────────────────────────
@@ -366,11 +377,34 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(r, 10*time.Second)
 	defer cancel()
 	if err := preflightURL(ctx, url); err != nil {
-		testResult(w, "", err)
+		testResult(w, "", webhookError(err, url))
 		return
 	}
 	ev := alert.Event{Type: "test", Title: "Test", Message: "✅ Tessera test alert — notifications are working.", At: time.Now()}
-	testResult(w, "sent", alert.Notify(ctx, nil, req.Kind, url, ev))
+	testResult(w, "sent", webhookError(alert.Notify(ctx, nil, req.Kind, url, ev), url))
+}
+
+// webhookURLs matches any http or https URL in an error message.
+var webhookURLs = regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>]+`)
+
+// webhookError cuts every URL in a webhook test's error down to its scheme
+// and host. A chat webhook's path is its credential (the channel and its
+// signing token), so the general redactor, which keeps paths, is not enough
+// here. The path is also removed where it appears on its own.
+func webhookError(err error, raw string) error {
+	if err == nil {
+		return nil
+	}
+	msg := webhookURLs.ReplaceAllStringFunc(err.Error(), func(m string) string {
+		if u, perr := neturl.Parse(m); perr == nil && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+		return "the webhook URL"
+	})
+	if u, perr := neturl.Parse(raw); perr == nil && len(u.Path) > 1 {
+		msg = strings.ReplaceAll(msg, u.Path, "")
+	}
+	return errors.New(msg)
 }
 
 var errNoAlertURL = errorString("no webhook URL set — enter one and save, or type one to test")
@@ -379,12 +413,13 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
-// savedSecrets is the stored credentials as they stand now, including any
-// saved since the daemon started, for a connection test with a blank field.
+// savedSecrets is the credentials as they stand now, for a connection test
+// with a blank field: stored ones, including any saved or cleared since the
+// daemon started, over the environment's.
 func (s *Server) savedSecrets(r *http.Request) config.Secrets {
-	eff, err := s.settings.Effective(r.Context(), s.cfg)
+	eff, err := s.settings.Effective(r.Context(), s.base)
 	if err != nil {
-		return s.cfg.Secrets
+		return s.base.Secrets
 	}
 	return eff.Secrets
 }
@@ -401,3 +436,10 @@ func testResult(w http.ResponseWriter, ok string, err error) {
 }
 
 func fmtTestUniFi(n int) string { return "connected; " + strconv.Itoa(n) + " clients visible" }
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

@@ -279,7 +279,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/icons/{id}", s.handleDeleteIcon)
 	mux.HandleFunc("GET /icons/custom/{id}", s.handleCustomIcon)
 
-	mux.Handle("/", web.Handler())
+	mux.Handle("/", s.withPrefsCookie(web.Handler()))
 
 	return securityHeaders(logRequests(s.log, limitBody(sameOrigin(v1Alias(s.authGate(mux))))))
 }

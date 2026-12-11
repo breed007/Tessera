@@ -163,6 +163,39 @@ func TestPreferences(t *testing.T) {
 		t.Errorf("anonymous PUT → %d, want 401", code)
 	}
 
+	// The UI document carries a saved choice to the first paint in the
+	// tessera_prefs cookie: set for a session with saved preferences, absent
+	// for one without, and cleared for anyone else holding an old one.
+	page := func(session, prefs string) (string, bool) {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+		if session != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: session})
+		}
+		if prefs != "" {
+			req.AddCookie(&http.Cookie{Name: prefsCookie, Value: prefs})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		for _, c := range resp.Cookies() {
+			if c.Name == prefsCookie {
+				return c.Value, c.MaxAge < 0
+			}
+		}
+		return "", false
+	}
+	if v, _ := page(ada, ""); v != "dark.large.compact" {
+		t.Errorf("page for ada: tessera_prefs %q, want dark.large.compact", v)
+	}
+	if v, cleared := page(grace, ""); v != "" || cleared {
+		t.Errorf("page for grace (nothing saved): tessera_prefs %q cleared=%v, want none", v, cleared)
+	}
+	if _, cleared := page("", "dark.large.compact"); !cleared {
+		t.Error("signed-out page with an old tessera_prefs: want it cleared")
+	}
+
 	// Saves are audited against the user who made them.
 	entries, _ := accounts.ListAudit(ctx, 50)
 	n := 0

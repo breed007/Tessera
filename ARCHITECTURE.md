@@ -513,8 +513,12 @@ from them at startup, so a collapse or an outage survives a restart.
   part returned on its last good read (`collector.Parts`) and names those of
   the failed parts; only they are held. The sample counts the unread parts at
   their last size, so a part that cannot be read does not look like a
-  collapse. The names are kept in memory only: until a restarted collector has
-  read every part once, a partial read is reported as a failed cycle.
+  collapse. The tracker stores the held names, each with when it was first
+  unread, so a restart does not release them early. The collector's own
+  record of its parts is in memory only: until a restarted collector has read
+  every part once, a partial read is reported as a failed cycle. A device read
+  this cycle under another part (a guest migrated off a node that is down) is
+  counted where it was read, not again from the part that could not be.
 - **Re-arming after acceptance:** if the count returns to the threshold of the
   baseline from before the accepted collapse, the acceptance was wrong. The
   accepted samples are dropped and the baseline is learned again from the
@@ -543,7 +547,10 @@ grace, but it cannot move a departed device's last sighting. In every case
 the devices still missing get their own `device_offline` events and
 availability rows, stamped when each was last seen, and the webhook receives
 one summary instead of one notification each. If they come back later, their
-returns are summarized the same way.
+returns are summarized the same way. The same goes for the first run after a
+gap longer than the window (Tessera stopped, or the clock jumped forward):
+every hold has ended by then, so the devices found offline are summarized
+too, rather than each announced as if it had just left.
 
 The tracker's clock never runs backward. A clock set back is absorbed into an
 offset, so it cannot lengthen a grace or a hold. The entity layer itself is

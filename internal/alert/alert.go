@@ -98,7 +98,27 @@ type Engine struct {
 	log   *slog.Logger
 	httpc *http.Client
 	hold  AbsenceHold
+	// catchUp is the gap between two runs after which the offline reports
+	// found are sent as one summary (SetCatchUp).
+	catchUp time.Duration
+	now     func() time.Time
 }
+
+// DefaultCatchUp is the gap between runs past which offline reports are
+// summarized: the collector-health window, beyond which no hold can apply.
+const DefaultCatchUp = 48 * time.Hour
+
+// SetCatchUp sets how long a gap between runs (daemon downtime, or the clock
+// jumping forward) makes the next run a catch-up: every device it finds
+// offline is recorded with its own event as usual, but the webhook gets one
+// summary, not one notification per device (2.0 B1). A gap that long ends
+// every collector-health hold at once, so the devices a collapse was holding
+// would otherwise each be announced, though none of them left just now. Pass
+// the collector-health window. Zero or less turns it off.
+func (e *Engine) SetCatchUp(d time.Duration) { e.catchUp = d }
+
+// SetClock replaces the time source the catch-up rule reads. Tests use it.
+func (e *Engine) SetClock(now func() time.Time) { e.now = now }
 
 // AbsenceHold reports whether a host that has just gone offline must not be
 // reported as offline yet, because the only collectors that would have seen it
@@ -112,7 +132,8 @@ func New(store Store, cfg Config, log *slog.Logger) *Engine {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Engine{store: store, cfg: cfg, log: log, httpc: &http.Client{Timeout: 10 * time.Second}}
+	return &Engine{store: store, cfg: cfg, log: log, httpc: &http.Client{Timeout: 10 * time.Second},
+		catchUp: DefaultCatchUp, now: time.Now}
 }
 
 type hostState struct {
@@ -131,6 +152,8 @@ type hostState struct {
 }
 
 type state struct {
+	// LastRun is when the state was last saved, for the catch-up rule.
+	LastRun   time.Time            `json:"last_run,omitempty"`
 	Hosts     map[string]hostState `json:"hosts"`
 	Conflicts map[string]bool      `json:"conflicts"`
 	Risky     map[string]bool      `json:"risky"` // "<stable_id>\x1f<proto>/<port>" seen risky services
@@ -188,7 +211,14 @@ func (e *Engine) Process(ctx context.Context) error {
 		}
 	}
 
-	cur := state{Hosts: map[string]hostState{}, Conflicts: map[string]bool{}, Risky: map[string]bool{}}
+	// A catch-up run, after a gap no hold survives: its offline reports are
+	// summarized like the ones a hold releases.
+	ran := e.now().UTC()
+	catchUp := e.catchUp > 0 && !prev.LastRun.IsZero() && ran.Sub(prev.LastRun) > e.catchUp
+	if catchUp {
+		e.log.Info("first run after a long gap; devices found offline are notified as one summary", "gap", ran.Sub(prev.LastRun).Round(time.Minute))
+	}
+	cur := state{LastRun: ran, Hosts: map[string]hostState{}, Conflicts: map[string]bool{}, Risky: map[string]bool{}}
 	hostByID := map[int64]entity.Host{}
 	for _, h := range snap.Hosts {
 		hostByID[h.ID] = h
@@ -197,6 +227,7 @@ func (e *Engine) Process(ctx context.Context) error {
 	var events []Event
 	held := 0
 	released := map[string]bool{} // subjects whose held offline is reported now
+	caught := map[string]bool{}   // subjects found offline by a catch-up run
 	returned := map[string]bool{} // subjects back online after a released offline
 	for _, host := range snap.Hosts {
 		a := byHost[host.ID]
@@ -230,10 +261,14 @@ func (e *Engine) Process(ctx context.Context) error {
 				held++
 			} else if old.Online && !hs.Online {
 				at := time.Now()
-				if old.Held {
-					// The hold ended: the device left when it was last
-					// seen, not now.
-					released[host.StableID] = true
+				if old.Held || catchUp {
+					// The hold ended, or the gap did: the device left when
+					// it was last seen, not now.
+					if old.Held {
+						released[host.StableID] = true
+					} else {
+						caught[host.StableID] = true
+					}
 					hs.Released = true
 					cur.Hosts[host.StableID] = hs
 					if !host.LastSeen.IsZero() && host.LastSeen.Before(at) {
@@ -310,13 +345,17 @@ func (e *Engine) Process(ctx context.Context) error {
 
 		// Dispatch the enabled subset to the webhook, when configured.
 		if e.cfg.Enabled && strings.TrimSpace(e.cfg.URL) != "" {
-			dispatched, summarized, back := 0, 0, 0
+			dispatched, summarized, gone, back := 0, 0, 0, 0
 			for _, ev := range events {
 				if !e.cfg.wants(ev.Type) || quiet[ev.Subject] {
 					continue
 				}
 				if released[ev.Subject] && ev.Type == TypeOffline {
 					summarized++
+					continue
+				}
+				if caught[ev.Subject] && ev.Type == TypeOffline {
+					gone++
 					continue
 				}
 				if returned[ev.Subject] && ev.Type == TypeOnline {
@@ -328,7 +367,7 @@ func (e *Engine) Process(ctx context.Context) error {
 				}
 				dispatched++
 			}
-			for _, ev := range []Event{releasedSummary(summarized), returnedSummary(back)} {
+			for _, ev := range []Event{releasedSummary(summarized), catchUpSummary(gone), returnedSummary(back)} {
 				if ev.Type == "" {
 					continue
 				}
@@ -355,6 +394,18 @@ func releasedSummary(n int) Event {
 	}
 	return Event{Type: TypeOffline, Title: "Devices offline",
 		Message: fmt.Sprintf("🔴 Offline: %s that a collector stopped reporting while it was collapsed or unreachable. They were held back and are still gone; the change history lists each one.", devices(n)),
+		At:      time.Now(), Old: "online", New: "offline"}
+}
+
+// catchUpSummary is the one notification sent for the devices a catch-up run
+// finds offline (SetCatchUp). Each device still has its own event in the
+// history.
+func catchUpSummary(n int) Event {
+	if n == 0 {
+		return Event{}
+	}
+	return Event{Type: TypeOffline, Title: "Devices offline",
+		Message: fmt.Sprintf("🔴 Offline: %s found gone after a long gap without a check (Tessera was stopped, or the clock jumped forward). The change history lists each one.", devices(n)),
 		At:      time.Now(), Old: "online", New: "offline"}
 }
 

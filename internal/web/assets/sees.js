@@ -167,7 +167,9 @@
     if (st && !h && st.detail && state === "ok") lines.push(st.detail);
     if (h && !zeroTime(h.last_at) && state !== "unreachable") lines.push(`Last read ${ago(h.last_at, now)}.`);
     else if (!h && st && !zeroTime(st.last_run)) lines.push(`Last ran ${ago(st.last_run, now)}.`);
-    if (state === "unreachable" || state === "flapping" || state === "failed") {
+    // The last good read matters while the source is failing now; a
+    // flapping source that just read fine has said when above.
+    if (state === "unreachable" || state === "failed" || (state === "flapping" && h && h.state === "unreachable")) {
       if (hist && hist.last_good_at) lines.push(`Last read successfully ${ago(hist.last_good_at, now)}, with ${plural(hist.last_good_count, "device", "devices")}.`);
       else if (h || hist) lines.push("No successful read in the last two days.");
     }
@@ -307,19 +309,19 @@
     excluded_scope: ["#exclusions", "Open exclusions"],
   };
 
-  function blindHTML(b) {
+  function blindHTML(b, when) {
     const link = CHANGE_LINK[b.id];
     const change = CHANGE[b.id] ? `<p class="sees-fix"><b>What would change it:</b> ${esc(CHANGE[b.id])}${link ? ` <a href="${link[0]}">${esc(link[1])}</a>` : ""}</p>` : "";
     const detail = b.detail ? `<details class="sees-detail"><summary>The error</summary><p>${esc(b.detail)}</p></details>` : "";
-    return `<li class="sees-item">${b.subject && b.id === "excluded_scope" ? `<h3 class="ko-target">${esc(b.subject)}</h3>` : ""}<p>${esc(b.reason)}</p>${detail}${change}</li>`;
+    return `<li class="sees-item">${b.subject && b.id === "excluded_scope" ? `<h3 class="ko-target">${esc(b.subject)}</h3>` : ""}<p>${esc(humanize(b.reason, when || defaultWhen))}</p>${detail}${change}</li>`;
   }
 
-  function cannotSeeHTML(cov) {
+  function cannotSeeHTML(cov, when) {
     const list = cov.cannot_see || [];
     if (!list.length) {
       return `<p class="sees-calm">Nothing Tessera can check about itself is out of view: capture, ICMP, its scopes, its sources and the exclusions all let it see.</p>`;
     }
-    return `<ul class="sees-list">${list.map(blindHTML).join("")}</ul>`;
+    return `<ul class="sees-list">${list.map((b) => blindHTML(b, when)).join("")}</ul>`;
   }
 
   // ruleRows are the rules that have fired, the most devices first.
@@ -385,7 +387,7 @@
   // coverageHTML is the whole coverage screen below its heading.
   function coverageHTML(cov, opts) {
     const now = (opts && opts.now) || Date.now();
-    return `<section class="ko-section" aria-labelledby="cov-blind-h"><h2 id="cov-blind-h">What this install cannot see</h2>${cannotSeeHTML(cov)}</section>` +
+    return `<section class="ko-section" aria-labelledby="cov-blind-h"><h2 id="cov-blind-h">What this install cannot see</h2>${cannotSeeHTML(cov, opts && opts.when)}</section>` +
       `<section class="ko-section" aria-labelledby="cov-fired-h"><h2 id="cov-fired-h">Rules that fired on this network</h2>${firedHTML(cov, now)}</section>` +
       `<section class="ko-section" aria-labelledby="cov-dead-h"><h2 id="cov-dead-h">Rules and probes that never fired</h2>${deadHTML(cov, now)}</section>`;
   }

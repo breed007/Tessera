@@ -263,6 +263,9 @@ header.top .userbar .role { color: var(--ink-2); }
   .since { order: 3; flex-basis: 100%; }
   #chg-ranges { overflow-x: auto; max-width: 100%; }
   #chg-ranges button { white-space: nowrap; }
+  /* A long rule id wraps instead of squeezing the counts beside it. */
+  .sees-table tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 7em; }
+  .sees-table th, .sees-table td { padding-right: 8px; }
   /* Tiles keep the 24 px touch target (tokens.css), so a row of 16 runs past
      the screen: the bed scrolls sideways under row labels that stay put, and
      the tile cut off at the edge plus the hint say there is more. */

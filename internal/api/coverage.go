@@ -42,13 +42,6 @@ type sourceHistory struct {
 	FlappingSince *time.Time `json:"flapping_since,omitempty"`
 }
 
-// The event kinds a flapping collector leaves (2.0 B2). Written out here
-// so this endpoint reads them whether or not the tracker records them yet.
-const (
-	eventCollectorFlapping = "collector_flapping"
-	eventCollectorSteady   = "collector_steady"
-)
-
 // handleCoverage serves GET /api/v1/coverage (2.0 E6): every inference rule
 // and identity probe with what it matches here and when it last fired, each collector's
 // health and recent history, and what this install cannot see. Read-only, so
@@ -95,7 +88,8 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 // visibleExcluded is the cannot-see list's exclusion entries, built from
 // the exclusions the caller may see. An operator sees every one; a viewer
 // sees neither a hidden exclusion nor one whose target names a hidden
-// device, as on the exclusions screen (2.0 U5), and the count of
+// device (viewerHidden, through the exclusion scope), as on the exclusions
+// screen (2.0 U5, B2), and the count of
 // single-device exclusions leaves them out.
 func (s *Server) visibleExcluded(r *http.Request, now time.Time) ([]coverage.Blind, error) {
 	rows, err := s.store.ListExclusions(r.Context())
@@ -151,7 +145,7 @@ func (s *Server) sourceHistory(ctx context.Context, now time.Time) ([]sourceHist
 		h.LastGoodAt, h.LastGoodCount = &at, x.Count
 	}
 	evs, err := s.store.ListEvents(ctx, entity.EventFilter{
-		Kinds: []string{eventCollectorFlapping, eventCollectorSteady}, Limit: 500,
+		Kinds: []string{entity.EventCollectorFlapping, entity.EventCollectorSteady}, Limit: 500,
 	})
 	if err != nil {
 		return nil, err
@@ -162,7 +156,7 @@ func (s *Server) sourceHistory(ctx context.Context, now time.Time) ([]sourceHist
 			continue
 		}
 		seen[e.Target] = true
-		if e.Kind == eventCollectorFlapping {
+		if e.Kind == entity.EventCollectorFlapping {
 			h := get(e.Target)
 			at := e.At
 			h.Flapping, h.FlappingSince = true, &at

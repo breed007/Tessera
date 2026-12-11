@@ -235,3 +235,18 @@ test("names and values from the server are escaped", () => {
   const src = S.sourcesHTML(cov({ running: ["unifi"], collectors: [health({ state: "unreachable", error: "<script>" })] }), [], { now: NOW, when });
   assert.ok(!src.includes("<script>"));
 });
+
+test("the cannot-see list writes the server's moments for the reader", () => {
+  const html = S.cannotSeeHTML(cov({ cannot_see: [{ id: "source_unreadable", subject: "dhcp-leases",
+    reason: `The DHCP lease file could not be read (last tried ${iso(1)}).` }] }), when);
+  assert.ok(text(html).startsWith(`The DHCP lease file could not be read (last tried [${iso(1)}]).`));
+});
+
+test("a flapping source that just read fine does not repeat its last read", () => {
+  const c = cov({ collectors: [health({ name: "dns" })], history: [{ name: "dns", flapping: true, flapping_since: iso(3), reads: 4, failed: 3, min: 5, max: 5, from: iso(48), last_good_at: iso(0.05), last_good_count: 5 }] });
+  const m = S.sourceModel("dns", c, [], NOW, when);
+  assert.ok(m.lines.some((l) => l.startsWith("Last read ")));
+  assert.ok(!m.lines.some((l) => l.startsWith("Last read successfully")));
+  const down = S.sourceModel("dns", cov({ collectors: [health({ name: "dns", state: "unreachable" })], history: c.history }), [], NOW, when);
+  assert.ok(down.lines.some((l) => l.startsWith("Last read successfully")));
+});

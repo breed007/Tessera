@@ -414,7 +414,8 @@ explained in one line each.
 - **A viewer** is shown no hidden device on any of the three, and among
   what the install cannot see, no exclusion that names one; the count of
   single devices excluded from probing leaves them out. Rule counts and a
-  collector's device counts are totals and include hidden devices.
+  collector's device counts are totals and include hidden devices. Hiding
+  a device removes only its own corrections from the list.
 
 ---
 

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/breed007/Tessera/internal/coverage"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/health"
+	"github.com/breed007/Tessera/internal/observation"
 )
 
 func (h *exclusionHarness) coverage(tok string) (coverageResponse, string) {
@@ -45,9 +48,9 @@ func TestCoverageSourceHistory(t *testing.T) {
 		}
 	}
 	if err := h.st.AppendEvents(ctx, []entity.Event{
-		{At: now.Add(-50 * time.Minute), Kind: eventCollectorFlapping, Target: "dns", Message: "flapping"},
-		{At: now.Add(-40 * time.Minute), Kind: eventCollectorFlapping, Target: "unifi", Message: "flapping"},
-		{At: now.Add(-20 * time.Minute), Kind: eventCollectorSteady, Target: "dns", Message: "steady"},
+		{At: now.Add(-50 * time.Minute), Kind: entity.EventCollectorFlapping, Target: "dns", Message: "flapping"},
+		{At: now.Add(-40 * time.Minute), Kind: entity.EventCollectorFlapping, Target: "unifi", Message: "flapping"},
+		{At: now.Add(-20 * time.Minute), Kind: entity.EventCollectorSteady, Target: "dns", Message: "steady"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +130,74 @@ func TestCoverageCannotSeeHidesHiddenExclusionsFromViewers(t *testing.T) {
 		if strings.Contains(raw, leak) {
 			t.Errorf("viewer's coverage mentions %q: %s", leak, raw)
 		}
+	}
+}
+
+// Hiding one device leaves every other device's corrections listed, for
+// the operator and the viewer alike (U6: one hidden device used to empty
+// the list).
+func TestCorrectionsSurviveAnotherDeviceBeingHidden(t *testing.T) {
+	h := newExclusionHarness(t)
+	ctx := context.Background()
+	sink := observation.NewSink("seed-dns", h.st)
+	if _, err := sink.Record(ctx, observation.SourceDNS, observation.SubjectMAC, exMACa, observation.AttrHostname, "hall-printer", 90); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := h.do(h.operator, "POST", "/api/v1/host/annotate", map[string]any{"stable_id": "mac:" + exMACa, "device_class": "camera"}); code != http.StatusOK {
+		t.Fatalf("annotate → %d %s", code, out)
+	}
+	if _, err := h.recon.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := h.create(h.operator, map[string]any{"target": exMACb, "reach": "hidden", "reason": "bench unit"}); code != http.StatusCreated {
+		t.Fatalf("hide → %d %+v", code, out)
+	}
+	for _, who := range []string{h.operator, h.viewer} {
+		code, raw := h.do(who, "GET", "/api/v1/corrections", nil)
+		var c correctionsResponse
+		_ = json.Unmarshal([]byte(raw), &c)
+		if code != http.StatusOK || len(c.Hosts) != 1 || c.Hosts[0].StableID != "mac:"+exMACa {
+			t.Errorf("corrections → %d %s, want the visible device's override", code, raw)
+		}
+	}
+}
+
+// A collector the health tracker finds flapping shows as flapping on the
+// sources screen, from the events the tracker itself records (2.0 B2, U6).
+func TestCoverageFlappingFromTracker(t *testing.T) {
+	h := newExclusionHarness(t)
+	ctx := context.Background()
+	at := time.Now().Add(-6 * time.Hour)
+	tr := health.New(h.st, health.Params{}, nil)
+	tr.SetClock(func() time.Time { return at })
+	tr.Watch("unifi")
+	if err := tr.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tr.SetEventLog(h.st.AppendEvents)
+	for i := 0; i < 12; i++ { // a healthy history
+		tr.Record(ctx, "unifi", 40)
+		at = at.Add(5 * time.Minute)
+	}
+	for i := 0; i < 12; i++ { // then failing every other poll
+		if i%2 == 0 {
+			tr.Fail(ctx, "unifi", errors.New("connection refused"))
+		} else {
+			tr.Record(ctx, "unifi", 40)
+		}
+		at = at.Add(5 * time.Minute)
+	}
+	rep, _ := h.coverage(h.viewer)
+	var u *sourceHistory
+	for i := range rep.History {
+		if rep.History[i].Name == "unifi" {
+			u = &rep.History[i]
+		}
+	}
+	if u == nil || !u.Flapping || u.FlappingSince == nil {
+		t.Fatalf("unifi history %+v, want flapping from the tracker's events", u)
+	}
+	if u.Failed != 6 || u.Reads != 18 || u.LastGoodCount != 40 {
+		t.Errorf("unifi history %+v, want 18 reads and 6 failures", *u)
 	}
 }

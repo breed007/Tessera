@@ -62,9 +62,15 @@ function syncPrefs() {
   A.renderSwitch($("appearance-switch"), savePrefs);
 }
 
+// While the sign-in or setup card is up, everything behind it is inert: out of
+// the tab order and out of what a screen reader can reach.
+function shellInert(on) {
+  for (const el of document.querySelectorAll(".skip-link, header.top, .shell, #footer")) el.inert = on;
+}
 async function showAuth() {
   window.TesseraAppearance.renderSwitch($("login-appearance"));
   $("login").classList.remove("hidden");
+  shellInert(true);
   let st = { first_run: false, token_required: false };
   try { st = await fetch("/api/setup/status").then((r) => r.json()); } catch {}
   $("setup-form").classList.toggle("hidden", !st.first_run);
@@ -74,7 +80,7 @@ async function showAuth() {
   (st.first_run ? (st.token_required ? $("su-token") : $("su-user")) : $("login-user")).focus();
 }
 function showLogin() { showAuth(); }
-function hideLogin() { $("login").classList.add("hidden"); }
+function hideLogin() { $("login").classList.add("hidden"); shellInert(false); }
 
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -163,7 +169,10 @@ function sparkLine(points, opts) {
   const line = pts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
   const area = `${line} L${pts[pts.length - 1].x.toFixed(1)},${H - P} L${pts[0].x.toFixed(1)},${H - P} Z`;
   const last = ys[ys.length - 1];
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+  // The chart's words: where it starts, where it ends and the range between,
+  // so the trend does not depend on seeing the line.
+  const said = `${o.label || "Trend"}: ${o.fmt(ys[0])} at the start, ${o.fmt(last)} now; lowest ${o.fmt(Math.min(...ys))}, highest ${o.fmt(Math.max(...ys))}, over ${points.length} reading${points.length === 1 ? "" : "s"}.`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(said)}">
     <path d="${area}" fill="${o.color}" opacity="0.12"/>
     <path d="${line}" fill="none" stroke="${o.color}" stroke-width="2"/>
     <circle cx="${pts[pts.length - 1].x.toFixed(1)}" cy="${pts[pts.length - 1].y.toFixed(1)}" r="3" fill="${o.color}"/>
@@ -209,16 +218,16 @@ async function renderActivity() {
   try { data = await getJSON(path); } catch (e) { body.innerHTML = `<p class="muted-note">Couldn't load activity: ${esc(e.message)}</p>`; return; }
   const events = data.events || [];
 
-  const chip = (k, label) => `<button class="act-chip ${activityKind === k ? "on" : ""}" data-kind="${k}">${label}</button>`;
-  const filters = `<div class="act-filters">${chip("", "All")}${Object.entries(EVENT_KINDS).map(([k, m]) => chip(k, m.icon + " " + m.label)).join("")}</div>`;
+  const chip = (k, label) => `<button type="button" class="act-chip ${activityKind === k ? "on" : ""}" data-kind="${k}" aria-pressed="${activityKind === k}">${label}</button>`;
+  const filters = `<div class="act-filters" role="group" aria-label="Show">${chip("", "All")}${Object.entries(EVENT_KINDS).map(([k, m]) => chip(k, `<span aria-hidden="true">${m.icon}</span> ${m.label}`)).join("")}</div>`;
 
   const rows = events.length ? events.map((ev) => {
     const m = EVENT_KINDS[ev.kind] || { icon: "•", label: EVENT_KINDS_2[ev.kind] || ev.kind };
     const delta = ev.old && ev.new ? ` <span class="mono">${esc(ev.old)}</span> → <span class="mono">${esc(ev.new)}</span>` : "";
     return `<div class="act-row" data-host="${esc(ev.stable_id)}">
-      <span class="act-ico" title="${esc(m.label)}">${m.icon}</span>
-      <span class="act-msg">${esc(ev.message || m.label)}${delta}</span>
-      <span class="act-time" title="${esc(ev.at)}">${fmtTime(ev.at)}</span>
+      <span class="act-ico" aria-hidden="true">${m.icon}</span>
+      <span class="act-msg">${ev.stable_id ? `<button type="button" class="row-open">${esc(ev.message || m.label)}</button>` : esc(ev.message || m.label)}${delta}</span>
+      <time class="act-time" datetime="${esc(ev.at)}">${fmtTime(ev.at)}</time>
     </div>`;
   }).join("") : `<p class="muted-note">No changes recorded yet${activityKind ? " for this filter" : ""}. Tessera logs devices appearing, going offline, changing IP, and new conflicts/risky services as they happen.</p>`;
 
@@ -295,8 +304,8 @@ async function renderTrends() {
   if (growth.length === 0 && avail.length === 0 && subnets.length === 0) { sec.classList.add("hidden"); return; }
   sec.classList.remove("hidden");
   $("trends-body").innerHTML = `<div class="charts">
-    <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--ink)" })}</div>
-    <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "var(--ink-2)" })}</div>
+    <div class="chart-card"><h3>Devices over time</h3>${sparkLine(growth, { color: "var(--ink)", label: "Devices over time" })}</div>
+    <div class="chart-card"><h3>Online devices</h3>${sparkLine(avail, { color: "var(--ink-2)", label: "Online devices" })}</div>
     <div class="chart-card"><h3>Subnet utilization</h3>${utilBars(subnets)}</div>
   </div>`;
 }
@@ -546,24 +555,24 @@ async function renderTopology(preserveView) {
   }).join("");
 
   const nodeSVG = nodes.map((n) => {
-    const tog = n._hasKids ? `<button class="tnode-tog" data-tid="${esc(n.stable_id)}" title="${n._collapsed ? "Expand" : "Collapse"}">${n._collapsed ? "+" : "–"}</button>` : "";
+    const tog = n._hasKids ? `<button type="button" class="tnode-tog" data-tid="${esc(n.stable_id)}" aria-expanded="${!n._collapsed}" aria-label="${n._collapsed ? "Expand" : "Collapse"} ${esc(n.name)}">${n._collapsed ? "+" : "–"}</button>` : "";
     return `<foreignObject x="${n._x}" y="${n._y}" width="${NODE_W}" height="${NODE_H}">
       <div class="tnode" data-id="${esc(n.stable_id)}" xmlns="http://www.w3.org/1999/xhtml">
         <span class="dev-icon" style="${iconStyle(n.icon_url, "var(--ink)")}"></span>
-        <span class="tnode-text"><span class="tnode-name">${esc(n.name)}</span>${n.sub ? `<span class="tnode-sub">${esc(n.sub)}</span>` : ""}</span>
+        ${n.stable_id ? `<button type="button" class="tnode-text tnode-open">` : `<span class="tnode-text">`}<span class="tnode-name">${esc(n.name)}</span>${n.sub ? `<span class="tnode-sub">${esc(n.sub)}</span>` : ""}${n.stable_id ? "</button>" : "</span>"}
         ${tog}
       </div></foreignObject>`;
   }).join("");
 
   $("topology-body").innerHTML = `<h2>Network topology</h2>
     <div class="topo-toolbar">
-      <button class="ghost topo-zbtn" id="topo-zout" title="Zoom out">−</button>
-      <button class="ghost topo-zbtn" id="topo-zin" title="Zoom in">+</button>
-      <button class="ghost" id="topo-fit" title="Fit the whole map in view">Fit</button>
+      <button type="button" class="ghost topo-zbtn" id="topo-zout" aria-label="Zoom out">−</button>
+      <button type="button" class="ghost topo-zbtn" id="topo-zin" aria-label="Zoom in">+</button>
+      <button type="button" class="ghost" id="topo-fit">Fit the map</button>
       <span class="muted-note">Drag to pan · scroll or +/− to zoom · click a device to open · the ± on a node expands/collapses its branch</span>
     </div>
-    <div class="topo-canvas" id="topo-canvas"><svg id="topo-svg"><g id="topo-g"><g class="topo-edges">${edgeSVG}</g>${nodeSVG}</g></svg></div>
-    ${unplaced.length ? `<details class="topo-unplaced"><summary>Unplaced devices <span class="badge">${unplaced.length}</span></summary>${unplaced.map((u) => `<div class="topo-row" data-id="${esc(u.stable_id)}"><span class="dev-icon" style="${iconStyle(u.icon_url, "var(--ink)")}"></span>${esc(u.name)}${u.sub ? ` <span class="topo-sub">${esc(u.sub)}</span>` : ""}</div>`).join("")}</details>` : ""}`;
+    <div class="topo-canvas" id="topo-canvas"><svg id="topo-svg" role="group" aria-label="Topology map"><g id="topo-g"><g class="topo-edges">${edgeSVG}</g>${nodeSVG}</g></svg></div>
+    ${unplaced.length ? `<details class="topo-unplaced"><summary>Unplaced devices <span class="badge">${unplaced.length}</span></summary>${unplaced.map((u) => `<div class="topo-row" data-id="${esc(u.stable_id)}"><span class="dev-icon" style="${iconStyle(u.icon_url, "var(--ink)")}"></span>${u.stable_id ? `<button type="button" class="row-open">${esc(u.name)}</button>` : esc(u.name)}${u.sub ? ` <span class="topo-sub">${esc(u.sub)}</span>` : ""}</div>`).join("")}</details>` : ""}`;
 
   initTopoPan();
   const canvas = $("topo-canvas"), svg = $("topo-svg");
@@ -701,9 +710,13 @@ async function renderPortmap() {
   const faceplate = (sw) => {
     const cells = sw.ports.map((p) => {
       const occ = p.device ? "occ" : "free";
-      const title = p.device ? `${p.device}${p.speed ? " · " + p.speed : ""}${p.vlan != null ? " · VLAN " + p.vlan : ""}` : "empty";
-      return `<div class="port ${occ}" data-id="${esc(p.stable_id || "")}" title="Port ${p.port} — ${esc(title)}">
-        <span class="port-num">${p.port}</span>${p.device ? `<span class="port-dev">${esc(p.device)}</span>` : ""}</div>`;
+      // Speed and VLAN are printed in the cell, not left to a tooltip, and an
+      // occupied port is a button, so a keyboard or a finger can open it.
+      const meta = [p.speed || "", p.vlan != null ? "VLAN " + p.vlan : ""].filter(Boolean).join(" · ");
+      if (!p.device) return `<div class="port free"><span class="port-num">${p.port}</span><span class="port-dev">empty</span></div>`;
+      const tag = p.stable_id ? "button" : "div";
+      return `<${tag}${tag === "button" ? ' type="button"' : ""} class="port occ" data-id="${esc(p.stable_id || "")}" aria-label="Port ${p.port}, ${esc(p.device)}${meta ? ", " + esc(meta) : ""}">
+        <span class="port-num">${p.port}</span><span class="port-dev">${esc(p.device)}</span>${meta ? `<span class="port-meta">${esc(meta)}</span>` : ""}</${tag}>`;
     }).join("");
     return `<div class="faceplate">
       <div class="faceplate-head"><span class="dev-icon" style="${iconStyle(sw.icon_url, "var(--ink)")}"></span>
@@ -716,7 +729,6 @@ async function renderPortmap() {
   $("ports-body").innerHTML = `<h2>Switch ports</h2>
     <p class="muted-note">Patch-panel view — each switch's ports and what's connected, from UniFi topology. Click an occupied port to open the device.</p>${body}`;
   for (const c of $("ports-body").querySelectorAll(".port.occ[data-id]:not([data-id=''])")) {
-    c.style.cursor = "pointer";
     c.onclick = () => openHost(c.dataset.id);
   }
 }
@@ -749,7 +761,7 @@ function exclList(h) {
 function exclMark(h) {
   const list = exclList(h);
   if (!list.length) return "";
-  return ` <span class="pill excl" title="${esc(KO.markWhy(list))}">${esc(KO.markText(list))}</span>`;
+  return ` <span class="pill excl">${esc(KO.markText(list))}<span class="sr-only">: ${esc(KO.markWhy(list))}</span></span>`;
 }
 
 // Inventory sort state (client-side; null key = server order until a header is clicked).
@@ -810,8 +822,8 @@ function hostMatches(h, q) {
 
 // statusPill renders reachability as an unmissable badge rather than a 6px dot.
 const statusPill = (online) => online
-  ? `<span class="st-pill on" title="Online — has an active address">● Online</span>`
-  : `<span class="st-pill off" title="Offline — no active address (last seen shown at right)">○ Offline</span>`;
+  ? `<span class="st-pill on"><span aria-hidden="true">●</span> Online</span>`
+  : `<span class="st-pill off"><span aria-hidden="true">○</span> Offline</span>`;
 
 // primaryIPCell shows only the address the device is reachable at now. Older
 // addresses stay out of the table (they're the device's history, listed in its
@@ -821,7 +833,7 @@ function primaryIPCell(h) {
   const primary = h.primary_ip || ips[0];
   if (!primary) return "—";
   const extra = Math.max(0, ips.length - 1);
-  return esc(primary) + (extra ? ` <span class="ip-more" title="${extra} earlier address${extra === 1 ? "" : "es"} — open the device to see its address history">+${extra}</span>` : "");
+  return esc(primary) + (extra ? ` <span class="ip-more">+${extra}<span class="sr-only"> earlier address${extra === 1 ? "" : "es"}</span></span>` : "");
 }
 
 // "all" | "online" | "offline" — a first-class filter, since "what's actually up
@@ -870,9 +882,9 @@ function renderHosts(hosts) {
   const visibleIDs = rows.map((h) => h.stable_id);
   $("hosts-body").innerHTML = rows.length ? rows.map((h) => `
     <tr data-id="${esc(h.stable_id)}">
-      <td class="sel-col">${isAdmin ? `<input type="checkbox" class="row-sel" data-id="${esc(h.stable_id)}" ${selectedHosts.has(h.stable_id) ? "checked" : ""}>` : ""}</td>
+      <td class="sel-col">${isAdmin ? `<label class="sel-hit"><input type="checkbox" class="row-sel" data-id="${esc(h.stable_id)}" aria-label="Select ${esc(h.display_name || "(unnamed)")}" ${selectedHosts.has(h.stable_id) ? "checked" : ""}></label>` : ""}</td>
       <td>${statusPill(h.online)}</td>
-      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${exclMark(h)}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
+      <td><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span><button type="button" class="row-open">${esc(h.display_name || "(unnamed)")}</button>${exclMark(h)}${(h.tags || []).length ? `<div class="tags">${tagChips(h.tags, true)}</div>` : ""}</td>
       <td>${esc(h.model || h.device_class || "—")}</td>
       <td class="mono">${primaryIPCell(h)}</td>
       <td>${esc(h.vendor || "")}</td>
@@ -881,13 +893,13 @@ function renderHosts(hosts) {
     </tr>`).join("")
     : `<tr><td colspan="8" class="muted-note" style="padding:18px;text-align:center">${hostsData.length ? "No devices match the current filter." : (me.is_admin ? `No devices discovered yet. Enable a collector in <a href="#settings" class="link-in">Settings</a> — the UniFi poller or Proxmox pull inventory instantly; the active prober sweeps a subnet you scope.` : "No devices discovered yet — once a collector sees traffic, devices land here.")}</td></tr>`;
   for (const tr of $("hosts-body").querySelectorAll("tr")) {
-    tr.onclick = (e) => { if (!e.target.closest(".tag-chip") && !e.target.closest(".row-sel")) openHost(tr.dataset.id); };
+    tr.onclick = (e) => { if (!e.target.closest(".tag-chip") && !e.target.closest(".row-sel, .sel-hit")) openHost(tr.dataset.id); };
   }
   for (const chip of $("hosts-body").querySelectorAll(".tag-chip.click")) {
     chip.onclick = () => { tagFilter = chip.dataset.tag; renderHosts(); renderTagFilterBar(); };
   }
   // Multi-select (admin): row checkboxes + select-all over the visible rows.
-  if ($("sel-th")) $("sel-th").innerHTML = isAdmin ? `<input type="checkbox" id="sel-all" title="Select all shown">` : "";
+  if ($("sel-th")) $("sel-th").innerHTML = isAdmin ? `<label class="sel-hit"><input type="checkbox" id="sel-all" aria-label="Select all shown"></label>` : `<span class="sr-only">Select</span>`;
   for (const cb of $("hosts-body").querySelectorAll(".row-sel")) {
     cb.onclick = (e) => { e.stopPropagation(); cb.checked ? selectedHosts.add(cb.dataset.id) : selectedHosts.delete(cb.dataset.id); renderBulkBar(); syncSelectAll(visibleIDs); };
   }
@@ -967,19 +979,19 @@ function renderTagFilterBar() {
   // an inventory gets asked most.
   const onCount = hostsData.filter((h) => h.online).length;
   const offCount = hostsData.length - onCount;
-  const segBtn = (k, label) => `<button class="seg ${onlineFilter === k ? "on" : ""}" data-online="${k}">${label}</button>`;
-  const seg = `<span class="seg-group">${segBtn("all", `All <b>${hostsData.length}</b>`)}${segBtn("online", `● Online <b>${onCount}</b>`)}${segBtn("offline", `○ Offline <b>${offCount}</b>`)}</span>`;
+  const segBtn = (k, label) => `<button type="button" class="seg ${onlineFilter === k ? "on" : ""}" data-online="${k}" aria-pressed="${onlineFilter === k}">${label}</button>`;
+  const seg = `<span class="seg-group" role="group" aria-label="Show">${segBtn("all", `All <b>${hostsData.length}</b>`)}${segBtn("online", `<span aria-hidden="true">●</span> Online <b>${onCount}</b>`)}${segBtn("offline", `<span aria-hidden="true">○</span> Offline <b>${offCount}</b>`)}</span>`;
   // Network scope — "show me everything on 10.0.20.0/24".
   const subs = subnetOptions();
   const subSel = subs.length
-    ? `<select id="subnet-filter" class="view-select" title="Show only devices with an address in this subnet">
+    ? `<select id="subnet-filter" class="view-select" aria-label="Show devices on">
         <option value="">All subnets</option>
         ${subs.map((s) => `<option value="${esc(s.cidr)}" ${subnetFilter === s.cidr ? "selected" : ""}>${esc(s.cidr)}${s.vlan != null ? ` · VLAN ${s.vlan}` : ""} (${s.count})</option>`).join("")}
        </select>`
     : "";
   bar.innerHTML = `${seg}${subSel}${pill}<span class="grow"></span>
-    <select id="view-select" class="view-select" title="Saved views are stored in this browser only">${opts}</select>
-    <button class="ghost" id="view-save" title="Saves to this browser only">Save view</button>${views.length ? `<button class="ghost" id="view-del">Delete</button>` : ""}`;
+    <select id="view-select" class="view-select" aria-label="Saved views (this browser only)">${opts}</select>
+    <button type="button" class="ghost" id="view-save">Save view in this browser</button>${views.length ? `<button class="ghost" id="view-del">Delete</button>` : ""}`;
   for (const b of bar.querySelectorAll("[data-online]")) {
     b.onclick = () => { onlineFilter = b.dataset.online; renderHosts(); renderTagFilterBar(); };
   }
@@ -1064,25 +1076,27 @@ function renderDevices(hosts, openCount) {
   // Per-category quick actions (move the tile to another category).
   const actions = (h) => {
     if (!admin) return "";
-    const titles = { expected: "Mark reviewed — keep and track it", ignored: "Hide from review — keeps history", new: "Move back to unreviewed" };
-    const b = (act, label) => `<button class="ghost dev-act" data-act="${act}" data-id="${esc(h.stable_id)}" title="${titles[act]}">${label}</button>`;
-    const fgt = `<button class="ghost dev-forget danger" data-id="${esc(h.stable_id)}" data-name="${esc(h.display_name || "")}" title="Delete all stored history (rediscovered as new if it returns)">⌫ Forget</button>`;
+    // What each move does is said in the tab's hint above the cards, not in
+    // a tooltip a finger cannot raise.
+    const nm = esc(h.display_name || "(unnamed)");
+    const b = (act, glyph, label) => `<button type="button" class="ghost dev-act" data-act="${act}" data-id="${esc(h.stable_id)}" aria-label="${label}: ${nm}"><span aria-hidden="true">${glyph}</span> ${label}</button>`;
+    const fgt = `<button type="button" class="ghost dev-forget danger" data-id="${esc(h.stable_id)}" data-name="${esc(h.display_name || "")}" aria-label="Forget ${nm}"><span aria-hidden="true">⌫</span> Forget</button>`;
     let acts;
-    if (deviceTab === "new") acts = b("expected", "✓ Expected") + b("ignored", "⊘ Ignore");
-    else if (deviceTab === "expected") acts = b("ignored", "⊘ Ignore") + b("new", "↩ New");
-    else acts = b("expected", "✓ Expected") + b("new", "↩ New"); // ignored
+    if (deviceTab === "new") acts = b("expected", "✓", "Expected") + b("ignored", "⊘", "Ignore");
+    else if (deviceTab === "expected") acts = b("ignored", "⊘", "Ignore") + b("new", "↩", "New");
+    else acts = b("expected", "✓", "Expected") + b("new", "↩", "New"); // ignored
     return `<div class="card-actions">${acts}${fgt}</div>`;
   };
   $("device-list").innerHTML = list.length ? list.map((h) => `
     <div class="card" data-id="${esc(h.stable_id)}">
-      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span>${esc(h.display_name || "(unnamed)")}${exclMark(h)}</div>
+      <div class="name"><span class="dev-icon" style="${iconStyle(h.icon_url, "var(--ink)")}"></span><button type="button" class="row-open">${esc(h.display_name || "(unnamed)")}</button>${exclMark(h)}</div>
       <div class="meta mono">${(h.ips || []).map(esc).join(", ") || (h.macs || []).map(esc).join(", ")}</div>
       <div class="meta">${esc(h.model || h.device_class || "unclassified")} · first seen ${fmtTime(h.first_seen)}</div>
       ${actions(h)}
     </div>`).join("") : `<p class="muted-note">Nothing here.</p>`;
 
   for (const c of $("device-list").querySelectorAll(".card")) {
-    c.onclick = (e) => { if (!e.target.closest("button")) openHost(c.dataset.id); };
+    c.onclick = (e) => { if (!e.target.closest("button:not(.row-open)")) openHost(c.dataset.id); };
   }
   for (const b of $("device-list").querySelectorAll(".dev-act")) {
     b.onclick = async () => {
@@ -2537,7 +2551,10 @@ function selectAddress(ip) {
 function tipText(e) {
   if (!MOS.inUse(e)) return MOS.tileLabel(e).split(", ").join("\n");
   const fam = MOS.FAMILY_LABEL[e.family || "unknown"];
-  const lines = [e.ip, e.family ? e.name || fam : "Hidden device", e.model || e.device_class || "", MOS.flagWords(e).join(", ")];
+  // The family is always named in words, beside the name, so the glaze is
+  // never the only place it shows. A hidden device has no family to name.
+  const who = e.family ? [e.name || "", fam] : ["Hidden device"];
+  const lines = [e.ip, ...who, e.model || e.device_class || "", MOS.flagWords(e).join(", ")];
   return lines.filter(Boolean).join("\n");
 }
 
@@ -3267,14 +3284,22 @@ function renderPaletteResults(q) {
   paletteMatches = paletteSearch(q);
   if (paletteSel >= paletteMatches.length) paletteSel = Math.max(0, paletteMatches.length - 1);
   const box = $("palette-results");
+  const inp = $("palette-input");
+  // The field is a combobox over a listbox of matches: arrows move the
+  // highlighted option, which the field names as its active descendant, and
+  // the number of matches is announced as it changes.
   if (!paletteMatches.length) {
-    box.innerHTML = q.trim() ? `<div class="pal-empty">No matches.</div>` : `<div class="pal-empty">Search across devices, subnets, and services. ↑↓ to move, Enter to open.</div>`;
+    box.innerHTML = q.trim() ? `<div class="pal-empty" role="presentation">No matches.</div>` : `<div class="pal-empty" role="presentation">Search across devices, subnets, and services. ↑↓ to move, Enter to open.</div>`;
+    inp.removeAttribute("aria-activedescendant");
+    $("palette-live").textContent = q.trim() ? "No matches." : "";
     return;
   }
-  box.innerHTML = paletteMatches.map((m, i) => `<div class="pal-row ${i === paletteSel ? "sel" : ""}" data-i="${i}">
-    <span class="pal-ico">${m.icon}</span><span class="pal-title">${esc(m.title)}</span>
+  box.innerHTML = paletteMatches.map((m, i) => `<div class="pal-row ${i === paletteSel ? "sel" : ""}" role="option" id="pal-opt-${i}" aria-selected="${i === paletteSel}" data-i="${i}">
+    <span class="pal-ico" aria-hidden="true">${m.icon}</span><span class="pal-title">${esc(m.title)}</span>
     <span class="pal-kind">${m.kind}</span>${m.sub ? `<span class="pal-sub">${esc(m.sub)}</span>` : ""}</div>`).join("");
   for (const r of box.querySelectorAll(".pal-row")) r.onclick = () => choosePalette(Number(r.dataset.i));
+  inp.setAttribute("aria-activedescendant", "pal-opt-" + paletteSel);
+  $("palette-live").textContent = q.trim() ? `${paletteMatches.length} match${paletteMatches.length === 1 ? "" : "es"}.` : "";
 }
 function choosePalette(i) {
   const m = paletteMatches[i];
@@ -3286,10 +3311,34 @@ function movePaletteSel(d) {
   if (!paletteMatches.length) return;
   paletteSel = (paletteSel + d + paletteMatches.length) % paletteMatches.length;
   const box = $("palette-results");
-  box.querySelectorAll(".pal-row").forEach((r, i) => r.classList.toggle("sel", i === paletteSel));
+  box.querySelectorAll(".pal-row").forEach((r, i) => { r.classList.toggle("sel", i === paletteSel); r.setAttribute("aria-selected", String(i === paletteSel)); });
+  $("palette-input").setAttribute("aria-activedescendant", "pal-opt-" + paletteSel);
   const sel = box.querySelector(".pal-row.sel");
   if (sel) sel.scrollIntoView({ block: "nearest" });
 }
+
+// The skip link moves focus without touching the hash: "#main" is not a view,
+// and the router would answer it by opening the network floor.
+document.querySelector(".skip-link").addEventListener("click", (e) => {
+  e.preventDefault();
+  $("main").focus();
+});
+
+// Escape backs out one level: an inline form with a Cancel button closes
+// through that button (which returns focus to what opened it) before the
+// dialog around it does, and the export menu closes onto its summary.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !e.target.closest) return;
+  const form = e.target.closest("form");
+  const cancel = form && form.querySelector("[data-cancel]");
+  if (cancel && cancel.offsetParent !== null) {
+    e.preventDefault(); e.stopPropagation(); cancel.click(); return;
+  }
+  const menu = e.target.closest("details.export");
+  if (menu && menu.open) {
+    e.preventDefault(); e.stopPropagation(); menu.open = false; menu.querySelector("summary").focus();
+  }
+}, true);
 
 document.addEventListener("keydown", (e) => {
   const paletteOpen = !$("palette").classList.contains("hidden");
@@ -3298,6 +3347,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !typing && !paletteOpen) { e.preventDefault(); openPalette(); return; }
   if (!paletteOpen) return;
   if (e.key === "Escape") { e.preventDefault(); closePalette(); }
+  // The field is the dialog's only stop, so Tab stays on it.
+  else if (e.key === "Tab") { e.preventDefault(); $("palette-input").focus(); }
   else if (e.key === "ArrowDown") { e.preventDefault(); movePaletteSel(1); }
   else if (e.key === "ArrowUp") { e.preventDefault(); movePaletteSel(-1); }
   else if (e.key === "Enter") { e.preventDefault(); choosePalette(paletteSel); }

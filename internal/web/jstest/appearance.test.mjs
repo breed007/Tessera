@@ -34,11 +34,11 @@ function element() {
 
 // load runs appearance.js in a fresh page. local and session seed storage;
 // both persist across loads when the same objects are passed in.
-function load(local, session) {
+function load(local, session, cookie = "") {
   const root = element();
   const window = {
     localStorage: local, sessionStorage: session,
-    document: { documentElement: root, querySelectorAll: () => [], createElement: element },
+    document: { documentElement: root, cookie, querySelectorAll: () => [], createElement: element },
   };
   window.window = window;
   vm.runInNewContext(SRC, window);
@@ -55,6 +55,18 @@ test("first paint applies the stored choice and ignores junk", () => {
   assert.equal(root.attrs["data-density"], "compact");
   ({ root } = load(storage({ "tessera.appearance": "sepia" }), storage()));
   assert.equal(root.attrs["data-theme"], undefined, "an unknown value falls back to System");
+});
+
+test("the account's choice from the server cookie paints first, over this browser's copy", () => {
+  // A browser that has never seen the account: nothing stored locally.
+  let { root } = load(storage(), storage(), "tessera_session=x; tessera_prefs=dark.large.compact");
+  assert.equal(root.attrs["data-theme"], "dark");
+  assert.equal(root.attrs["data-text-size"], "large");
+  assert.equal(root.attrs["data-density"], "compact");
+  ({ root } = load(storage({ "tessera.appearance": "dark" }), storage(), "tessera_prefs=light.default.comfortable"));
+  assert.equal(root.attrs["data-theme"], "light", "the account wins, as in reconcile");
+  ({ root } = load(storage({ "tessera.appearance": "dark" }), storage(), "tessera_prefs=sepia.huge.cozy"));
+  assert.equal(root.attrs["data-theme"], "dark", "junk in the cookie is ignored");
 });
 
 test("unavailable storage falls back to the defaults", () => {

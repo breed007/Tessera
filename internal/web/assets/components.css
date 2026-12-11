@@ -98,8 +98,11 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
     var(--mortar) 0 26%, var(--risk) 26% 34%, var(--ink) 34% 42%, transparent 42%);
 }
 
-/* New: a fresh rim with a keyline inside it, so it reads on every glaze. */
-.tile.new { box-shadow: inset 0 0 0 1px var(--tile-edge), inset 0 0 0 3px var(--fresh), inset 0 0 0 4px var(--fresh-keyline); }
+/* New: a fresh rim with a keyline inside it, so it reads on every glaze. The
+   fired edge is a border, painted over the glaze: as the top shadow it sat on
+   the white rim instead, and measured under 3:1 against the light mortar. */
+.tile.new { box-shadow: inset 0 0 0 2px var(--fresh), inset 0 0 0 3px var(--fresh-keyline); }
+.tile.new:not(.stale) { border: 1px solid var(--tile-edge); }
 
 /* Free but kept out of probing: the cut runs through the bare bed as a line,
    so the exclusion shows where it takes effect before anything is there. */
@@ -163,6 +166,8 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
 .segmented button:hover { color: var(--ink); background: var(--raised); }
 .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--bed); font-weight: var(--w-strong); }
 .segmented button:focus-visible { outline-offset: -3px; }
+/* Inside the pressed choice the ring is drawn on ink, so it turns to the bed. */
+.segmented button[aria-pressed="true"]:focus-visible { outline-color: var(--bed); }
 
 /* ── form controls ─────────────────────────────────────────────────────────── */
 .control { display: flex; flex-direction: column; gap: 4px; margin: 0 0 var(--stack); }
@@ -184,6 +189,10 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
 .claims { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
 .claims th, .claims td { text-align: left; vertical-align: top; padding: var(--row-pad) 8px var(--row-pad) 0; border-top: 1px solid var(--rule); }
 .claims tr:first-child th, .claims tr:first-child td { border-top: 0; }
+/* Claim rows are read, not clicked: undo the 1.x clickable-row look. */
+.claims tbody tr { cursor: auto; }
+.claims tbody tr:hover { background: none; }
+.claims tbody tr:hover td:first-child { box-shadow: none; }
 .claims th { font-weight: var(--w-body); color: var(--ink-2); width: 28%; }
 .claims .val { display: block; font-weight: var(--w-strong); font-size: var(--fs-body); }
 .claims .why { display: block; color: var(--ink-2); }

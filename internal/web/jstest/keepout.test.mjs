@@ -161,7 +161,7 @@ test("an accepted finding says what it hides now, or that the port is closed", (
   const open = { stable_id: "mac:00:00:5e:00:53:01", host: "console", ip: "192.0.2.30", proto: "tcp", port: 23, note: "lab console",
     accepted_by: "token:ops", accepted_at: "2026-12-01T12:00:00Z", finding: { title: "Telnet", severity: "high", detail: "Plaintext remote shell" } };
   const html = K.acceptedRowHTML(open, true, NOW);
-  assert.match(html, /<h3>Telnet \(tcp\/23\) <span class="ko-sev">high severity<\/span><\/h3>/);
+  assert.match(html, /<h2 class="ko-h">Telnet \(tcp\/23\) <span class="ko-sev">high severity<\/span><\/h2>/);
   assert.match(html, /Accepted by the API token ops on Dec 1, 2026\. Never ends\./);
   assert.match(html, /data-acc="withdraw"/);
   const closed = K.acceptedRowHTML({ ...open, finding: undefined }, true, NOW);

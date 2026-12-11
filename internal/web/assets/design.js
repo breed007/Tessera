@@ -17,7 +17,10 @@
     ["unknown", "Not yet identified", "Stone"],
   ];
 
+  // A tile with no label sits beside the words that name it, so it is hidden
+  // from screen readers rather than read as an unnamed image.
   function tile(cls, label) {
+    if (!label) return '<span class="tile ' + cls + '" aria-hidden="true"></span>';
     return '<span class="tile ' + cls + '" role="img" aria-label="' + label + '"></span>';
   }
   function figure(cls, caption) {

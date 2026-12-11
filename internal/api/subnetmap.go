@@ -118,11 +118,15 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	all, err := s.entitiesAll(r.Context())
+	// A viewer is told nothing about hidden devices (2.0 B1): their
+	// addresses are not in the layer the map is built from, so they read as
+	// free, like any address nothing holds.
+	all, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	viewer := !canSeeHidden(r)
 	var sn *entity.Subnet
 	for i := range all.Subnets {
 		if p, err := netip.ParsePrefix(all.Subnets[i].CIDR); err == nil && p.Masked() == prefix {
@@ -194,7 +198,10 @@ func (s *Server) handleSubnetMap(w http.ResponseWriter, r *http.Request) {
 			e.State = "broadcast"
 			return e
 		}
-		_, noProbe := s.exclusions.ProbeExclusion(ip)
+		ex, noProbe := s.exclusions.ProbeExclusion(ip)
+		if noProbe && viewer && ex.Reach.Hidden() {
+			noProbe = false // the mark would say a hidden exclusion is there
+		}
 		a, seen := observed[ip]
 		if !seen || a.State == entity.StateFree {
 			if noProbe {

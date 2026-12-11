@@ -327,13 +327,51 @@ func (s *Server) entitiesAll(ctx context.Context) (entity.Snapshot, error) {
 	return snap, nil
 }
 
-// includeHidden reports whether the request asked for hidden devices.
+// includeHidden reports whether the request asked for hidden devices and may
+// see them. A hidden exclusion is access control for viewers (2.0 B1): only
+// an operator or an admin may ask, and a viewer's include_hidden is ignored.
 func includeHidden(r *http.Request) bool {
+	if !canSeeHidden(r) {
+		return false
+	}
 	switch strings.ToLower(r.URL.Query().Get("include_hidden")) {
 	case "1", "true", "yes":
 		return true
 	}
 	return false
+}
+
+// canSeeHidden reports whether the caller may learn anything about hidden
+// devices: operators and admins may; a viewer is told nothing, not even that
+// an address is in use.
+func canSeeHidden(r *http.Request) bool {
+	p, ok := principalFrom(r.Context())
+	return ok && account.CanEdit(p.role)
+}
+
+// entitiesFor is the entity layer with exclusions applied, with nothing
+// hidden for an operator or admin (counts that must add up, a request about
+// one host by id) and with hidden devices removed for a viewer.
+func (s *Server) entitiesFor(r *http.Request) (entity.Snapshot, error) {
+	snap, err := s.entitiesAll(r.Context())
+	if err != nil || canSeeHidden(r) {
+		return snap, err
+	}
+	return s.exclusions.Hide(snap), nil
+}
+
+// hiddenSubjects returns the observation subjects of hidden devices this
+// request must not see, or nil when it may see them (include_hidden from an
+// operator or admin).
+func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
+	if includeHidden(r) {
+		return nil, nil
+	}
+	snap, err := s.entitiesAll(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	return s.exclusions.HiddenSubjects(snap), nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -55,6 +55,10 @@ type ObservationFilter struct {
 	Query     string
 	Limit     int
 	Offset    int
+	// ExcludeSubjects leaves out rows about these subjects, and rows whose
+	// value names one (an address bound to a MAC); the total counts what is
+	// left. The read API passes hidden devices' subjects (2.0 B1).
+	ExcludeSubjects []string
 }
 
 // EntityStore persists the reconciled entity layer (§3.2). Only the reconciler

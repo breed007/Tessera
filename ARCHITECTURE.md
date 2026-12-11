@@ -343,7 +343,16 @@ In the address map behind the mosaic (`GET /api/v1/subnet/{cidr}/map`), an
 address held by a hidden device keeps its state, so it is never offered as
 free, and carries only the `hidden`, `no-probe` and `no-alert` flags: no name,
 MAC, class or conflict. `include_hidden` works there as it does on every other
-read, for every role that can read.
+read.
+
+Hidden is access control for viewers. `include_hidden` is honored only for an
+operator or admin; a viewer gets nothing about a hidden device on any read,
+not even that its address is in use. The map shows the address as free and
+the counts follow; host detail returns 404; events, observations, conflict
+resolutions and the availability trend leave its subjects out; and the hidden
+exclusion is not in a viewer's exclusion list. The reads built from the entity
+layer go through `entitiesFor` or `entities`, and the ones read straight from
+the store filter on `Registry.HiddenSubjects`.
 
 `no-probe` and `no-alert` are independent; `hidden` implies both. The 1.x
 `Ignored` flag was migrated to `no-alert` (migration 0021) because that is

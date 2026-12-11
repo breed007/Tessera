@@ -226,8 +226,12 @@ reach:
   *Ignore* action creates one of these, and upgrading from 1.x turns every
   ignored device into one.
 - **hidden:** both of the above, and the device is left out of lists and
-  exports unless a request asks for it with `include_hidden=true`
-  (`tessera export -include-hidden` on the command line).
+  exports unless an operator or admin asks for it with `include_hidden=true`
+  (`tessera export -include-hidden` on the command line). Hidden is access
+  control for viewers: a viewer's `include_hidden` is ignored, and no read
+  tells a viewer anything about a hidden device. Its address shows as free on
+  the map, its events and observations are left out, its host page is not
+  found, and the hidden exclusion itself is not listed.
 
 Add them in **Settings → Exclusions** or through the API
 (`GET/POST /api/v1/exclusions`, `DELETE /api/v1/exclusions/{id}`; writes need

@@ -131,7 +131,9 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, ok := findHost(snap, id)
-	if !ok {
+	// A hidden device does not exist for a viewer (2.0 B1): the same 404 as
+	// an unknown id, so the answer does not confirm it either.
+	if !ok || (host.Exclusion != nil && host.Exclusion.Reach.Hidden() && !canSeeHidden(r)) {
 		writeErr(w, http.StatusNotFound, "host not found")
 		return
 	}
@@ -274,9 +276,20 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := atoiDefault(q.Get("limit"), 200)
 	offset := atoiDefault(q.Get("offset"), 0)
+	// The raw log about hidden devices is left out like the devices are,
+	// and a viewer never sees it (2.0 B1).
+	hidden, err := s.hiddenSubjects(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var exclude []string
+	for subj := range hidden {
+		exclude = append(exclude, subj)
+	}
 	obs, total, err := s.store.QueryObservations(r.Context(), store.ObservationFilter{
 		Source: q.Get("source"), Attribute: q.Get("attribute"), Query: q.Get("q"),
-		Limit: limit, Offset: offset,
+		Limit: limit, Offset: offset, ExcludeSubjects: exclude,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -345,6 +358,22 @@ func (s *Server) handleConflicts(w http.ResponseWriter, r *http.Request) {
 			continue // resolved by policy
 		}
 		open = append(open, c)
+	}
+	// Resolutions are stored by subject, outside the entity layer, so
+	// hidden devices' are dropped here (2.0 B1).
+	hidden, err := s.hiddenSubjects(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(hidden) > 0 {
+		kept := resolved[:0]
+		for _, rr := range resolved {
+			if !hidden[rr.Subject] {
+				kept = append(kept, rr)
+			}
+		}
+		resolved = kept
 	}
 	if resolved == nil {
 		resolved = []entity.ConflictResolution{}

@@ -57,7 +57,7 @@
     "/subnet/{cidr}/map": {
       "get": {
         "tags": ["inventory"], "summary": "A network's address map: one entry per address with state, family and flags (the mosaic)",
-        "description": "IPv4 networks from /16 to /32. A /24 or narrower is one bed; a wider network is a stack of /24 beds. Up to four beds come back at once, so a /22 arrives whole; a wider network returns one bed (or the window asked for with bed and beds) plus a summary of every bed. Counts cover the whole network. An address held by a device a hidden exclusion covers keeps its state and carries only the hidden, no-probe and no-alert flags unless include_hidden is set.",
+        "description": "IPv4 networks from /16 to /32. A /24 or narrower is one bed; a wider network is a stack of /24 beds. Up to four beds come back at once, so a /22 arrives whole; a wider network returns one bed (or the window asked for with bed and beds) plus a summary of every bed. Counts cover the whole network. An address held by a device a hidden exclusion covers keeps its state and carries only the hidden, no-probe and no-alert flags unless include_hidden is set. For a viewer the address reads as free.",
         "parameters": [
           { "name": "cidr", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The network, e.g. 192.0.2.0/24. Escape the slash (192.0.2.0%2F24) or leave it literal." },
           { "name": "bed", "in": "query", "schema": { "type": "integer", "minimum": 0 }, "description": "First /24 bed to return (default 0)" },
@@ -172,7 +172,7 @@
       "apiTokenHeader": { "type": "apiKey", "in": "header", "name": "X-API-Token" }
     },
     "parameters": {
-      "IncludeHidden": { "name": "include_hidden", "in": "query", "schema": { "type": "boolean" }, "description": "Include devices a hidden exclusion covers (left out by default)" }
+      "IncludeHidden": { "name": "include_hidden", "in": "query", "schema": { "type": "boolean" }, "description": "Include devices a hidden exclusion covers (left out by default). Honored only for an operator or admin: hidden is access control for viewers, and a viewer gets nothing about a hidden device." }
     },
     "schemas": {
       "SubnetMap": {

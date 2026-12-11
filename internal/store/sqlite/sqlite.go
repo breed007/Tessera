@@ -293,6 +293,15 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 		like := "%" + q + "%"
 		args = append(args, like, like)
 	}
+	if n := len(f.ExcludeSubjects); n > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", n), ",")
+		where = append(where, "subject NOT IN ("+marks+") AND value NOT IN ("+marks+")")
+		for range 2 {
+			for _, s := range f.ExcludeSubjects {
+				args = append(args, s)
+			}
+		}
+	}
 	clause := ""
 	if len(where) > 0 {
 		clause = "WHERE " + strings.Join(where, " AND ")

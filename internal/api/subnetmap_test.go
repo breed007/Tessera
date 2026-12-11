@@ -208,14 +208,28 @@ func TestSubnetMapCanonicalCIDR(t *testing.T) {
 	}
 }
 
-// A hidden device keeps its address in use and gives away nothing else; with
-// include_hidden every role gets what /api/v1/hosts gives it.
+// For an operator or admin, a hidden device keeps its address in use and
+// gives away nothing else; with include_hidden every role gets what
+// /api/v1/hosts gives it. A viewer is told nothing at all, include_hidden or
+// not: the address reads as free (2.0 B1).
 func TestSubnetMapHidden(t *testing.T) {
 	h := newMapHarness(t)
 	if code, _ := h.create(h.operator, map[string]any{"target": exMACa, "reach": "hidden", "reason": "bench"}); code != http.StatusCreated {
 		t.Fatal(code)
 	}
-	for _, tok := range []string{h.viewer, h.operator, testToken} {
+	for _, q := range []string{"", "?include_hidden=true"} {
+		code, m, body := h.subnetMap(h.viewer, "/api/v1/subnet/192.0.2.0%2F24/map"+q)
+		if code != 200 {
+			t.Fatalf("viewer → %d", code)
+		}
+		if e := entryAt(m, exIPa); e.State != "free" || e.Flags != nil || e.StableID != "" {
+			t.Errorf("viewer%s: hidden device's address = %+v, want it free with nothing on it", q, e)
+		}
+		if strings.Contains(strings.ToLower(body), exMACa) || m.Counts.InUse != 3 {
+			t.Errorf("viewer%s: the hidden device shows in the response (in use %d)", q, m.Counts.InUse)
+		}
+	}
+	for _, tok := range []string{h.operator, testToken} {
 		code, m, body := h.subnetMap(tok, "/api/v1/subnet/192.0.2.0%2F24/map")
 		if code != 200 {
 			t.Fatalf("→ %d", code)
@@ -248,6 +262,70 @@ func TestSubnetMapHidden(t *testing.T) {
 		if listed && !slices.Contains(e.Flags, "hidden") {
 			t.Errorf("include_hidden entry flags %v lack hidden", e.Flags)
 		}
+	}
+}
+
+// A hidden exclusion is access control for viewers (2.0 B1): on every read a
+// viewer gets nothing about the hidden device, include_hidden or not, while
+// an operator with include_hidden still sees it.
+func TestHiddenDeviceIsInvisibleToViewers(t *testing.T) {
+	h := newMapHarness(t)
+	ctx := context.Background()
+	stable := "mac:" + exMACa
+	if err := h.st.AppendEvents(ctx, []entity.Event{
+		{At: time.Now(), Kind: "device_online", StableID: stable, Message: "bench device online"},
+		{At: time.Now(), Kind: "device_online", StableID: "mac:" + exMACb, Message: "other device online"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := h.create(h.operator, map[string]any{"target": exMACa, "reach": "hidden", "reason": "bench"}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	_, subnets := h.do(h.operator, "GET", "/api/v1/subnets", nil)
+	var nets []entity.Subnet
+	_ = json.Unmarshal([]byte(subnets), &nets)
+	var netID int64
+	for _, n := range nets {
+		if n.CIDR == mapNet {
+			netID = n.ID
+		}
+	}
+	type read struct{ path, leak string }
+	reads := []read{
+		{"/api/v1/hosts?include_hidden=true", exMACa},
+		{"/api/v1/subnet/192.0.2.0%2F24/map?include_hidden=true", exMACa},
+		{"/api/v1/subnet?include_hidden=true&id=" + itoa(netID), exMACa},
+		{"/api/v1/events?include_hidden=true", "bench device"},
+		{"/api/v1/observations?include_hidden=true&q=" + exMACa, exMACa},
+		{"/api/v1/export/hosts.csv?include_hidden=true", exMACa},
+		{"/api/v1/export/inventory.json?include_hidden=true", exMACa},
+		{"/api/v1/exclusions", exMACa},
+		{"/api/v1/metrics", exMACa},
+	}
+	for _, rd := range reads {
+		code, body := h.do(h.viewer, "GET", rd.path, nil)
+		if code != 200 {
+			t.Errorf("viewer %s → %d", rd.path, code)
+		}
+		if strings.Contains(strings.ToLower(body), rd.leak) {
+			t.Errorf("viewer %s shows the hidden device", rd.path)
+		}
+		if rd.path == "/api/v1/metrics" {
+			continue // no per-device series to compare against
+		}
+		if _, body := h.do(h.operator, "GET", rd.path, nil); !strings.Contains(strings.ToLower(body), rd.leak) {
+			t.Errorf("operator %s with include_hidden lacks the hidden device", rd.path)
+		}
+	}
+	if code, _ := h.do(h.viewer, "GET", "/api/v1/host?id="+stable, nil); code != http.StatusNotFound {
+		t.Errorf("viewer host detail → %d, want 404", code)
+	}
+	if code, _ := h.do(h.operator, "GET", "/api/v1/host?id="+stable, nil); code != 200 {
+		t.Errorf("operator host detail → %d", code)
+	}
+	// The viewer's hosts count matches the hosts it is shown.
+	if n := len(h.hostsAs(h.viewer, "")); n != len(h.hostsAs(h.operator, "")) {
+		t.Errorf("viewer sees %d hosts, operator without include_hidden %d", n, len(h.hostsAs(h.operator, "")))
 	}
 }
 

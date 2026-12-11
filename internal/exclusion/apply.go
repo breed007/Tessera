@@ -138,8 +138,23 @@ func (ru *rule) coversHost(macs []string, ips []netip.Addr) bool {
 // the conflicts about their subjects. Addresses with no host that fall under a
 // hidden target go too. Call it after Apply.
 func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
+	out, _ := r.hide(snap)
+	return out
+}
+
+// HiddenSubjects returns every observation subject that belongs to a hidden
+// device: its stable id, MACs, addresses and device identifiers. Reads that
+// are not built from the entity layer (the observation log, events,
+// conflict resolutions) filter on it. Call it after Apply.
+func (r *Registry) HiddenSubjects(snap entity.Snapshot) map[string]bool {
+	_, subjects := r.hide(snap)
+	return subjects
+}
+
+func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool) {
+	subjects := map[string]bool{}
 	if r == nil {
-		return snap
+		return snap, subjects
 	}
 	hidden := map[int64]bool{}
 	for _, h := range snap.Hosts {
@@ -155,7 +170,7 @@ func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
 		}
 	}
 	if len(hidden) == 0 && len(hiddenRules) == 0 {
-		return snap
+		return snap, subjects
 	}
 	addrHidden := func(a entity.Address) bool {
 		if a.HostID != nil && hidden[*a.HostID] {
@@ -173,7 +188,6 @@ func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
 		}
 		return false
 	}
-	subjects := map[string]bool{}
 	out := entity.Snapshot{Subnets: snap.Subnets}
 	for _, h := range snap.Hosts {
 		if hidden[h.ID] {
@@ -183,6 +197,9 @@ func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
 				subjects[v] = true
 			}
 			subjects[h.StableID] = true
+			for _, id := range h.DeviceIDs {
+				subjects[id] = true
+			}
 			continue
 		}
 		out.Hosts = append(out.Hosts, h)
@@ -219,7 +236,7 @@ func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
 		}
 		out.Conflicts = append(out.Conflicts, c)
 	}
-	return out
+	return out, subjects
 }
 
 // View returns snap with exclusions applied, and with hidden devices removed

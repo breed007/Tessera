@@ -119,3 +119,30 @@ func TestRestoreWithNothingStagedIsANoOp(t *testing.T) {
 		t.Error("database touched with nothing staged")
 	}
 }
+
+// A backup written by a newer build is refused at start and the current
+// database is kept: migrating cannot go backward, and this build would read
+// tables whose meaning changed.
+func TestRestoreRefusesNewerSchema(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "tessera.db")
+	tesseraDB(t, dsn, 3)
+	tesseraDB(t, dsn+".restore", 5)
+	db, err := sql.Open("sqlite", dsn+".restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES ('0099_from_the_future', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	applyPendingRestore(dsn, quiet)
+
+	if got := observationCount(t, dsn); got != 3 {
+		t.Errorf("live database has %d observations, want its original 3", got)
+	}
+	if _, err := os.Stat(dsn + ".restore"); !os.IsNotExist(err) {
+		t.Error("refused file left staged; it would be retried on every start")
+	}
+}

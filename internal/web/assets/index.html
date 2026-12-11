@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="components.css">
   <link rel="stylesheet" href="shell.css">
+  <link rel="stylesheet" href="settings.css">
   <!-- Applies light, dark or system appearance before the first paint. It must
        stay a blocking script in <head>; the CSP allows no inline script. -->
   <script src="appearance.js"></script>
@@ -74,8 +75,8 @@
         <li class="admin-only hidden"><a class="rail-link" href="#system" data-view="system">System</a></li>
       </ul>
     </section>
-    <section class="admin-only hidden" aria-label="Administration">
-      <ul><li><a class="rail-link" href="#settings" data-view="settings" data-section="">Settings</a></li></ul>
+    <section aria-label="Settings">
+      <ul><li><a class="rail-link" href="#settings" data-view="settings">Settings</a></li></ul>
     </section>
   </nav>
 
@@ -221,7 +222,30 @@
 
     <div id="view-system" class="view hidden"><h1 class="sr-only">System</h1><section class="panel"><div id="system-body"></div></section></div>
 
-    <div id="view-settings" class="view hidden"><h1 class="sr-only">Settings</h1><section class="panel"><div id="settings-body"></div></section></div>
+    <div id="view-settings" class="view hidden">
+      <section class="settings" aria-labelledby="set-title">
+        <div class="floor-head">
+          <h1 id="set-title" tabindex="-1">Settings</h1>
+        </div>
+        <div class="set-layout">
+          <nav id="set-nav" class="set-nav" aria-label="Settings sections"></nav>
+          <div class="set-main">
+            <div id="set-banner"></div>
+            <div id="set-body"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="view-welcome" class="view hidden">
+      <section class="settings welcome" aria-labelledby="wl-title">
+        <div class="floor-head">
+          <h1 id="wl-title" tabindex="-1">Welcome to Tessera</h1>
+          <p>Two choices get it started. Both can wait; nothing happens until you make them.</p>
+        </div>
+        <div id="wl-body"></div>
+      </section>
+    </div>
 
     <div id="view-design" class="view hidden"></div>
   </main>
@@ -262,20 +286,30 @@
       <button type="submit" class="primary">Sign in</button>
     </form>
 
-    <form id="setup-form" class="login-card hidden">
+    <form id="setup-form" class="login-card setup-card hidden" aria-labelledby="su-title" novalidate>
       <img class="logo-lg" src="icons/tessera-icon.svg" alt="">
-      <h2>Welcome to Tessera</h2>
-      <p class="muted-note" style="text-align:center;margin:0 0 6px">First-run setup. Create your admin account.</p>
-      <div id="su-token-row" class="hidden">
-        <label>Setup token</label>
-        <input type="text" id="su-token" placeholder="from the service log / setup-token file">
+      <h1 id="su-title">Set up Tessera</h1>
+      <p class="setup-intro">Create the first administrator. After that you choose which networks to scan; nothing is probed until you do.</p>
+      <div id="su-token-row" class="control hidden">
+        <label for="su-token">Setup token</label>
+        <input class="input" type="text" id="su-token" autocomplete="off" spellcheck="false" aria-describedby="su-token-hint">
+        <p class="hint" id="su-token-hint"></p>
       </div>
-      <label>Admin username</label>
-      <input type="text" id="su-user" value="admin">
-      <label>Admin password (8+ chars)</label>
-      <input type="password" id="su-pass">
-      <div id="setup-error" class="login-error"></div>
-      <button type="submit" class="primary">Create account</button>
+      <div class="control">
+        <label for="su-user">User name</label>
+        <input class="input" type="text" id="su-user" value="admin" autocomplete="username" spellcheck="false">
+      </div>
+      <div class="control">
+        <label for="su-pass">Password</label>
+        <input class="input" type="password" id="su-pass" autocomplete="new-password" aria-describedby="su-pass-hint">
+        <p class="hint" id="su-pass-hint">At least 8 characters.</p>
+      </div>
+      <div class="control">
+        <label for="su-pass2">Password again</label>
+        <input class="input" type="password" id="su-pass2" autocomplete="new-password">
+      </div>
+      <p id="setup-error" class="setup-error" role="alert"></p>
+      <button type="submit" class="button primary">Create the administrator</button>
     </form>
   </div>
 
@@ -286,6 +320,7 @@
   <script src="changes.js"></script>
   <script src="keepout.js"></script>
   <script src="sees.js"></script>
+  <script src="settings.js"></script>
   <script src="focus.js"></script>
   <script src="app.js"></script>
 </body>

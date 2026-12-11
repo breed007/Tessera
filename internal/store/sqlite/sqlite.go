@@ -85,6 +85,31 @@ func (s *Store) AppliedMigrations(ctx context.Context) (int, error) {
 // no recorded migrations, or no observation log.
 var ErrNotTessera = errors.New("not a Tessera database")
 
+// ErrNewerSchema means a database records migrations this build does not
+// know: it was written by a newer version of Tessera.
+var ErrNewerSchema = errors.New("written by a newer version of Tessera")
+
+// CheckRestore reports whether the database at path is a Tessera database
+// this build can take over: one with a migration history and an observation
+// log, and no migration from a newer build. A newer database would be read
+// with an older understanding of its tables, and migrating it cannot go
+// backward, so it is refused before anything is replaced.
+func CheckRestore(ctx context.Context, path string) error {
+	st, err := Open(path)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	_, unknown, err := st.InspectSchema(ctx)
+	if err != nil {
+		return err
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("%w (it records migrations this version does not know: %s)", ErrNewerSchema, strings.Join(unknown, ", "))
+	}
+	return nil
+}
+
 // InspectSchema reports how many migrations this database records and which of
 // them this build does not know (a database written by a newer build). It
 // returns ErrNotTessera for a file with no migrations or no observation log, so

@@ -16,6 +16,28 @@ func writeTemp(t *testing.T, body string) string {
 	return p
 }
 
+// TestSetupTokenOnByDefault: 2.0 asks a new install for the one-time setup
+// token unless the config turns it off; a config that does is honored.
+func TestSetupTokenOnByDefault(t *testing.T) {
+	if !Default().API.RequireSetupToken {
+		t.Error("require_setup_token defaults to false; 2.0 turns it on")
+	}
+	c, err := Load(writeTemp(t, "api:\n  listen_addr: 127.0.0.1:10404\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.API.RequireSetupToken {
+		t.Error("a config without the key turned the setup token off")
+	}
+	c, err = Load(writeTemp(t, "api:\n  require_setup_token: false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.API.RequireSetupToken {
+		t.Error("require_setup_token: false was ignored")
+	}
+}
+
 func TestLoadDefaultsAndOverlay(t *testing.T) {
 	p := writeTemp(t, `
 storage:

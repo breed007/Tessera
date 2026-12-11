@@ -1,0 +1,141 @@
+/* Settings, users, API tokens, backup and restore, first-run setup and the
+   guided start (design-2.0 §7, U7). Quiet throughout: one heading per
+   section, sentences instead of badges, and no color that carries meaning. */
+
+.settings { max-width: 1040px; }
+.set-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; }
+.set-main { min-width: 0; max-width: 760px; }
+
+/* The list of sections. */
+.set-nav ul { list-style: none; margin: 0; padding: 0; position: sticky; top: 16px; }
+.set-nav a { display: block; padding: 6px 8px; border-radius: var(--r-control); color: var(--ink); text-decoration: none; }
+.set-nav a:hover { background: var(--bed); }
+.set-nav a[aria-current="page"] { background: var(--bed); font-weight: var(--w-strong); box-shadow: inset 2px 0 0 var(--ink); }
+.set-nav a:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+.set-main > div > h2, #set-body h2 { font-size: var(--fs-title); font-weight: var(--w-display); letter-spacing: -0.01em; line-height: 1.2; margin: 0 0 8px; }
+#set-body h2:focus-visible, #set-title:focus-visible, #wl-title:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.settings h3 { font-size: var(--fs-heading); font-weight: var(--w-strong); margin: 0 0 8px; }
+.settings h4 { font-size: var(--fs-body); font-weight: var(--w-strong); margin: 0 0 8px; }
+.settings p { margin: 0 0 10px; }
+.settings .hint { font-size: var(--fs-small); color: var(--ink-2); }
+/* One family throughout (design §4): code-like values get tabular figures
+   and a faint ground, not a second typeface. */
+.settings code, .setup-card code { font-family: inherit; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  background: var(--raised); border-radius: 3px; padding: 0 3px; }
+.set-intro { color: var(--ink-2); max-width: 66ch; }
+.set-note { font-weight: var(--w-strong); }
+#set-body[aria-busy="true"] { opacity: 0.6; }
+
+/* Forms. */
+.set-form { margin: 0 0 24px; }
+.set-form .control, .set-group .control { max-width: 560px; }
+.set-form textarea.input { resize: vertical; font: inherit; font-variant-numeric: tabular-nums; }
+.set-group { padding: 16px 0 8px; border-top: 1px solid var(--rule); scroll-margin-top: 16px; }
+.set-group:first-of-type { border-top: 0; padding-top: 4px; }
+.set-check { margin: 0 0 10px; }
+.set-check .check, .set-radios .check { align-items: flex-start; }
+.set-check .check input, .set-radios .check input { margin-top: 3px; flex: 0 0 auto; }
+.set-check .hint, .set-radios .hint { display: block; }
+.set-checks, .set-radios, .set-slot { border: 0; margin: 0 0 var(--stack); padding: 0; min-width: 0; }
+.set-checks legend, .set-radios legend { font-size: var(--fs-small); color: var(--ink-2); padding: 0; margin-bottom: 8px; }
+.set-radios { display: flex; flex-direction: column; gap: 8px; }
+.set-slot { padding: 12px 0 0; border-top: 1px solid var(--rule); }
+.set-slot legend { font-weight: var(--w-strong); padding: 0; float: left; width: 100%; margin-bottom: 8px; }
+.set-slot legend + * { clear: both; }
+.set-more { margin: 8px 0 16px; }
+.set-more > summary { cursor: pointer; font-weight: var(--w-strong); padding: 6px 0; width: max-content; max-width: 100%; }
+.set-more[open] > summary { margin-bottom: 10px; }
+.set-actions, .set-test, .set-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
+.set-actions .button, .set-test .button, .set-copy .button, .settings .actions .button { margin: 0; }
+.set-result { margin: 0; font-size: var(--fs-small); overflow-wrap: anywhere; flex: 1 1 240px; }
+.set-error { font-size: var(--fs-small); font-weight: var(--w-strong); color: var(--ink); margin: 0 0 8px; }
+.set-error:empty { display: none; }
+.set-warn { margin: 0 0 12px; padding: 0 0 0 12px; border-left: 3px solid var(--ink); list-style: none; font-size: var(--fs-small); max-width: 66ch; }
+.set-warn:empty { display: none; }
+.set-warn li + li { margin-top: 4px; }
+.set-sentence { font-weight: var(--w-strong); max-width: 66ch; }
+.set-suggest { margin: -4px 0 12px; }
+.set-suggest ul { list-style: none; margin: 0; padding: 0; }
+.set-suggest .button.quiet { padding-left: 0; padding-right: 4px; min-height: 0; }
+
+/* A stored credential: shown as set, never echoed. */
+.secret-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+.secret-word { font-weight: var(--w-strong); }
+.secret[data-state="clear"] .secret-word { font-weight: var(--w-body); font-style: italic; }
+.secret .button.quiet { min-height: 0; padding: 2px 4px; }
+.secret-new { margin-top: 6px; }
+
+/* The restart banner and other notes that sit above a section. */
+.set-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 14px; margin: 0 0 16px;
+  background: var(--bed); border-left: 3px solid var(--ink); border-radius: var(--r-control); }
+.set-banner p { margin: 0; flex: 1 1 280px; }
+.set-banner .button { margin: 0; }
+
+/* Users and tokens. */
+.set-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin: 20px 0 4px; }
+.set-head h3 { margin: 0; }
+.set-head .button { margin: 0 0 0 auto; }
+.set-roles { margin: 0 0 8px; display: grid; gap: 8px; max-width: 66ch; }
+.set-roles div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; }
+.set-roles dt { font-weight: var(--w-strong); }
+.set-roles dd { margin: 0; color: var(--ink-2); }
+.set-user h3, .set-token h3 { font-size: var(--fs-body); }
+.set-user h4 { margin-top: 0; }
+.set-audit td, .set-audit th { white-space: normal; }
+.set-audit td:first-child { white-space: nowrap; }
+.set-audit td { overflow-wrap: anywhere; }
+/* Saved scan values that break a rule added later: kept, and said plainly. */
+.set-saved-warn { margin: 0 0 12px; max-width: 66ch; }
+.set-saved-warn p { font-size: var(--fs-small); margin: 0 0 6px; }
+.set-made, .set-confirm { padding: 14px; margin: 10px 0 14px; max-width: 640px;
+  background: var(--raised); border-radius: var(--r-panel); box-shadow: inset 0 0 0 2px var(--ink); }
+.set-made:focus-visible, .set-confirm:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.set-copy .input { flex: 1 1 260px; width: auto; font-variant-numeric: tabular-nums; }
+.set-confirm .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* About. */
+.set-links { list-style: none; margin: 0 0 16px; padding: 0; }
+.set-links li { padding: 4px 0; }
+.set-links a { color: var(--ink); }
+.set-facts { margin: 0 0 8px; }
+.set-facts div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; padding: 4px 0; }
+.set-facts dt { color: var(--ink-2); }
+.set-facts dd { margin: 0; }
+
+/* Device icons. */
+.set-icon { display: flex; align-items: center; gap: 10px; }
+.set-icon .ic { display: inline-block; width: 22px; height: 22px; background-color: var(--ink);
+  -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
+.set-icon .button { margin-left: auto; }
+
+/* The guided start. */
+.welcome { max-width: 760px; }
+.set-steps { margin: 0; padding: 0 0 0 1.4em; }
+.set-steps > li { padding: 0 0 24px; }
+.set-steps > li::marker { font-weight: var(--w-strong); }
+.set-steps h2 { font-size: var(--fs-heading); font-weight: var(--w-strong); margin: 0 0 8px; }
+
+/* First-run setup, on the sign-in ground. */
+.setup-card { width: min(420px, 92vw); max-height: 96vh; overflow-y: auto; }
+.setup-card h1 { text-align: center; margin: 0 0 8px; font-size: var(--fs-heading); font-weight: var(--w-strong); }
+.setup-card .setup-intro { color: var(--ink-2); font-size: var(--fs-small); margin: 0 0 12px; }
+.setup-card .control { margin: 0 0 12px; }
+.setup-card .control > label { margin: 0; }
+.setup-card .hint { font-size: var(--fs-small); color: var(--ink-2); margin: 0; }
+.setup-card .hint code { overflow-wrap: anywhere; }
+.setup-error { font-size: var(--fs-small); font-weight: var(--w-strong); color: var(--ink); margin: 0 0 8px; }
+.setup-error:empty { display: none; }
+.setup-card .button { margin-top: 4px; }
+
+@media (max-width: 760px) {
+  .set-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .set-nav ul { position: static; display: flex; flex-wrap: wrap; gap: 4px; }
+  .set-nav a { padding: 6px 10px; border: 1px solid var(--rule); min-height: 24px; }
+  .set-nav a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--ink); }
+  .set-roles div, .set-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .set-head .button { margin-left: 0; }
+  /* The audit table fits the screen: fixed columns, and every cell wraps. */
+  .set-audit { width: 100%; table-layout: fixed; }
+  .set-audit td:first-child { white-space: normal; }
+}

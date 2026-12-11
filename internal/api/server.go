@@ -45,10 +45,16 @@ type Options struct {
 	Accounts        *account.Manager
 	Settings        *settings.Service
 	EffectiveConfig config.Config // current effective config (for tests + display)
-	Store           store.Store
-	Exclusions      *exclusion.Registry // shared with the prober; nil → the server loads its own
-	Reconcile       func(context.Context) error
-	Rescan          func(context.Context, []netip.Addr) error // on-demand active probe of explicit targets
+	// BaseConfig is the configuration before stored settings are applied:
+	// the file and the environment. Stored settings are overlaid on it to
+	// read them as they stand now, so a secret cleared since the start falls
+	// back to the environment's value, not the one loaded at the start. Nil
+	// means EffectiveConfig.
+	BaseConfig *config.Config
+	Store      store.Store
+	Exclusions *exclusion.Registry // shared with the prober; nil → the server loads its own
+	Reconcile  func(context.Context) error
+	Rescan     func(context.Context, []netip.Addr) error // on-demand active probe of explicit targets
 	// ProbeReady reports whether the controller's honeypot exclusions are in
 	// place (2.0 E3). Nil means always ready. Settings test buttons that send
 	// probes refuse until it is true.
@@ -81,6 +87,7 @@ type Server struct {
 	accounts      *account.Manager
 	settings      *settings.Service
 	cfg           config.Config
+	base          config.Config
 	reconcile     func(context.Context) error
 	probeReady    func() bool
 	rescan        func(context.Context, []netip.Addr) error
@@ -103,7 +110,8 @@ type Server struct {
 
 	firstRun       atomic.Bool // unconfigured: serve token-gated setup
 	logins         *loginThrottle
-	restartPending atomic.Bool // a settings change is awaiting a restart
+	setups         *loginThrottle // wrong first-run setup tokens
+	restartPending atomic.Bool    // a settings change is awaiting a restart
 }
 
 // New builds the API server.
@@ -118,6 +126,7 @@ func New(opts Options) *Server {
 		accounts:      opts.Accounts,
 		settings:      opts.Settings,
 		cfg:           opts.EffectiveConfig,
+		base:          opts.EffectiveConfig,
 		reconcile:     opts.Reconcile,
 		rescan:        opts.Rescan,
 		probeReady:    opts.ProbeReady,
@@ -137,6 +146,9 @@ func New(opts Options) *Server {
 		setupFile:     opts.SetupTokenFile,
 		log:           log,
 	}
+	if opts.BaseConfig != nil {
+		s.base = *opts.BaseConfig
+	}
 	s.exclusions = opts.Exclusions
 	if s.exclusions == nil && opts.Store != nil {
 		// Tests and tools that build a server alone still get exclusions
@@ -148,6 +160,7 @@ func New(opts Options) *Server {
 	}
 	s.firstRun.Store(opts.FirstRun)
 	s.logins = newLoginThrottle()
+	s.setups = newLoginThrottle()
 	s.http = &http.Server{
 		Addr:              opts.ListenAddr,
 		Handler:           s.routes(),
@@ -171,12 +184,14 @@ func (s *Server) routes() http.Handler {
 	// First-run setup (public only while unconfigured).
 	mux.HandleFunc("GET /api/setup/status", s.handleSetupStatus)
 	mux.HandleFunc("POST /api/setup", s.handleSetup)
+	mux.HandleFunc("GET /api/setup/networks", s.handleSetupNetworks) // admin; after setup
 
 	// Auth / identity.
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
 	mux.HandleFunc("POST /api/me/password", s.handleChangePassword)
+	mux.HandleFunc("POST /api/me/logout-others", s.handleLogoutOthers)
 	mux.HandleFunc("PUT /api/me/preferences", s.handlePutPreferences)
 
 	// Read API.

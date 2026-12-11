@@ -42,9 +42,9 @@ type API struct {
 	TLSCertFile   string `yaml:"tls_cert_file"`  // optional: your own cert
 	TLSKeyFile    string `yaml:"tls_key_file"`
 	// RequireSetupToken gates first-run setup behind a one-time token (printed to
-	// the log / a root-only file). Default false: first-run is open and the first
-	// person to reach the UI becomes the admin (homelab norm). Enable it when
-	// exposing an unconfigured instance to an untrusted network (§M11).
+	// the log and written to <data dir>/setup-token, readable by the service
+	// user only). Default true since 2.0; false reopens first run to the first
+	// person who reaches the UI (§M11).
 	RequireSetupToken bool `yaml:"require_setup_token"`
 }
 
@@ -385,6 +385,11 @@ func Default() Config {
 			// range). Binds all interfaces so it's reachable on the LAN out of the
 			// box; set 127.0.0.1:10404 for localhost-only.
 			ListenAddr: "0.0.0.0:10404",
+			// 2.0: first-run setup needs the one-time token from the log or
+			// the data directory, so a stranger on the LAN who reaches a new
+			// install first cannot claim it. An install that already has an
+			// account never asks; `require_setup_token: false` turns it off.
+			RequireSetupToken: true,
 		},
 	}
 }

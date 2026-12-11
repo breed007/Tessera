@@ -46,6 +46,8 @@ if command -v systemctl >/dev/null 2>&1; then
 		echo "  ✓ Tessera is installed and running."
 		echo ""
 		echo "    Open  http://${IP}:10404  and create your admin account."
+		echo "    The setup page asks for a one-time token:"
+		echo "      sudo cat /var/lib/tessera/setup-token"
 		echo ""
 		echo "  Everything else is configured in the UI (Settings). No config editing"
 		echo "  needed. Full reference: /usr/share/doc/tessera/tessera.example.yaml"

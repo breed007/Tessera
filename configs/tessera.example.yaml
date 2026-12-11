@@ -206,13 +206,14 @@ health:
 api:
   enabled: true
   # Serves the read API + minimal web UI. Binds ALL interfaces by default so it's
-  # reachable on the LAN out of the box; the first visitor creates the admin
-  # account (first-run wizard). Set 127.0.0.1:10404 for localhost-only.
+  # reachable on the LAN out of the box; the first-run wizard creates the admin
+  # account, using the one-time setup token from the service log or
+  # <data dir>/setup-token. Set 127.0.0.1:10404 for localhost-only.
   listen_addr: 0.0.0.0:10404     # port 10404: uncommon by design — low collision
   # auth_user: admin             # bootstrap admin username (seeds the first account on
   #                              # first run). Or just create it in the first-run wizard.
   # tls: false                   # serve HTTPS (self-signed unless tls_cert_file/tls_key_file set)
-  # require_setup_token: false   # gate first-run behind a one-time token (untrusted networks)
+  # require_setup_token: true    # first run asks for the one-time setup token (false: first visitor is admin)
   # allow_insecure: false        # disable auth entirely (NOT recommended)
   # Auth/secrets via env (settings UI manages the rest; multiple users + roles in the UI):
   #   TESSERA_API_PASSWORD_HASH  (bcrypt hash of the bootstrap admin password)

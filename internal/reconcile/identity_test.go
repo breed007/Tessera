@@ -373,6 +373,53 @@ func TestIdentifierUnseenPastStaleAfterKeepsTheHost(t *testing.T) {
 	}
 }
 
+// A device with an identifier leaves for good and one with none takes its
+// address. After claimCeiling the old identifier's claim ends, so the address
+// is keyed as its own and the old host does not absorb the newcomer's name.
+func TestVanishedIdentifierReleasesAddressAfterCeiling(t *testing.T) {
+	l := newIDLog(t)
+	t0 := testT0
+	for i := 0; i < 3; i++ {
+		l.seen(t0.Add(time.Duration(i)*sweep), "192.0.2.10", udnA)
+	}
+	for d := 1; d <= 30; d++ {
+		at := t0.Add(time.Duration(d) * 24 * time.Hour)
+		l.seen(at, "192.0.2.10")
+		l.rec(at, observation.SourceActiveRDNS, observation.SubjectIPv4, "192.0.2.10", observation.AttrHostname, "newcomer-printer", 80)
+	}
+	snap := l.rebuild()
+	if got := hostKeys(snap); !reflect.DeepEqual(got, []string{"ip:192.0.2.10"}) {
+		t.Errorf("hosts = %v, want the address keyed as its own", got)
+	}
+}
+
+// A confident source that named the address while the identifier was there
+// and names it differently since ends the claim before the ceiling. The same
+// name, a day later, does not.
+func TestRenamedAddressEndsTheClaim(t *testing.T) {
+	for _, tc := range []struct {
+		later string
+		want  []string
+	}{
+		{"newcomer-printer", []string{"ip:192.0.2.10"}},
+		{"bench-tv", []string{udnA}},
+	} {
+		l := newIDLog(t)
+		t0 := testT0
+		for i := 0; i < 3; i++ {
+			at := t0.Add(time.Duration(i) * sweep)
+			l.seen(at, "192.0.2.10", udnA)
+			l.rec(at, observation.SourceActiveRDNS, observation.SubjectIPv4, "192.0.2.10", observation.AttrHostname, "bench-tv", 80)
+		}
+		at := t0.Add(36 * time.Hour)
+		l.seen(at, "192.0.2.10")
+		l.rec(at, observation.SourceActiveRDNS, observation.SubjectIPv4, "192.0.2.10", observation.AttrHostname, tc.later, 80)
+		if got := hostKeys(l.rebuild()); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("named %q later: hosts = %v, want %v", tc.later, got, tc.want)
+		}
+	}
+}
+
 // A device that moves keeps its old address as history when nothing else
 // answers there, as a MAC host keeps a stale address.
 func TestMovedDeviceKeepsQuietOldAddress(t *testing.T) {

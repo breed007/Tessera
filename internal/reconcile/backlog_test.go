@@ -77,6 +77,21 @@ func TestPortOnlyClassGivesWayToStatedOS(t *testing.T) {
 	}
 }
 
+// When the port-only class gives way, a near-zero observation is no better a
+// fallback than inference: below the conflict floor it is passed over.
+func TestPortOnlyFallbackSkipsNearZeroClass(t *testing.T) {
+	l := newB1Log(t)
+	const ip = "192.0.2.45"
+	l.rec(observation.SourceActiveTCP, observation.SubjectIPv4, ip, observation.AttrOpenPort, "tcp/62078", 90)
+	l.rec(observation.SourceActiveTCP, observation.SubjectIPv4, ip, observation.AttrDeviceClass, "mobile device", observation.PortOnlyCap)
+	l.rec(observation.SourceActiveMDNS, observation.SubjectIPv4, ip, observation.AttrDeviceClass, "printer", 3)
+	l.rec(observation.SourceActiveMedia, observation.SubjectIPv4, ip, observation.AttrOSGuess, "macOS", 76)
+	h := findHost(l.replay(time.Time{}).Hosts, "ip:"+ip)
+	if h == nil || h.DeviceClass != "computer" {
+		t.Fatalf("host = %+v, want inference's computer, not the confidence-3 printer", h)
+	}
+}
+
 // A class from any source stronger than a port is untouched by the stated OS.
 func TestStatedOSDoesNotOverruleARealClass(t *testing.T) {
 	l := newB1Log(t)

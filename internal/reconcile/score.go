@@ -102,16 +102,17 @@ func (r *resolver) winnerByConfidence() (scored, bool) {
 	return best, have
 }
 
-// bestExcept returns the best-ranked candidate that skip does not reject, or
+// bestExcept returns the best-ranked candidate that skip does not reject and
+// whose effective confidence is at least floor, or
 // ok=false if there is none.
-func (r *resolver) bestExcept(skip func(observation.Observation) bool) (scored, bool) {
+func (r *resolver) bestExcept(skip func(observation.Observation) bool, floor float64) (scored, bool) {
 	var best scored
 	var have bool
 	if r == nil {
 		return best, false
 	}
 	for _, c := range r.cands {
-		if skip(c.obs) {
+		if skip(c.obs) || c.eff < floor {
 			continue
 		}
 		if !have || better(c, best) {

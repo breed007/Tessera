@@ -689,7 +689,9 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		s, ok := winnerScoredPref(classRes, e.precedence["device_class"])
 		if ok && portOnlyVerdict(s.obs) {
 			if implied := impliedClass(statedOS); implied != "" && implied != s.obs.Value {
-				s, ok = classRes.bestExcept(portOnlyVerdict)
+				// A near-zero observation is no better than inference: the
+				// fallback must clear the floor a conflict needs.
+				s, ok = classRes.bestExcept(portOnlyVerdict, conflictFloor)
 			}
 		}
 		if ok {

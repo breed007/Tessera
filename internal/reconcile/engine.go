@@ -668,7 +668,22 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrModel], e.precedence["model"]); ok {
 			host.Model = h.attrs[observation.AttrModel].mostSpecific(s).obs.Value
 		}
-		if s, ok := winnerScoredPref(h.attrs[observation.AttrDeviceClass], e.precedence["device_class"]); ok {
+		// The operating system a source stronger than an open port stated.
+		// A port-only class that it contradicts gives way (see votePorts):
+		// to the best other class, or failing that to inference, which is
+		// told the same OS.
+		statedOS := ""
+		if s, ok := winnerScoredPref(h.attrs[observation.AttrOSGuess], e.precedence["os_guess"]); ok && !portOnlyVerdict(s.obs) {
+			statedOS = s.obs.Value
+		}
+		classRes := h.attrs[observation.AttrDeviceClass]
+		s, ok := winnerScoredPref(classRes, e.precedence["device_class"])
+		if ok && portOnlyVerdict(s.obs) {
+			if implied := impliedClass(statedOS); implied != "" && implied != s.obs.Value {
+				s, ok = classRes.bestExcept(portOnlyVerdict)
+			}
+		}
+		if ok {
 			// Normalized at the FOLD, not at emission. Collectors disagree on
 			// spelling, third-party enrichment has its own taxonomy, and the log
 			// is append-only — so the one place every value must pass through is
@@ -717,6 +732,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 				hostname:    inferHostname(h),
 				dhcpVendor:  hostAttrValue(h, observation.AttrDHCPVendor),
 				tcpBehavior: hostAttrValue(h, observation.AttrTCPBehavior),
+				statedOS:    statedOS,
 			})
 			if host.DeviceClass == "" && res.deviceClass != "" {
 				host.DeviceClass = deviceclass.Normalize(res.deviceClass)

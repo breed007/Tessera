@@ -98,6 +98,25 @@ func (r *resolver) winnerByConfidence() (scored, bool) {
 	return best, have
 }
 
+// bestExcept returns the best-ranked candidate that skip does not reject, or
+// ok=false if there is none.
+func (r *resolver) bestExcept(skip func(observation.Observation) bool) (scored, bool) {
+	var best scored
+	var have bool
+	if r == nil {
+		return best, false
+	}
+	for _, c := range r.cands {
+		if skip(c.obs) {
+			continue
+		}
+		if !have || better(c, best) {
+			best, have = c, true
+		}
+	}
+	return best, have
+}
+
 // laterManual breaks ties between manual annotations by recency then id.
 func laterManual(a, b scored) bool {
 	if !a.obs.ObservedAt.Equal(b.obs.ObservedAt) {

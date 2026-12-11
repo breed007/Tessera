@@ -770,11 +770,17 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			host.DeviceClassBy = string(s.obs.Source)
 			host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
 		}
+		// The confidence is the class's when there is one, else the OS's. It
+		// is owned by whichever set it, even at 0: a stated class whose
+		// confidence has decayed to nothing keeps that figure rather than
+		// showing the OS's under the class's name (2.0 B2).
+		confOwned := host.DeviceClass != ""
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrOSGuess], e.precedence["os_guess"]); ok {
 			host.OSGuess = s.obs.Value
 			host.OSGuessBy = string(s.obs.Source)
-			if host.Confidence == 0 {
+			if !confOwned {
 				host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
+				confOwned = true
 			}
 		}
 		// os_version is contested on its own evidence but only ATTACHES to an OS
@@ -817,15 +823,16 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 				// issue quotes and what a fix greps for.
 				host.DeviceClassBy = string(observation.SourceInferred)
 				host.DeviceClassRules = res.deviceRules
-				if host.Confidence == 0 {
+				if !confOwned {
 					host.Confidence = res.deviceConf
+					confOwned = true
 				}
 			}
 			if host.OSGuess == "" && res.osGuess != "" {
 				host.OSGuess = res.osGuess
 				host.OSGuessBy = string(observation.SourceInferred)
 				host.OSGuessRules = res.osRules
-				if host.Confidence == 0 {
+				if !confOwned {
 					host.Confidence = res.osConf
 				}
 			}

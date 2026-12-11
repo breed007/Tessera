@@ -105,6 +105,23 @@ func TestAddressFactsInsideAHandover(t *testing.T) {
 	}
 }
 
+// A stated class whose confidence has decayed to 0 keeps that figure: the
+// OS stated since does not lend the class its own (2.0 B2).
+func TestDecayedClassKeepsItsOwnConfidence(t *testing.T) {
+	const mac = "00:00:5e:00:53:b1"
+	l := newIDLog(t)
+	t0 := testT0
+	l.rec(t0, observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrDeviceClass, "camera", 80)
+	l.rec(t0.Add(40*24*time.Hour), observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrOSGuess, "Linux", 90)
+	h := findHost(l.rebuild().Hosts, "mac:"+mac)
+	if h == nil || h.DeviceClass != "camera" || h.OSGuess != "Linux" {
+		t.Fatalf("host = %+v, want the stated class and OS", h)
+	}
+	if h.Confidence != 0 {
+		t.Errorf("confidence = %d, want the class's own 0, not the OS's", h.Confidence)
+	}
+}
+
 // A device first seen by address that later gains a MAC keeps its history:
 // no other MAC held the address, so nothing on it belongs to anyone else.
 func TestAddressFactsKeptWhenTheFirstMACArrives(t *testing.T) {

@@ -2551,7 +2551,10 @@ function selectAddress(ip) {
 function tipText(e) {
   if (!MOS.inUse(e)) return MOS.tileLabel(e).split(", ").join("\n");
   const fam = MOS.FAMILY_LABEL[e.family || "unknown"];
-  const lines = [e.ip, e.family ? e.name || fam : "Hidden device", e.model || e.device_class || "", MOS.flagWords(e).join(", ")];
+  // The family is always named in words, beside the name, so the glaze is
+  // never the only place it shows. A hidden device has no family to name.
+  const who = e.family ? [e.name || "", fam] : ["Hidden device"];
+  const lines = [e.ip, ...who, e.model || e.device_class || "", MOS.flagWords(e).join(", ")];
   return lines.filter(Boolean).join("\n");
 }
 

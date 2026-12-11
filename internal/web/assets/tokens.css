@@ -36,13 +36,13 @@
   --rule: #bfc5bf;         /* hairlines between rows; decorative, carries no meaning */
 
   /* Tile glazes, one per device family. */
-  --t-infra: #2c4a86;      /* lapis: network infrastructure */
-  --t-compute: #2b7a6f;    /* verdigris: servers, VMs, containers, storage */
-  --t-personal: #c08a26;   /* ochre: computers, phones, tablets */
-  --t-media: #7a3a5a;      /* porphyry: media, speakers, displays */
-  --t-things: #77863a;     /* olive: IoT and VoIP */
-  --t-periph: #6b5440;     /* umber: printers and cameras */
-  --t-unknown: #a3a8a4;    /* stone: not yet identified (unglazed) */
+  --t-infra: #2c4985;      /* lapis: network infrastructure */
+  --t-compute: #4b988c;    /* verdigris: servers, VMs, containers, storage */
+  --t-personal: #b78117;   /* ochre: computers, phones, tablets */
+  --t-media: #753555;      /* porphyry: media, speakers, displays */
+  --t-things: #a8b96c;     /* olive: IoT and VoIP */
+  --t-periph: #7d6550;     /* umber: printers and cameras */
+  --t-unknown: #666b67;    /* stone: not yet identified (unglazed) */
 
   --risk: #b4302a;         /* cinnabar: conflicts and findings only, as a mark */
   --risk-text: #a12a25;    /* cinnabar for words: AA where the mark color is not */
@@ -70,13 +70,13 @@
     --ink-2: #a7b2b4;
     --ink-3: #78858a;
     --rule: #38424a;
-    --t-infra: #4f72bd;
-    --t-compute: #3aa392;
-    --t-personal: #d9a540;
-    --t-media: #a9557f;
-    --t-things: #9aad50;
-    --t-periph: #9a7a5c;
-    --t-unknown: #5f686c;
+    --t-infra: #395ba3;
+    --t-compute: #4cb2a1;
+    --t-personal: #cc9931;
+    --t-media: #93416b;
+    --t-things: #c1d678;
+    --t-periph: #97785a;
+    --t-unknown: #757f83;
     --risk: #e0574e;
     --risk-text: #f07c72;
     --tile-edge: rgb(255 255 255 / 0.28);
@@ -99,13 +99,13 @@
   --ink-2: #a7b2b4;
   --ink-3: #78858a;
   --rule: #38424a;
-  --t-infra: #4f72bd;
-  --t-compute: #3aa392;
-  --t-personal: #d9a540;
-  --t-media: #a9557f;
-  --t-things: #9aad50;
-  --t-periph: #9a7a5c;
-  --t-unknown: #5f686c;
+  --t-infra: #395ba3;
+  --t-compute: #4cb2a1;
+  --t-personal: #cc9931;
+  --t-media: #93416b;
+  --t-things: #c1d678;
+  --t-periph: #97785a;
+  --t-unknown: #757f83;
   --risk: #e0574e;
   --risk-text: #f07c72;
   --tile-edge: rgb(255 255 255 / 0.28);

@@ -367,6 +367,18 @@ The rule counts describe the network now: `hosts` is how many hosts a rule
 currently matches, not how many times it has ever fired. A rule that matched a
 device since forgotten reads 0 hosts and keeps its `last_fired` time.
 
+### When you correct Tessera
+
+A device class, OS, model or hostname you set by hand always wins, and Tessera
+keeps what it would have shown instead. `GET /api/v1/corrections` lists the
+devices where the two disagree, and ranks the rules by how often you overrode
+them. On a corrected device, its ledger lists the corrections and offers
+**Report this**: a redacted
+regression fixture with your answer as its expectation, and issue text to go
+with it. Your Tessera builds both and sends them nowhere. Values you typed by
+hand, such as a model, are kept as typed, so read both files before you post
+them.
+
 ### Enabling the passive sensor
 
 The packaged binaries are pure-Go and have no capture support. To run the passive

@@ -83,12 +83,17 @@ type Redactor struct {
 	// after any new hostname is registered rather than re-sorted on every call.
 	scrub      []scrubRule
 	scrubStale bool
+
+	// known is names registered through Know, and others through
+	// KnowOthers, in the order given.
+	known  []string
+	others []string
 }
 
 type scrubRule struct {
 	orig  string // lower-cased
 	repl  string
-	vocab bool // a device-class word: matched only with a domain after it
+	vocab bool // a vocabulary word: matched only with a domain after it
 }
 
 func NewRedactor() *Redactor {
@@ -133,6 +138,30 @@ func (r *Redactor) Redact(f *Fixture) {
 			}
 		}
 	}
+	// The expectation and merges name hosts too. A hostname that appears
+	// only there (one an operator typed) must be known before any free text
+	// is rewritten, or text quoting it passes through.
+	for _, h := range f.Expect.Hosts {
+		if v := h["stable_id"]; v != "" {
+			r.stableID(v)
+		}
+		if v := h["hostname"]; v != "" {
+			r.host(v)
+		}
+	}
+	for _, m := range f.Merges {
+		r.stableID(m.Secondary)
+		r.stableID(m.Primary)
+	}
+	// Then the names the caller gave: this device's own first, then other
+	// devices' hostnames and display names, which a banner on this device
+	// can quote.
+	for _, n := range r.known {
+		r.host(n)
+	}
+	for _, n := range r.others {
+		r.host(n)
+	}
 
 	// Pass 1b — register every address that free text quotes anywhere in the
 	// fixture, before anything is rewritten. The version-word exemption in
@@ -149,9 +178,12 @@ func (r *Redactor) Redact(f *Fixture) {
 	}
 	r.scrubText(f.Description)
 	r.scrubText(f.Note)
+	// Map keys are walked in sorted order here and below: replacements are
+	// numbered as they are issued, so map order would renumber them run to
+	// run.
 	for _, h := range f.Expect.Hosts {
-		for _, v := range h {
-			r.scrubText(v)
+		for _, k := range sortedKeys(h) {
+			r.scrubText(h[k])
 		}
 	}
 
@@ -169,14 +201,19 @@ func (r *Redactor) Redact(f *Fixture) {
 
 	// The capture command writes a summary of the live entity into Description
 	// (its model string can quote a hostname), and Note is whatever the
-	// contributor typed. Both are free text.
+	// contributor typed. Both are free text, written by Tessera or by a
+	// person.
 	f.Description = r.scrubText(f.Description)
 	f.Note = r.scrubText(f.Note)
 
 	// Expectations name the same subjects and values, so they move with them.
+	for i, m := range f.Merges {
+		f.Merges[i] = Merge{Secondary: r.stableID(m.Secondary), Primary: r.stableID(m.Primary)}
+	}
 	for i, h := range f.Expect.Hosts {
 		nh := make(map[string]string, len(h))
-		for k, v := range h {
+		for _, k := range sortedKeys(h) {
+			v := h[k]
 			switch k {
 			case "stable_id":
 				nh[k] = r.stableID(v)
@@ -185,6 +222,8 @@ func (r *Redactor) Redact(f *Fixture) {
 			case "hostname":
 				nh[k] = r.host(v)
 			default:
+				// An expected value is an answer (a class, an OS, a model),
+				// often the operator's own words, which can quote any name.
 				nh[k] = r.scrubText(v)
 			}
 		}
@@ -193,6 +232,73 @@ func (r *Redactor) Redact(f *Fixture) {
 
 	f.Redacted = true
 }
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Know adds names of this device that its evidence may not contain but its
+// free text can quote: a hostname or display name an operator typed. Each is
+// replaced wherever it appears, like a hostname the fixture registers itself.
+// A name shorter than three characters, or a number, is skipped: it
+// identifies little and would rewrite ordinary words and figures.
+func (r *Redactor) Know(names ...string) {
+	r.known = appendNames(r.known, names)
+}
+
+// KnowOthers adds other devices' hostnames and display names, which a banner
+// on this device can quote. They are numbered after the fixture's own names.
+//
+// They are removed everywhere, the operator's own answers included: an
+// operator can type a neighbor's name into a model or an OS. Like any name,
+// one made only of fixed vocabulary words (see rebuildScrub) is replaced only
+// as a hostname with a domain after it: a neighbor called "linux" must not
+// turn every "Linux" into host-3, while "linux.home" in a banner is still its
+// name.
+func (r *Redactor) KnowOthers(names ...string) {
+	r.others = appendNames(r.others, names)
+}
+
+func appendNames(dst, names []string) []string {
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if utf8.RuneCountInString(n) < 3 || isNumeric(n) {
+			continue
+		}
+		dst = append(dst, n)
+	}
+	return dst
+}
+
+// commonWords are words a banner or an answer uses as evidence that a
+// network may also use as a device's name: protocols and services, operating
+// systems, common server software, common vendor and product names, and this
+// product's own name. A name made only of these is a vocabulary word
+// (rebuildScrub). The list is fixed on purpose: words learned from a
+// network's own values could include the very names being removed.
+var commonWords = func() map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(`
+		tcp udp ip icmp arp ssh sftp ftp tftp http https smb cifs nfs afp rtsp rtp sip snmp mdns ssdp upnp
+		dhcp dns ntp telnet rdp vnc ipp lpd mqtt ldap smtp imap pop3 tls ssl
+		linux ubuntu debian windows macos osx ios ipados tvos watchos android chromeos freebsd openbsd netbsd
+		darwin centos fedora rhel alpine arch raspbian openwrt ddwrt routeros proxmox truenas unraid dsm
+		openssh dropbear nginx apache lighttpd samba busybox docker esxi vmware
+		apple iphone ipad macbook imac mac mini homepod appletv airport google pixel nest chromecast
+		amazon echo kindle roku sonos samsung galaxy sony playstation xbox nintendo
+		synology qnap netgear ubiquiti unifi asus linksys mikrotik cisco epson brother canon lenovo dell
+		intel raspberry raspberrypi espressif tasmota shelly tuya philips hue ikea ecobee wyze reolink
+		hikvision dahua eufy arlo homeassistant plex pihole octoprint
+		tessera`) {
+		out[w] = true
+	}
+	return out
+}()
 
 func (r *Redactor) subject(t observation.SubjectType, s string) string {
 	switch t {
@@ -709,7 +815,22 @@ func (r *Redactor) rebuildScrub() {
 		if strings.HasPrefix(orig, "?") {
 			continue // placeholder keys are not real tokens to search for
 		}
-		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocabulary[orig]})
+		// A name made only of fixed vocabulary words (device classes,
+		// protocols, operating systems, common vendors and products) is
+		// evidence wherever it is not written as a hostname with a domain:
+		// a device called "ubuntu" carries its installer's default, which
+		// identifies nobody, and "Ubuntu" in a banner is evidence.
+		//
+		// Only fixed lists count. Words taken from the network's own values
+		// never make a name vocabulary: an OS string that quotes the
+		// device's hostname ("Linux zebhost 5.10.0"), or a typed model
+		// ("Brian's iPhone"), would otherwise vouch for the very name it
+		// contains. A dotted name already has its domain, so it is never a
+		// word.
+		vocab := vocabulary[orig] || !strings.Contains(orig, ".") && allWords(orig, func(w string) bool {
+			return vocabulary[w] || commonWords[w]
+		})
+		r.scrub = append(r.scrub, scrubRule{orig: orig, repl: repl, vocab: vocab})
 	}
 	sort.Slice(r.scrub, func(i, j int) bool {
 		if len(r.scrub[i].orig) != len(r.scrub[j].orig) {
@@ -718,6 +839,19 @@ func (r *Redactor) rebuildScrub() {
 		return r.scrub[i].orig < r.scrub[j].orig
 	})
 	r.scrubStale = false
+}
+
+// allWords reports whether s has at least one word and every word in it is
+// one vocab accepts. "home assistant" is vocabulary when both words are;
+// "nas-02" is not, because "02" is no word of any answer.
+func allWords(s string, vocab func(string) bool) bool {
+	ws := strings.FieldsFunc(s, func(c rune) bool { return !isWordRune(c) })
+	for _, w := range ws {
+		if !vocab(w) {
+			return false
+		}
+	}
+	return len(ws) > 0
 }
 
 // localSuffixes are the one-label domains home networks commonly use.

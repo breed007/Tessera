@@ -735,8 +735,9 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		// Inference runs on every other host, classified or not, so rule
 		// coverage (2.0 E6) can count every host a rule's evidence matches.
 		// Its answer is still used only where there is a gap.
+		var res inferResult
 		if host.DeviceClass != deviceclass.Decoy {
-			res := infer(inferInput{
+			res = infer(inferInput{
 				openPorts:   portsByHost[k],
 				banners:     bannersByHost[k],
 				vendor:      e.hostVendor(h),
@@ -766,6 +767,8 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			}
 			e.cov.recordHost(host, res.fired)
 		}
+		// What the operator's hand-set values displaced (2.0 E7).
+		snap.Displaced = append(snap.Displaced, e.displaced(h, host.ID, res)...)
 		// Record conflicts on the high-value attributes.
 		for attr := range highValueAttrs {
 			conflicts = append(conflicts, e.collectConflicts(h.stableID, h.attrs[attr])...)

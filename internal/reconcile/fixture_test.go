@@ -105,10 +105,15 @@ func replayFixture(t *testing.T, f *fixture.Fixture) (map[string]entity.Host, ma
 			t.Fatalf("record %s/%s: %v", o.Subject, o.Attribute, err)
 		}
 	}
+	for _, m := range f.Merges {
+		if err := st.SetMerge(ctx, entity.HostMerge{Secondary: m.Secondary, Primary: m.Primary, CreatedAt: t0}); err != nil {
+			t.Fatalf("merge %s: %v", m.Secondary, err)
+		}
+	}
 
 	last := t0
 	for _, o := range f.Observations {
-		if e := t0.Add(time.Duration(o.OffsetSeconds) * time.Second); e.After(last) {
+		if e := t0.Add(o.Offset()); e.After(last) {
 			last = e
 		}
 	}

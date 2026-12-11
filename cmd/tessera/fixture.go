@@ -112,7 +112,18 @@ func cmdFixture(args []string) error {
 				"         plan of a home: hostnames carry people's names and a MAC is a\n"+
 				"         permanent hardware identifier.")
 	} else {
-		fixture.NewRedactor().Redact(f)
+		// Other devices' names too: a banner on this one can quote them.
+		r := fixture.NewRedactor()
+		if ns, ok := a.Store().(interface {
+			KnownNames(context.Context) ([]string, error)
+		}); ok {
+			names, err := ns.KnownNames(ctx)
+			if err != nil {
+				return err
+			}
+			r.KnowOthers(names...)
+		}
+		r.Redact(f)
 	}
 
 	// THE EXPECTATION IS TAKEN FROM A REPLAY OF THE FIXTURE, NOT FROM THE LIVE
@@ -183,6 +194,11 @@ func expectFromReplay(ctx context.Context, f *fixture.Fixture, stableID string, 
 		}
 		if o.ObservedAt.After(last) {
 			last = o.ObservedAt
+		}
+	}
+	for _, m := range f.Merges {
+		if err := st.SetMerge(ctx, entity.HostMerge{Secondary: m.Secondary, Primary: m.Primary, CreatedAt: t0}); err != nil {
+			return nil, err
 		}
 	}
 	recon := reconcile.New(st, log, reconcile.Params{Now: func() time.Time { return last.Add(time.Minute) }})

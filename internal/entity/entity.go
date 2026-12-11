@@ -274,6 +274,10 @@ type Snapshot struct {
 	Topology   []Topology  `json:"topology"`
 	Conflicts  []Conflict  `json:"conflicts"`
 
+	// Displaced lists the inference results operators have overridden
+	// (2.0 E7), ordered by host id then attribute.
+	Displaced []Displaced `json:"displaced,omitempty"`
+
 	// SharedDeviceIDs lists the device identifiers the reconciler found on two
 	// devices and so keyed nothing on (2.0 E4). It belongs to a replay and is
 	// not stored with the entity layer; `tessera diff` reports it.

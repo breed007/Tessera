@@ -10,6 +10,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/entity"
+	"github.com/breed007/Tessera/internal/netid"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/portrisk"
 	"github.com/breed007/Tessera/internal/store"
@@ -677,12 +678,23 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 			owned[o.StableID] = true
 		}
 	}
+	// Shared means presented by more than one live host. An identifier left
+	// on the address by a device since forgotten resolves to no device
+	// either, but it names one that is gone, not several (2.0 B2).
 	shared = map[string]bool{}
 	for _, o := range obs {
 		if o.Attribute != observation.AttrDeviceID {
 			continue
 		}
-		if id, err := observation.NormalizeDeviceID(o.Value); err == nil && !owned[id] {
+		id, err := observation.NormalizeDeviceID(o.Value)
+		if err != nil || owned[id] || shared[id] {
+			continue
+		}
+		n, err := s.liveHostsPresenting(ctx, snap, id)
+		if err != nil {
+			return obs, merged, nil, err
+		}
+		if n > 1 {
 			shared[id] = true
 			keys = append(keys, id)
 		}
@@ -724,6 +736,30 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 		})
 	}
 	return obs, merged, shared, nil
+}
+
+// liveHostsPresenting counts the hosts in snap that hold an address the log
+// shows presenting the identifier id.
+func (s *Server) liveHostsPresenting(ctx context.Context, snap entity.Snapshot, id string) (int, error) {
+	rows, _, err := s.store.QueryObservations(ctx, store.ObservationFilter{Attribute: string(observation.AttrDeviceID), Query: id, Limit: 1000})
+	if err != nil {
+		return 0, err
+	}
+	at := map[string]bool{}
+	for _, o := range rows {
+		if v, err := observation.NormalizeDeviceID(o.Value); err == nil && v == id {
+			if ip, _, err := netid.NormalizeIP(o.Subject); err == nil {
+				at[ip] = true
+			}
+		}
+	}
+	hosts := map[int64]bool{}
+	for _, a := range snap.Addresses {
+		if a.HostID != nil && at[a.IP] {
+			hosts[*a.HostID] = true
+		}
+	}
+	return len(hosts), nil
 }
 
 func findHost(snap entity.Snapshot, id string) (entity.Host, bool) {

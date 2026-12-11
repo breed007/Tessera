@@ -222,7 +222,10 @@ func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool)
 	}
 	for _, a := range snap.Addresses {
 		if addrHidden(a) {
+			// The address, and the key a device on it had before it was
+			// known by MAC or identifier: events recorded then carry it.
 			subjects[a.IP] = true
+			subjects["ip:"+a.IP] = true
 			continue
 		}
 		out.Addresses = append(out.Addresses, a)

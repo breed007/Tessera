@@ -333,6 +333,15 @@ exclusion has a **target** (IP, CIDR, MAC or FQDN), a **reach**, a free-text
 **expiry**. It is operator workflow state in its own table, outside the log: it
 changes what Tessera does and shows, never what it has recorded.
 
+A MAC target may be written with colons or hyphens (six groups), as 12 bare
+hex digits, or in the dotted form `0000.5e00.5301`. The dotted form is also
+the shape of a host name, so it is read as a MAC only when all three groups
+are hex and the last one contains a digit: no top-level domain does, so
+`dead.beef.cafe` and `cafe.babe.home` are host names. A MAC whose last four
+digits are all letters is written with colons. Eight colon groups of two hex
+digits are refused as an 8-byte hardware address rather than read as IPv6;
+other colon forms are IPv6.
+
 | Reach | Effect |
 |---|---|
 | `no-probe` | The prober never sends the target a packet |

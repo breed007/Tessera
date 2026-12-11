@@ -30,35 +30,26 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(r, 10*time.Second)
 	defer cancel()
-	evs, err := s.store.ListEvents(ctx, entity.EventFilter{SinceID: since, Kinds: kinds, Limit: limit})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	// cursor = highest id in the page (0 when empty), for the next ?since=.
-	// It is taken before hidden devices' events are dropped, so a sync
-	// client does not fetch the same page again.
-	var cursor int64
-	for _, e := range evs {
-		if e.ID > cursor {
-			cursor = e.ID
-		}
-	}
 	// Events about hidden devices are left out like the devices are, and a
-	// viewer never sees them (2.0 B1).
+	// viewer never sees them (2.0 B1). The store leaves them out before the
+	// limit, so the cursor is the last event the reader was shown and says
+	// nothing about any it was not.
 	hidden, err := s.hiddenSubjects(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if len(hidden) > 0 {
-		kept := evs[:0]
-		for _, e := range evs {
-			if !hidden[e.StableID] {
-				kept = append(kept, e)
-			}
+	evs, err := s.store.ListEvents(ctx, entity.EventFilter{SinceID: since, Kinds: kinds, Limit: limit, ExcludeStableIDs: setKeys(hidden)})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// cursor = highest id in the page (0 when empty), for the next ?since=.
+	var cursor int64
+	for _, e := range evs {
+		if e.ID > cursor {
+			cursor = e.ID
 		}
-		evs = kept
 	}
 	if evs == nil {
 		evs = []entity.Event{}

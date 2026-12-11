@@ -35,10 +35,13 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 		return
 	}
 	now := r.now()
-	var rules []*rule
+	var rules, suspicions []*rule
 	for _, ru := range r.view.Load().rules {
 		if ru.ex.InEffect(now) {
 			rules = append(rules, ru)
+		}
+		if ru.ex.CreatedBy == entity.DecoyActor && !ru.ex.Expired(now) {
+			suspicions = append(suspicions, ru)
 		}
 	}
 	macs := map[int64][]string{}
@@ -56,8 +59,8 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 	}
 	for i := range snap.Hosts {
 		h := &snap.Hosts[i]
-		h.Exclusion, h.Exclusions, h.Ignored = nil, nil, false
-		if len(rules) == 0 {
+		h.Exclusion, h.Exclusions, h.Ignored, h.SuspectedDecoy = nil, nil, false, false
+		if len(rules) == 0 && len(suspicions) == 0 {
 			continue
 		}
 		hostMACs, hostIPs := macs[h.ID], ips[h.ID]
@@ -68,6 +71,11 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 		} else if v, ok := strings.CutPrefix(h.StableID, "ip:"); ok {
 			if ip, err := netip.ParseAddr(v); err == nil {
 				hostIPs = append(hostIPs, ip.Unmap())
+			}
+		}
+		for _, ru := range suspicions {
+			if ru.coversHost(hostMACs, hostIPs) {
+				h.SuspectedDecoy = true
 			}
 		}
 		var marks []entity.ExclusionMark
@@ -89,6 +97,7 @@ func (r *Registry) Apply(snap *entity.Snapshot) {
 					ID: ru.ex.ID, Target: ru.ex.Target, Reach: entity.ReachNoProbe,
 					Reason: fmt.Sprintf("Not probed: %s was last held by %s, which exclusion %d keeps out of probing", ip, ru.ex.Target, ru.ex.ID),
 					Origin: ru.ex.Origin, Via: entity.ViaLastKnownAddress,
+					FromHidden: ru.ex.Reach.Hidden(),
 				})
 			}
 		}
@@ -237,6 +246,29 @@ func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool)
 		out.Conflicts = append(out.Conflicts, c)
 	}
 	return out, subjects
+}
+
+// RedactForViewer removes from snap every mark that comes from a hidden
+// exclusion. Hide removes the hidden devices themselves; what is left is the
+// mark on another host now on a hidden device's last-known address, which
+// names the hidden device's MAC, its exclusion and the reason (2.0 B1). For a
+// viewer the address is simply probed or not; the hidden exclusion behind it
+// stays invisible, as on the subnet map. Call it after Apply and Hide, on a
+// snapshot the caller owns.
+func RedactForViewer(snap *entity.Snapshot) {
+	for i := range snap.Hosts {
+		h := &snap.Hosts[i]
+		if !slices.ContainsFunc(h.Exclusions, func(m entity.ExclusionMark) bool { return m.FromHidden }) {
+			continue
+		}
+		marks := slices.DeleteFunc(slices.Clone(h.Exclusions), func(m entity.ExclusionMark) bool { return m.FromHidden })
+		h.Exclusions, h.Exclusion, h.Ignored = nil, nil, false
+		if len(marks) > 0 {
+			h.Exclusions = marks
+			h.Exclusion = &marks[0]
+			h.Ignored = marks[0].Reach.NoAlert()
+		}
+	}
 }
 
 // View returns snap with exclusions applied, and with hidden devices removed

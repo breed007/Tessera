@@ -36,11 +36,12 @@ func TestParseTarget(t *testing.T) {
 		// three groups are hex (2.0 B1).
 		{"cafe.babe.home", entity.TargetFQDN, "cafe.babe.home"},
 		{"0000.5e00.53zz", entity.TargetFQDN, "0000.5e00.53zz"},
-		{"cafe.babe.beef", entity.TargetMAC, "ca:fe:ba:be:be:ef"},
+		{"cafe.babe.beef", entity.TargetFQDN, "cafe.babe.beef"},
+		{"dead.beef.cafe", entity.TargetFQDN, "dead.beef.cafe"},
+		{"cafe.babe.bee5", entity.TargetMAC, "ca:fe:ba:be:be:e5"},
 		// Eight colon groups are an IPv6 address in full form, whatever the
 		// width of the groups; only six groups are ever a MAC.
 		{"1:2:3:4:5:6:7:8", entity.TargetIP, "1:2:3:4:5:6:7:8"},
-		{"00:00:5e:00:53:01:00:11", entity.TargetIP, "::5e:0:53:1:0:11"},
 		{"1:2:3:4:5:6:7:800", entity.TargetIP, "1:2:3:4:5:6:7:800"},
 	}
 	for _, c := range good {
@@ -50,30 +51,31 @@ func TestParseTarget(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"":                       "required",
-		"   ":                    "required",
-		"192.0.2.5/24":           "host bits",
-		"192.0.2.0/33":           "CIDR",
-		"300.1.2.3":              "letter", // all-numeric is not a host name
-		"00:00:5e:00:53":         "",
-		"00:00:5e:00:53:01:02":   "MAC",
-		"zz:00:5e:00:53:01":      "",
-		"bad_host!.example":      "not allowed",
-		"printer":                "fully qualified", // single label: depends on the search list
-		"00-00-5e-00-53-0g":      "MAC",
-		"00:00:00:00:00:00":      "broadcast",
-		"ff:ff:ff:ff:ff:ff":      "broadcast",
-		"0.0.0.0":                "device address",
-		"255.255.255.255":        "device address",
-		"127.0.0.1":              "device address",
-		"::1":                    "device address",
-		"localhost.":             "fully qualified",
-		"host.localhost":         "localhost",
-		"192.0.2":                "letter",
-		"-lead.example":          "hyphen",
-		"a..example":             "label",
-		"'; drop table x; --":    "",
-		strings.Repeat("a", 254): "253",
+		"":                        "required",
+		"   ":                     "required",
+		"00:00:5e:00:53:01:00:11": "8-byte hardware address",
+		"192.0.2.5/24":            "host bits",
+		"192.0.2.0/33":            "CIDR",
+		"300.1.2.3":               "letter", // all-numeric is not a host name
+		"00:00:5e:00:53":          "",
+		"00:00:5e:00:53:01:02":    "MAC",
+		"zz:00:5e:00:53:01":       "",
+		"bad_host!.example":       "not allowed",
+		"printer":                 "fully qualified", // single label: depends on the search list
+		"00-00-5e-00-53-0g":       "MAC",
+		"00:00:00:00:00:00":       "broadcast",
+		"ff:ff:ff:ff:ff:ff":       "broadcast",
+		"0.0.0.0":                 "device address",
+		"255.255.255.255":         "device address",
+		"127.0.0.1":               "device address",
+		"::1":                     "device address",
+		"localhost.":              "fully qualified",
+		"host.localhost":          "localhost",
+		"192.0.2":                 "letter",
+		"-lead.example":           "hyphen",
+		"a..example":              "label",
+		"'; drop table x; --":     "",
+		strings.Repeat("a", 254):  "253",
 	}
 	for in, want := range bad {
 		if _, _, err := ParseTarget(in); err == nil || !strings.Contains(err.Error(), want) {

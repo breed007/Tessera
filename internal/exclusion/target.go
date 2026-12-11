@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -136,9 +137,12 @@ func parseMAC(t string) (mac string, ok bool, err error) {
 	case strings.Count(t, ".") == 2 && len(t) == 14 && t[4] == '.' && t[9] == '.':
 		g := strings.Split(t, ".")
 		hexDigits = g[0] + g[1] + g[2]
-		if !isHex(hexDigits) {
-			// A host name that happens to have this shape, such as
-			// cafe.babe.home: only three groups of hex digits are a MAC.
+		if !isHex(hexDigits) || !strings.ContainsAny(g[2], "0123456789") {
+			// A host name that happens to have this shape: cafe.babe.home,
+			// or dead.beef.cafe, all hex but under a real top-level domain.
+			// No top-level domain contains a digit, so a dotted MAC must
+			// have one in its last group; one without (rare: 1 in 26 MACs)
+			// is written with colons instead.
 			return "", false, nil
 		}
 	default:
@@ -155,6 +159,12 @@ func parseMAC(t string) (mac string, ok bool, err error) {
 		// short groups ("1:2:3:4:5:6:7:8"), which is a valid IPv6 address in
 		// full form; the IPv6 parser then accepts it or gives the error.
 		if sep == ":" && len(g) != 6 {
+			// Except eight groups of exactly two hex digits: that is how an
+			// 8-byte (EUI-64) hardware address is written, and reading it as
+			// IPv6 would exclude an address nobody meant.
+			if len(g) == 8 && !slices.ContainsFunc(g, func(x string) bool { return len(x) != 2 || !isHex(x) }) {
+				return "", true, fmt.Errorf("target %q looks like an 8-byte hardware address; Tessera matches 6-byte MACs (for an IPv6 address, write it in compressed form)", t)
+			}
 			return "", false, nil
 		}
 		short := true

@@ -293,14 +293,9 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 		like := "%" + q + "%"
 		args = append(args, like, like)
 	}
-	if n := len(f.ExcludeSubjects); n > 0 {
-		marks := strings.TrimSuffix(strings.Repeat("?,", n), ",")
-		where = append(where, "subject NOT IN ("+marks+") AND value NOT IN ("+marks+")")
-		for range 2 {
-			for _, s := range f.ExcludeSubjects {
-				args = append(args, s)
-			}
-		}
+	if c, a := excludeSubjects(f.ExcludeSubjects); c != "" {
+		where = append(where, c)
+		args = append(args, a...)
 	}
 	clause := ""
 	if len(where) > 0 {
@@ -352,9 +347,29 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 }
 
 // ObservationFacets returns the distinct sources and attributes present.
-func (s *Store) ObservationFacets(ctx context.Context) ([]string, []string, error) {
+// excludeSubjects is the WHERE condition leaving out rows about subjects, or
+// whose value names one (an address bound to a MAC), with its arguments.
+func excludeSubjects(subjects []string) (string, []any) {
+	if len(subjects) == 0 {
+		return "", nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(subjects)), ",")
+	args := make([]any, 0, 2*len(subjects))
+	for range 2 {
+		for _, s := range subjects {
+			args = append(args, s)
+		}
+	}
+	return "subject NOT IN (" + marks + ") AND value NOT IN (" + marks + ")", args
+}
+
+func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]string, []string, error) {
+	clause, args := excludeSubjects(exclude)
+	if clause != "" {
+		clause = " WHERE " + clause
+	}
 	distinct := func(col string) ([]string, error) {
-		rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT "+col+" FROM observations ORDER BY "+col)
+		rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT "+col+" FROM observations"+clause+" ORDER BY "+col, args...)
 		if err != nil {
 			return nil, err
 		}

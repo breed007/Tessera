@@ -18,6 +18,8 @@ type Store interface {
 	ListExclusions(ctx context.Context) ([]entity.Exclusion, error)
 	AddExclusion(ctx context.Context, e entity.Exclusion) (int64, error)
 	DeleteExclusion(ctx context.Context, id int64) error
+	// ClearExclusionExpiry removes an exclusion's expiry in place.
+	ClearExclusionExpiry(ctx context.Context, id int64) error
 	Audit(ctx context.Context, username, action, detail string) error
 	SettingGet(ctx context.Context, key string) (value string, ok bool, err error)
 	SettingSet(ctx context.Context, key, value string, isSecret bool) error
@@ -29,7 +31,7 @@ type Store interface {
 const proposedKey = "decoy_proposed"
 
 // Actor is the name suggestions are created and audited under.
-const Actor = "decoy-heuristic"
+const Actor = entity.DecoyActor
 
 // AutoApprover is recorded as the approver when auto_exclude_suspected_decoys
 // is on, so an operator reading the exclusion can tell nobody looked at it.
@@ -157,18 +159,13 @@ func Propose(ctx context.Context, st Store, sus []Suspicion, auto bool, lift Lif
 			continue
 		case mine && e.ApprovedBy == AutoApprover && e.ExpiresAt != nil:
 			// Written by a build that let automatic exclusions expire.
-			// Replace it with one that does not, keeping when it was made.
-			if err := st.DeleteExclusion(ctx, e.ID); err != nil {
-				return res, err
-			}
-			old := e.ID
-			e.ID, e.ExpiresAt = 0, nil
-			id, err := st.AddExclusion(ctx, e)
-			if err != nil {
+			// Clear the expiry in place: one update, so there is no moment
+			// when the address has no exclusion and could be probed.
+			if err := st.ClearExclusionExpiry(ctx, e.ID); err != nil {
 				return res, err
 			}
 			res.Rewritten++
-			_ = st.Audit(ctx, Actor, "exclusion.add", fmt.Sprintf("#%d %s (replaces #%d without an expiry; lifted only by a DHCP lease or the controller's client list)", id, e.Target, old))
+			_ = st.Audit(ctx, Actor, "exclusion.update", fmt.Sprintf("#%d %s (expiry removed; lifted only by a DHCP lease or the controller's client list)", e.ID, e.Target))
 		}
 		covered[e.Target] = true
 	}

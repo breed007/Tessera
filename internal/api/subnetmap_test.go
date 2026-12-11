@@ -275,11 +275,41 @@ func TestHiddenDeviceIsInvisibleToViewers(t *testing.T) {
 	if err := h.st.AppendEvents(ctx, []entity.Event{
 		{At: time.Now(), Kind: "device_online", StableID: stable, Message: "bench device online"},
 		{At: time.Now(), Kind: "device_online", StableID: "mac:" + exMACb, Message: "other device online"},
+		{At: time.Now(), Kind: "device_offline", StableID: stable, Message: "bench device offline"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := h.create(h.operator, map[string]any{"target": exMACa, "reach": "hidden", "reason": "bench"}); code != http.StatusCreated {
 		t.Fatal(code)
+	}
+
+	// A sync cursor stops at the last event the viewer was shown, so it does
+	// not reveal the hidden device's later event.
+	var page struct {
+		Events []entity.Event `json:"events"`
+		Cursor int64          `json:"cursor"`
+	}
+	_, out := h.do(h.viewer, "GET", "/api/v1/events?since=1", nil)
+	_ = json.Unmarshal([]byte(out), &page)
+	if len(page.Events) != 1 || page.Cursor != page.Events[0].ID {
+		t.Errorf("viewer events since 1 = %+v cursor %d, want only the other device's, and the cursor on it", page.Events, page.Cursor)
+	}
+	// The log's size and its facets leave out the hidden device's rows.
+	var vs, os Summary
+	_, out = h.do(h.viewer, "GET", "/api/v1/summary", nil)
+	_ = json.Unmarshal([]byte(out), &vs)
+	_, out = h.do(h.operator, "GET", "/api/v1/summary?include_hidden=true", nil)
+	_ = json.Unmarshal([]byte(out), &os)
+	if vs.Observations == 0 || vs.Observations >= os.Observations {
+		t.Errorf("viewer summary counts %d observations, operator with include_hidden %d", vs.Observations, os.Observations)
+	}
+	var vp, op ObservationsPage
+	_, out = h.do(h.viewer, "GET", "/api/v1/observations", nil)
+	_ = json.Unmarshal([]byte(out), &vp)
+	_, out = h.do(h.operator, "GET", "/api/v1/observations?include_hidden=true", nil)
+	_ = json.Unmarshal([]byte(out), &op)
+	if slices.Contains(vp.Sources, string(observation.SourceFingerbank)) || !slices.Contains(op.Sources, string(observation.SourceFingerbank)) {
+		t.Errorf("source facets: viewer %v, operator %v; only the hidden device has a fingerbank row", vp.Sources, op.Sources)
 	}
 	_, subnets := h.do(h.operator, "GET", "/api/v1/subnets", nil)
 	var nets []entity.Subnet

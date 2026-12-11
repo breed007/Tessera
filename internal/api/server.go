@@ -313,7 +313,17 @@ func (s *Server) entities(r *http.Request) (entity.Snapshot, error) {
 	if err != nil {
 		return snap, err
 	}
-	return s.exclusions.View(snap, includeHidden(r)), nil
+	return s.forViewer(r, s.exclusions.View(snap, includeHidden(r))), nil
+}
+
+// forViewer strips what a viewer must not learn about hidden devices from a
+// snapshot that already has them removed: the marks their exclusions leave on
+// other hosts. It changes nothing for an operator or admin.
+func (s *Server) forViewer(r *http.Request, snap entity.Snapshot) entity.Snapshot {
+	if !canSeeHidden(r) {
+		exclusion.RedactForViewer(&snap)
+	}
+	return snap
 }
 
 // entitiesAll is the entity layer with exclusions applied and nothing hidden:
@@ -357,7 +367,7 @@ func (s *Server) entitiesFor(r *http.Request) (entity.Snapshot, error) {
 	if err != nil || canSeeHidden(r) {
 		return snap, err
 	}
-	return s.exclusions.Hide(snap), nil
+	return s.forViewer(r, s.exclusions.Hide(snap)), nil
 }
 
 // hiddenSubjects returns the observation subjects of hidden devices this

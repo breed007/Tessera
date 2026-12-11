@@ -105,18 +105,19 @@ func TestOldAutoExclusionLosesItsExpiry(t *testing.T) {
 	ctx, st := context.Background(), openStore(t)
 	made := day1.Add(-20 * 24 * time.Hour)
 	expires := made.Add(14 * 24 * time.Hour)
-	if _, err := st.AddExclusion(ctx, entity.Exclusion{
+	id, err := st.AddExclusion(ctx, entity.Exclusion{
 		Target: "198.51.100.9", Kind: entity.TargetIP, Reach: entity.ReachNoProbe, Origin: entity.OriginSuggested,
 		CreatedAt: made, CreatedBy: decoy.Actor, ApprovedAt: &made, ApprovedBy: decoy.AutoApprover, ExpiresAt: &expires,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if res := propose(t, st, nil, true, day1); res.Rewritten != 1 {
 		t.Fatalf("Propose = %+v", res)
 	}
 	got := suggestions(t, st)
-	if len(got) != 1 || got[0].ExpiresAt != nil || !got[0].InEffect(day1) || !got[0].CreatedAt.Equal(made) {
-		t.Fatalf("rows = %+v, want one in effect with no expiry and its original creation time", got)
+	if len(got) != 1 || got[0].ID != id || got[0].ExpiresAt != nil || !got[0].InEffect(day1) || !got[0].CreatedAt.Equal(made) {
+		t.Fatalf("rows = %+v, want the same row (#%d), in effect, with no expiry and its original creation time", got, id)
 	}
 }
 

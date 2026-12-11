@@ -10,8 +10,8 @@ func TestDecoyClassMatchesTheVocabulary(t *testing.T) {
 	if decoyClass != deviceclass.Decoy {
 		t.Fatalf("decoyClass = %q, deviceclass.Decoy = %q", decoyClass, deviceclass.Decoy)
 	}
-	if Reviewable(deviceclass.Decoy) || !Reviewable(deviceclass.Server) || !Reviewable("") {
-		t.Error("Reviewable must refuse only decoys")
+	if Reviewable(deviceclass.Decoy, false) || Reviewable(deviceclass.Server, true) || !Reviewable(deviceclass.Server, false) || !Reviewable("", false) {
+		t.Error("Reviewable must refuse only decoys, declared or suspected")
 	}
 }
 

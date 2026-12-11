@@ -90,7 +90,20 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	obs, _ := s.store.CountObservations(r.Context())
+	// The log's size leaves out hidden devices' rows, as the rest of the
+	// summary leaves out the devices (2.0 B1).
+	hidden, err := s.hiddenSubjects(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var obs int64
+	if len(hidden) == 0 {
+		obs, _ = s.store.CountObservations(r.Context())
+	} else {
+		_, n, _ := s.store.QueryObservations(r.Context(), store.ObservationFilter{Limit: 1, ExcludeSubjects: setKeys(hidden)})
+		obs = int64(n)
+	}
 	sum := Summary{
 		Hosts:        len(snap.Hosts),
 		Addresses:    len(snap.Addresses),
@@ -125,7 +138,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "missing id")
 		return
 	}
-	snap, err := s.entitiesAll(r.Context())
+	snap, err := s.entitiesFor(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -283,10 +296,7 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var exclude []string
-	for subj := range hidden {
-		exclude = append(exclude, subj)
-	}
+	exclude := setKeys(hidden)
 	obs, total, err := s.store.QueryObservations(r.Context(), store.ObservationFilter{
 		Source: q.Get("source"), Attribute: q.Get("attribute"), Query: q.Get("q"),
 		Limit: limit, Offset: offset, ExcludeSubjects: exclude,
@@ -303,7 +313,7 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if offset == 0 {
-		page.Sources, page.Attributes, _ = s.store.ObservationFacets(r.Context())
+		page.Sources, page.Attributes, _ = s.store.ObservationFacets(r.Context(), exclude)
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -397,7 +407,7 @@ func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []en
 		}
 	}
 	for _, sv := range services {
-		if !portrisk.Reviewable(host.DeviceClass) {
+		if !portrisk.Reviewable(host.DeviceClass, host.SuspectedDecoy) {
 			break
 		}
 		risk, ok := portrisk.Classify(sv.Port)
@@ -572,6 +582,16 @@ func (s *Server) withIcons(rows []HostRow) []HostRow {
 		rows[i].IconID, rows[i].IconURL = s.effectiveIcon(rows[i].Icon, rows[i].Vendor, rows[i].OSGuess, rows[i].DeviceClass, rows[i].Model)
 	}
 	return rows
+}
+
+// setKeys returns the members of a set, sorted.
+func setKeys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func findHost(snap entity.Snapshot, id string) (entity.Host, bool) {

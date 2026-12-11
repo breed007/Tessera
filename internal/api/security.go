@@ -94,7 +94,7 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		h := host[*sv.HostID]
-		if h.Ignored || !portrisk.Reviewable(h.DeviceClass) {
+		if h.Ignored || !portrisk.Reviewable(h.DeviceClass, h.SuspectedDecoy) {
 			continue
 		}
 		count[*sv.HostID]++

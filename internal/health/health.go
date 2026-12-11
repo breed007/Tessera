@@ -568,7 +568,40 @@ func (t *Tracker) Load(ctx context.Context) error {
 			s.partial = partial
 		}
 	}
+	for name, s := range t.series {
+		v, ok, err := t.st.SettingGet(ctx, flapKey(name))
+		if err != nil {
+			return fmt.Errorf("health: load flapping state: %w", err)
+		}
+		if !ok || v == "" {
+			continue
+		}
+		var f flapState
+		if err := json.Unmarshal([]byte(v), &f); err != nil {
+			t.log.Warn("collector health: flapping state not restored", "collector", name, "err", err)
+			continue
+		}
+		s.flapping, s.lastFlap, s.transitions = f.Flapping, f.LastFlap, f.Transitions
+	}
 	return nil
+}
+
+// flapKey is the settings row holding a collector's flapping state.
+func flapKey(collector string) string { return "health_flap:" + collector }
+
+// flapState is what coalesce keeps, as stored under flapKey.
+type flapState struct {
+	Flapping    bool        `json:"flapping,omitempty"`
+	LastFlap    time.Time   `json:"last_flap,omitzero"`
+	Transitions []time.Time `json:"transitions,omitempty"`
+}
+
+func (s *series) flapState() flapState {
+	return flapState{Flapping: s.flapping, LastFlap: s.lastFlap, Transitions: slices.Clone(s.transitions)}
+}
+
+func (f flapState) equal(g flapState) bool {
+	return f.Flapping == g.Flapping && f.LastFlap.Equal(g.LastFlap) && slices.EqualFunc(f.Transitions, g.Transitions, time.Time.Equal)
 }
 
 // Observe is a collector.CycleObserver. A completed cycle records its device
@@ -655,7 +688,9 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 	if event == "partial" && len(before) > 0 {
 		event = "" // already partial: the history has it
 	}
+	flapBefore := s.flapState()
 	event = s.coalesce(event, now)
+	flapAfter := s.flapState()
 	steadyIn := StateOK
 	switch {
 	case s.failing:
@@ -670,6 +705,19 @@ func (t *Tracker) record(ctx context.Context, name string, count int, cause erro
 		}
 		if err := t.st.SettingSet(ctx, unreadKey(name), string(save), false); err != nil {
 			t.log.Warn("collector health: unread parts not stored", "collector", name, "err", err)
+		}
+	}
+	// Flapping is kept across restarts like the unread parts: a restart
+	// mid-flap, or a daemon that keeps crashing, would otherwise start
+	// counting again and write a row per change (2.0 B2).
+	if !flapBefore.equal(flapAfter) {
+		v := ""
+		if flapAfter.Flapping || len(flapAfter.Transitions) > 0 {
+			b, _ := json.Marshal(flapAfter)
+			v = string(b)
+		}
+		if err := t.st.SettingSet(ctx, flapKey(name), v, false); err != nil {
+			t.log.Warn("collector health: flapping state not stored", "collector", name, "err", err)
 		}
 	}
 

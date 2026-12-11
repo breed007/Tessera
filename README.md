@@ -233,8 +233,8 @@ reach:
   the map, its events and observations are left out, its host page is not
   found, and the hidden exclusion itself is not listed.
 
-Add them in **Settings → Exclusions** or through the API
-(`GET/POST /api/v1/exclusions`, `DELETE /api/v1/exclusions/{id}`; writes need
+Add them on the **Exclusions** screen (under Keeping out; operators and admins) or through the API
+(`GET/POST /api/v1/exclusions`, `PATCH` and `DELETE /api/v1/exclusions/{id}`; writes need
 an operator token and are audited). An exclusion can expire, and its reason is
 shown on every device it covers. If a host name stops resolving, Tessera keeps
 excluding the addresses it last resolved to and logs a warning. A range wider
@@ -261,7 +261,7 @@ nothing at all. This needs service banners on (`discovery.active_banners`), and
 in practice it applies to devices on other subnets, since a device on Tessera's
 own segment usually has a vendor MAC that already identifies it. Tessera
 suggests an exclusion and leaves it pending until you approve it in
-**Settings → Exclusions**, and withdraws the suggestion if the device later
+**Exclusions**, and withdraws the suggestion if the device later
 answers. Deleting a suggestion declines it, and Tessera won't suggest that
 address again.
 

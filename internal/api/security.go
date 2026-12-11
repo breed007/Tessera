@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -61,6 +62,15 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, s.securityView(ctx, snap, supps, false))
+}
+
+// securityView computes the findings for snap and splits them by the
+// suppressions in force. Expired suppressions are purged as a side effect.
+// A device under a no-alert exclusion has no open findings; withIgnored
+// counts its findings anyway, so the accepted list can say what an
+// acceptance on it hides, as the device page does.
+func (s *Server) securityView(ctx context.Context, snap entity.Snapshot, supps []entity.SecuritySuppression, withIgnored bool) SecurityView {
 	now := time.Now().UTC()
 	suppByKey := map[string]entity.SecuritySuppression{}
 	for _, sp := range supps {
@@ -94,7 +104,7 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		h := host[*sv.HostID]
-		if h.Ignored || !portrisk.Reviewable(h.DeviceClass, h.SuspectedDecoy) {
+		if (h.Ignored && !withIgnored) || !portrisk.Reviewable(h.DeviceClass, h.SuspectedDecoy) {
 			continue
 		}
 		count[*sv.HostID]++
@@ -109,7 +119,7 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	}
 	for id, n := range count {
 		h := host[id]
-		if h.Ignored || n < largeAttackSurface {
+		if (h.Ignored && !withIgnored) || n < largeAttackSurface {
 			continue
 		}
 		all = append(all, SecFinding{
@@ -140,6 +150,81 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 		default:
 			out.Low++
 		}
+	}
+	return out
+}
+
+// acceptedFinding is one accepted finding (2.0 U5): the operator's decision,
+// whether or not the finding it accepts is present now. A port that closed
+// keeps its acceptance, which applies again if the port reopens.
+type acceptedFinding struct {
+	StableID   string     `json:"stable_id"`
+	Host       string     `json:"host,omitempty"` // empty when the device is no longer in the inventory
+	IP         string     `json:"ip,omitempty"`
+	Proto      string     `json:"proto,omitempty"`
+	Port       int        `json:"port,omitempty"`
+	Note       string     `json:"note,omitempty"`
+	AcceptedAt time.Time  `json:"accepted_at"`
+	AcceptedBy string     `json:"accepted_by,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	// Finding is what the acceptance hides now; nil when nothing matches
+	// it at present.
+	Finding *SecFinding `json:"finding,omitempty"`
+}
+
+// handleAcceptedFindings lists every acceptance in force. A viewer sees only
+// those about devices it is shown, so nothing about a hidden device; an
+// operator or admin sees all, including those about a hidden device or one
+// no longer in the inventory.
+func (s *Server) handleAcceptedFindings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	snap, err := s.entitiesFor(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	supps, err := s.store.ListSecuritySuppressions(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	view := s.securityView(ctx, snap, supps, true)
+	present := map[string]SecFinding{}
+	for _, f := range view.Suppressed {
+		present[suppressionKey(f.StableID, f.Proto, f.Port)] = f
+	}
+	hosts := map[string]entity.Host{}
+	for _, h := range snap.Hosts {
+		hosts[h.StableID] = h
+	}
+	ipOf := map[int64]string{}
+	for _, a := range snap.Addresses {
+		if a.HostID != nil && (ipOf[*a.HostID] == "" || a.State == entity.StateActive) {
+			ipOf[*a.HostID] = a.IP
+		}
+	}
+	viewer := !canSeeHidden(r)
+	now := time.Now().UTC()
+	out := []acceptedFinding{}
+	for _, sp := range supps {
+		if !sp.Active(now) {
+			continue
+		}
+		h, known := hosts[sp.StableID]
+		if viewer && !known {
+			continue
+		}
+		a := acceptedFinding{
+			StableID: sp.StableID, Proto: sp.Proto, Port: sp.Port, Note: sp.Note,
+			AcceptedAt: sp.SuppressedAt, AcceptedBy: sp.SuppressedBy, ExpiresAt: sp.ExpiresAt,
+		}
+		if known {
+			a.Host, a.IP = hostLabel(h), ipOf[h.ID]
+		}
+		if f, ok := present[suppressionKey(sp.StableID, sp.Proto, sp.Port)]; ok {
+			a.Finding = &f
+		}
+		out = append(out, a)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

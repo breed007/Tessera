@@ -45,6 +45,25 @@ type exclusionHarness struct {
 	rescans [][]netip.Addr
 
 	notReady atomic.Bool // the controller's first honeypot sync has not happened
+
+	recon *reconcile.Reconciler
+}
+
+// rebuild reconciles after a test records more observations.
+func (h *exclusionHarness) rebuild() {
+	h.t.Helper()
+	if _, err := h.recon.Rebuild(context.Background()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// record writes one active-probe observation about an address.
+func (h *exclusionHarness) record(ip string, attr observation.Attribute, value string) {
+	h.t.Helper()
+	sink := observation.NewSink("seed", h.st)
+	if _, err := sink.Record(context.Background(), observation.SourceActiveTCP, observation.SubjectIPv4, ip, attr, value, 75, observation.At(time.Now().Add(-time.Minute))); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func newExclusionHarness(t *testing.T) *exclusionHarness {
@@ -69,7 +88,7 @@ func newExclusionHarness(t *testing.T) *exclusionHarness {
 	if _, err := recon.Rebuild(ctx); err != nil {
 		t.Fatal(err)
 	}
-	h := &exclusionHarness{t: t, st: st, accounts: account.NewManager(st)}
+	h := &exclusionHarness{t: t, st: st, accounts: account.NewManager(st), recon: recon}
 	cipher, _ := secret.New(secret.GenerateKey())
 	srv := New(Options{
 		ListenAddr: "127.0.0.1:0", Token: testToken, Accounts: h.accounts,

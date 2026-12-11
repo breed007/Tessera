@@ -24,6 +24,10 @@ const (
 	EventExclusionAdded    = "exclusion_added"
 	EventExclusionRemoved  = "exclusion_removed"
 	EventExclusionApproved = "exclusion_approved"
+	// An operator ended an exclusion early, or renewed one that had ended
+	// (2.0 U5), so a window in which probing resumed stays on record.
+	EventExclusionEnded   = "exclusion_ended"
+	EventExclusionRenewed = "exclusion_renewed"
 
 	// A collector's health changed (2.0 E6). Target is the collector. For a
 	// collapse, Old is the baseline and New the count it reported.

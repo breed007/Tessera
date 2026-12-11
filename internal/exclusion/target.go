@@ -242,6 +242,38 @@ func validFQDN(name string) error {
 // ErrBroad is returned by NewOperator for a wide range that was not confirmed.
 var ErrBroad = errors.New("target is a very wide range; resend with confirm_broad set to create it")
 
+// CleanReason trims an operator's reason and checks it is one line of plain
+// text no longer than MaxReasonLen.
+func CleanReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > MaxReasonLen {
+		return "", fmt.Errorf("reason is longer than %d characters", MaxReasonLen)
+	}
+	// Control characters break the line; format characters (bidi overrides,
+	// zero-width joiners) make the reason display differently from what it
+	// says, which is the last thing a reason shown in the UI should do.
+	if strings.ContainsFunc(reason, func(r rune) bool { return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) }) {
+		return "", errors.New("reason must be a single line of plain text (no control, bidi or zero-width characters)")
+	}
+	return reason, nil
+}
+
+// CheckExpiry checks an operator's expiry: in the future and no more than
+// MaxExpiryDays away. It returns the expiry in UTC; nil stays nil (never).
+func CheckExpiry(expires *time.Time, now time.Time) (*time.Time, error) {
+	if expires == nil {
+		return nil, nil
+	}
+	if !expires.After(now) {
+		return nil, errors.New("expires_at must be in the future")
+	}
+	if expires.After(now.AddDate(0, 0, MaxExpiryDays)) {
+		return nil, fmt.Errorf("expiry is more than %d days away; leave it empty for an exclusion that never expires", MaxExpiryDays)
+	}
+	t := expires.UTC()
+	return &t, nil
+}
+
 // NewOperator validates an operator's request and returns the exclusion to
 // store. Expiry must be in the future; a wide CIDR needs confirmBroad.
 func NewOperator(target string, reach entity.Reach, reason string, expires *time.Time, confirmBroad bool, by string, now time.Time) (entity.Exclusion, error) {
@@ -252,25 +284,13 @@ func NewOperator(target string, reach entity.Reach, reason string, expires *time
 	if !reach.Valid() {
 		return entity.Exclusion{}, fmt.Errorf("reach must be one of no-probe, no-alert or hidden")
 	}
-	reason = strings.TrimSpace(reason)
-	if len(reason) > MaxReasonLen {
-		return entity.Exclusion{}, fmt.Errorf("reason is longer than %d characters", MaxReasonLen)
+	reason, err = CleanReason(reason)
+	if err != nil {
+		return entity.Exclusion{}, err
 	}
-	// Control characters break the line; format characters (bidi overrides,
-	// zero-width joiners) make the reason display differently from what it
-	// says, which is the last thing a reason shown in the UI should do.
-	if strings.ContainsFunc(reason, func(r rune) bool { return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) }) {
-		return entity.Exclusion{}, errors.New("reason must be a single line of plain text (no control, bidi or zero-width characters)")
-	}
-	if expires != nil {
-		if !expires.After(now) {
-			return entity.Exclusion{}, errors.New("expires_at must be in the future")
-		}
-		if expires.After(now.AddDate(0, 0, MaxExpiryDays)) {
-			return entity.Exclusion{}, fmt.Errorf("expiry is more than %d days away; leave it empty for an exclusion that never expires", MaxExpiryDays)
-		}
-		t := expires.UTC()
-		expires = &t
+	expires, err = CheckExpiry(expires, now)
+	if err != nil {
+		return entity.Exclusion{}, err
 	}
 	if IsBroad(kind, norm) && !confirmBroad {
 		return entity.Exclusion{}, ErrBroad

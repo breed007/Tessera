@@ -41,7 +41,7 @@
     conflict: "sources disagree",
     "identity-conflict": "sources disagree about what it is",
     new: "new",
-    "no-alert": "no alerts",
+    "no-alert": "kept out of alerts",
     hidden: "hidden device",
   };
   const FLAG_ORDER = ["decoy", "no-probe", "identity-conflict", "conflict", "new", "no-alert", "hidden"];

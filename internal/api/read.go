@@ -51,6 +51,7 @@ type HostDetail struct {
 	MergedFrom    []string           `json:"merged_from,omitempty"` // identities this host has absorbed
 	SecHigh       int                `json:"sec_high"`              // active high-severity findings for this host
 	SecFindings   int                `json:"sec_findings"`          // active findings (all severities)
+	SecAccepted   int                `json:"sec_accepted"`          // findings accepted and present now (2.0 U5)
 	OpenConflicts int                `json:"open_conflicts"`        // unresolved conflicts on this host
 	// Claims are the device ledger's rows (2.0 U3): each thing Tessera says
 	// about the device, with the sources, confidence and rules behind it.
@@ -208,7 +209,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		detail.Availability = buildAvailability(evs, time.Now().UTC())
 	}
 	detail.MergedFrom = mergedFrom
-	detail.SecHigh, detail.SecFindings, detail.OpenConflicts = s.hostIssues(r.Context(), host, detail.Services, snap)
+	detail.SecHigh, detail.SecFindings, detail.SecAccepted, detail.OpenConflicts = s.hostIssues(r.Context(), host, detail.Services, snap)
 	detail.Family = string(deviceclass.FamilyOf(host.DeviceClass))
 	detail.Claims = buildClaims(host, detail.Interfaces, detail.Addresses, obs, s.openConflicts(r.Context(), snap))
 	writeJSON(w, http.StatusOK, detail)
@@ -398,7 +399,7 @@ func (s *Server) handleConflicts(w http.ResponseWriter, r *http.Request) {
 // hostIssues counts the active security findings (and high-severity subset) and
 // the open conflicts for one host, so its detail page can flag problems where the
 // device lives instead of making the operator hunt the Security/Conflicts pages.
-func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []entity.Service, snap entity.Snapshot) (high, findings, conflicts int) {
+func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []entity.Service, snap entity.Snapshot) (high, findings, accepted, conflicts int) {
 	supps, _ := s.store.ListSecuritySuppressions(ctx)
 	now := time.Now().UTC()
 	suppressed := map[string]bool{}
@@ -412,7 +413,11 @@ func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []en
 			break
 		}
 		risk, ok := portrisk.Classify(sv.Port)
-		if !ok || suppressed[suppressionKey(host.StableID, sv.Proto, sv.Port)] {
+		if !ok {
+			continue
+		}
+		if suppressed[suppressionKey(host.StableID, sv.Proto, sv.Port)] {
+			accepted++
 			continue
 		}
 		findings++
@@ -439,7 +444,7 @@ func (s *Server) hostIssues(ctx context.Context, host entity.Host, services []en
 		}
 		conflicts++
 	}
-	return high, findings, conflicts
+	return high, findings, accepted, conflicts
 }
 
 // conflictKey is the stable identity of a conflict / resolution across rebuilds

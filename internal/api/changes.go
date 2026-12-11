@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -147,7 +148,9 @@ func parseSince(v string, now time.Time) (time.Time, error) {
 	var d time.Duration
 	if days, ok := strings.CutSuffix(v, "d"); ok {
 		n, err := strconv.Atoi(days)
-		if err != nil {
+		// More days than a Duration holds would wrap to a date centuries
+		// off and answer 200 for a range nobody asked for (2.0 B2).
+		if err != nil || n > maxSinceDays {
 			return time.Time{}, errBadSince
 		}
 		d = time.Duration(n) * 24 * time.Hour
@@ -162,6 +165,9 @@ func parseSince(v string, now time.Time) (time.Time, error) {
 	}
 	return now.Add(-d), nil
 }
+
+// maxSinceDays is the longest range in days a Duration can hold.
+const maxSinceDays = int(math.MaxInt64 / int64(24*time.Hour))
 
 var errBadSince = errors.New(`since must be "last", an RFC 3339 time, or a range such as 24h or 7d`)
 
@@ -382,12 +388,33 @@ func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.Ev
 		writeErr(w, http.StatusBadRequest, "unknown group")
 		return
 	}
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	offset := 0
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			writeErr(w, http.StatusBadRequest, "offset must be a whole number, 0 or more")
+			return
+		}
+		offset = n
+	}
+	// upto is the cursor of the summary being continued. Paging stops at it,
+	// so an event recorded since does not push an item already shown onto
+	// the next page and show it twice (2.0 B2).
+	var upto int64
+	if v := q.Get("upto"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeErr(w, http.StatusBadRequest, "upto takes the cursor a summary reported")
+			return
+		}
+		upto = n
+	}
 	limit := atoiDefault(q.Get("limit"), 50)
 	if limit <= 0 || limit > maxPerGroup {
 		limit = maxPerGroup
 	}
 	f.Kinds = kinds
+	f.UpToID = upto
 	evs, err := s.store.PageEvents(r.Context(), f, q.Get("cause"), q.Get("batch"), offset, limit+1)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -401,7 +428,7 @@ func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.Ev
 	for _, e := range evs {
 		items = append(items, devices.item(e))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"group": group, "offset": offset, "items": items, "more": more})
+	writeJSON(w, http.StatusOK, map[string]any{"group": group, "offset": offset, "upto": upto, "items": items, "more": more})
 }
 
 // expiredExclusions lists the exclusions whose expiry passed in [since,

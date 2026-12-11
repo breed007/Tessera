@@ -59,8 +59,12 @@ const (
 // an id above AfterID, or, when AfterID is zero, those recorded at or after
 // Since. The exclusion fields work as in EventFilter.
 type EventSummaryFilter struct {
-	AfterID              int64
-	Since                time.Time
+	AfterID int64
+	Since   time.Time
+	// UpToID, when positive, leaves out events newer than it: the cursor
+	// of the summary a page continues, so events recorded since do not
+	// shift the pages (2.0 B2).
+	UpToID               int64
 	Kinds                []string // when non-empty, only these kinds
 	ExcludeStableIDs     []string
 	HideHiddenExclusions bool

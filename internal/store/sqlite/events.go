@@ -162,6 +162,10 @@ func summaryWhere(f entity.EventSummaryFilter) ([]string, []any) {
 		where = append(where, "recorded_at >= ?")
 		args = append(args, ft(f.Since))
 	}
+	if f.UpToID > 0 {
+		where = append(where, "id <= ?")
+		args = append(args, f.UpToID)
+	}
 	if len(f.Kinds) > 0 {
 		where = append(where, "kind IN ("+strings.TrimSuffix(strings.Repeat("?,", len(f.Kinds)), ",")+")")
 		for _, k := range f.Kinds {
@@ -194,6 +198,11 @@ func (s *Store) SummarizeEvents(ctx context.Context, f entity.EventSummaryFilter
 	vw, va := visibleEvents(nil, nil, f.ExcludeStableIDs, f.HideHiddenExclusions)
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM events`+whereSQL(vw), va...).Scan(&out.MaxID); err != nil {
 		return out, fmt.Errorf("sqlite: events max id: %w", err)
+	}
+	// The counts and events stop at the cursor, so a page that continues
+	// this summary (PageEvents with UpToID set to it) sees the same events.
+	if f.UpToID <= 0 || f.UpToID > out.MaxID {
+		f.UpToID = out.MaxID
 	}
 	where, args := summaryWhere(f)
 	rows, err := s.db.QueryContext(ctx, `SELECT kind, cause, `+batchExpr+` AS batch, COUNT(*) FROM events`+
@@ -229,7 +238,9 @@ func (s *Store) SummarizeEvents(ctx context.Context, f entity.EventSummaryFilter
 
 // PageEvents returns one page of a summary window's events with the given
 // cause and batch, newest first: the rest of a group the summary capped.
-// The filter's Kinds says which kinds the group holds.
+// The filter's Kinds says which kinds the group holds. With UpToID set to the
+// summary's cursor the pages are stable: an event recorded since is not on
+// them, so it cannot push an item already shown onto the next page.
 func (s *Store) PageEvents(ctx context.Context, f entity.EventSummaryFilter, cause, batch string, offset, limit int) ([]entity.Event, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100

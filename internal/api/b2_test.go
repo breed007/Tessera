@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -74,6 +76,56 @@ func TestClearReportsWhichFieldsWereHandedBack(t *testing.T) {
 	back, _ := reply["handed_back"].([]any)
 	if len(back) != 1 || back[0] != "model" {
 		t.Errorf("handed_back = %v, want only model", reply["handed_back"])
+	}
+}
+
+// "Show more" continues the summary the reader is looking at. Events recorded
+// since do not shift the pages and repeat an item already shown (2.0 B2).
+func TestChangesPagesStopAtTheSummaryCursor(t *testing.T) {
+	h := newExclusionHarness(t)
+	for i := 1; i <= 5; i++ {
+		h.appendEvents(entity.Event{Kind: entity.EventKindChanged, StableID: "mac:" + exMACb, Old: "phone", New: fmt.Sprintf("zzkind%d", i)})
+	}
+	sum, _ := h.summary(h.operator, "?since=24h&limit=2")
+	g := groupNamed(sum, "changed")
+	if g == nil || len(g.Items) != 2 {
+		t.Fatalf("changed group %+v, want two items", g)
+	}
+	shown := map[string]bool{}
+	for _, it := range g.Items {
+		shown[it.New] = true
+	}
+	for i := 6; i <= 7; i++ {
+		h.appendEvents(entity.Event{Kind: entity.EventKindChanged, StableID: "mac:" + exMACb, Old: "phone", New: fmt.Sprintf("zzkind%d", i)})
+	}
+	code, out := h.do(h.operator, "GET", fmt.Sprintf("/api/v1/events/summary?since=24h&group=changed&offset=2&limit=2&upto=%d", sum.Cursor), nil)
+	if code != 200 {
+		t.Fatalf("page → %d %s", code, out)
+	}
+	var page struct{ Items []changeItem }
+	if err := json.Unmarshal([]byte(out), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("page items %+v, want two", page.Items)
+	}
+	for _, it := range page.Items {
+		if shown[it.New] || it.New == "zzkind6" || it.New == "zzkind7" {
+			t.Errorf("page has %q: shown already or newer than the summary", it.New)
+		}
+	}
+}
+
+// Out-of-range paging and window values are refused, not echoed or wrapped.
+func TestChangesRefuseBadRanges(t *testing.T) {
+	h := newExclusionHarness(t)
+	for _, q := range []string{"?since=99999999999d", "?since=24h&group=changed&offset=-5", "?since=24h&group=changed&upto=-1"} {
+		if code, out := h.do(h.operator, "GET", "/api/v1/events/summary"+q, nil); code != http.StatusBadRequest {
+			t.Errorf("%s → %d %s, want 400", q, code, out)
+		}
+	}
+	if code, _ := h.do(h.operator, "GET", "/api/v1/events/summary?since=3650d", nil); code != 200 {
+		t.Errorf("since=3650d → %d, want 200", code)
 	}
 }
 

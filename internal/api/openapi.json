@@ -109,7 +109,8 @@
           { "name": "since", "in": "query", "schema": { "type": "string" }, "description": "\"last\" (default): since the signed-in user last marked the changes view seen, or the last 7 days if never. Otherwise an RFC 3339 time or a range such as 24h or 7d." },
           { "name": "limit", "in": "query", "schema": { "type": "integer" }, "description": "Items per group, 0 to 200 (default 20). 0 returns counts only." },
           { "name": "group", "in": "query", "schema": { "type": "string" }, "description": "Return one page of this group instead of the summary; use with offset, limit, and cause and batch for the members of a batch." },
-          { "name": "offset", "in": "query", "schema": { "type": "integer" } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "upto", "in": "query", "schema": { "type": "integer", "minimum": 0 }, "description": "With group: the cursor of the summary being continued. Events recorded after it are left out, so new arrivals do not repeat items across pages." },
           { "name": "after", "in": "query", "schema": { "type": "integer" }, "description": "With group: page the window a \"since you last looked\" summary reported (its window.after_id), unaffected by marking it seen." },
           { "name": "cause", "in": "query", "schema": { "type": "string" } },
           { "name": "batch", "in": "query", "schema": { "type": "string" } }

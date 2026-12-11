@@ -2721,6 +2721,8 @@ function wireChanges(root) {
 async function chgMore(btn) {
   const w = (chg.sum && chg.sum.window) || {};
   const p = new URLSearchParams({ group: btn.dataset.group, offset: btn.dataset.offset, limit: "50" });
+  // The summary's cursor fixes the pages: what arrives meanwhile is not on them.
+  if (chg.sum && chg.sum.cursor) p.set("upto", String(chg.sum.cursor));
   if (btn.dataset.cause) { p.set("cause", btn.dataset.cause); p.set("batch", btn.dataset.batch); }
   if (w.basis === "last_looked") p.set("after", String(w.after_id || 0));
   else p.set("since", w.since);

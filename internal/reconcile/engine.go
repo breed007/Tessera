@@ -227,6 +227,10 @@ func (e *engine) foreignSpans(ip string) []entity.Span {
 		cands := slices.Clone(e.ownerCand[ip].cands)
 		sort.SliceStable(cands, func(a, b int) bool { return cands[a].obs.ObservedAt.Before(cands[b].obs.ObservedAt) })
 		var mineAt []time.Time
+		last := map[string]time.Time{} // each MAC's last binding to ip
+		for _, c := range cands {
+			last[c.obs.Subject] = c.obs.ObservedAt
+		}
 		for _, c := range cands {
 			if c.obs.Subject == owner {
 				mineAt = append(mineAt, c.obs.ObservedAt)
@@ -242,7 +246,7 @@ func (e *engine) foreignSpans(ip string) []entity.Span {
 				inRun = false
 				continue
 			}
-			if coHeld(mineAt, t) {
+			if coHeld(mineAt, t, last[c.obs.Subject]) {
 				// The owner answered for the address inside the same window:
 				// the two hold it together (a MAC-translating extender, a
 				// shared VRRP or CARP address), and a fact recorded then is
@@ -303,11 +307,21 @@ func (e *engine) foreignSpans(ip string) []entity.Span {
 	return spans
 }
 
-// coHeld reports whether the owner, bound at the sorted times mine, also
-// answered for the address within coWindow of t.
-func coHeld(mine []time.Time, t time.Time) bool {
-	i, _ := slices.BinarySearchFunc(mine, t.Add(-coWindow), func(a, b time.Time) int { return a.Compare(b) })
-	return i < len(mine) && !mine[i].After(t.Add(coWindow))
+// coHeld reports whether another MAC's binding at t is shared with the
+// owner, bound at the sorted times mine: the owner answered for the address
+// within coWindow of t, and answers again at or after t while that MAC is
+// still binding (no later than its last binding, last). The second test
+// tells a shared address from a handover: a newcomer that binds minutes
+// after the old holder's last binding is not sharing with it, even when the
+// old holder returns once the newcomer has gone (2.0 B2 follow-up).
+func coHeld(mine []time.Time, t, last time.Time) bool {
+	cmp := func(a, b time.Time) int { return a.Compare(b) }
+	i, _ := slices.BinarySearchFunc(mine, t.Add(-coWindow), cmp)
+	if i >= len(mine) || mine[i].After(t.Add(coWindow)) {
+		return false
+	}
+	j, _ := slices.BinarySearchFunc(mine, t, cmp)
+	return j < len(mine) && !mine[j].After(last)
 }
 
 // hostKeyFor maps an observation's subject to its canonical host identity (§3.3):

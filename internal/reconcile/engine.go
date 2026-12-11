@@ -202,7 +202,9 @@ func (e *engine) beforeTenure(ip string, obs observation.Observation) bool {
 //   - each run of bindings by another MAC (consecutive in time, with no
 //     binding by the owner between them), widened by coWindow on both sides,
 //     because one pass records a name seconds before or after the binding
-//     that goes with it;
+//     that goes with it. A binding with one by the owner inside coWindow is
+//     not another holder's: the two hold the address together, so it ends a
+//     run instead of extending it;
 //   - each episode of an identifier on ip that is not the current device's
 //     (another group, not anchored to the owner, and no longer claiming the
 //     address), widened the same way;
@@ -219,16 +221,34 @@ func (e *engine) foreignSpans(ip string) []entity.Span {
 	}
 	owner, owned := e.currentOwner(ip)
 	var spans []entity.Span
-	var first time.Time // the owner's first binding
+	var first time.Time  // the owner's first binding
+	var lastCo time.Time // the latest co-held binding by another MAC before first
 	if owned {
 		cands := slices.Clone(e.ownerCand[ip].cands)
 		sort.SliceStable(cands, func(a, b int) bool { return cands[a].obs.ObservedAt.Before(cands[b].obs.ObservedAt) })
+		var mineAt []time.Time
+		for _, c := range cands {
+			if c.obs.Subject == owner {
+				mineAt = append(mineAt, c.obs.ObservedAt)
+			}
+		}
+		if len(mineAt) > 0 {
+			first = mineAt[0]
+		}
 		inRun := false
 		for _, c := range cands {
 			t := c.obs.ObservedAt
 			if c.obs.Subject == owner {
-				if first.IsZero() {
-					first = t
+				inRun = false
+				continue
+			}
+			if coHeld(mineAt, t) {
+				// The owner answered for the address inside the same window:
+				// the two hold it together (a MAC-translating extender, a
+				// shared VRRP or CARP address), and a fact recorded then is
+				// as much the owner's as the other's (2.0 B2 follow-up).
+				if t.Before(first) || t.Equal(first) {
+					lastCo = t
 				}
 				inRun = false
 				continue
@@ -268,6 +288,9 @@ func (e *engine) foreignSpans(ip string) []entity.Span {
 				prev = end
 			}
 		}
+		if lastCo.After(prev) {
+			prev = lastCo
+		}
 		switch {
 		case prev.IsZero():
 		case prev.After(first.Add(-coWindow)):
@@ -278,6 +301,13 @@ func (e *engine) foreignSpans(ip string) []entity.Span {
 	}
 	e.tenure[ip] = spans
 	return spans
+}
+
+// coHeld reports whether the owner, bound at the sorted times mine, also
+// answered for the address within coWindow of t.
+func coHeld(mine []time.Time, t time.Time) bool {
+	i, _ := slices.BinarySearchFunc(mine, t.Add(-coWindow), func(a, b time.Time) int { return a.Compare(b) })
+	return i < len(mine) && !mine[i].After(t.Add(coWindow))
 }
 
 // hostKeyFor maps an observation's subject to its canonical host identity (§3.3):

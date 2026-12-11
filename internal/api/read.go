@@ -301,9 +301,27 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exclude := setKeys(hidden)
+	// With a device hidden, what was recorded against an address while
+	// another device held it is left out too, as on the device ledger: the
+	// address's holder now is not hidden, but a name recorded there by a
+	// hidden device that has left would still be shown (2.0 B2 follow-up).
+	var spans map[string][]entity.Span
+	if len(hidden) > 0 {
+		snap, err := s.entitiesAll(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		spans = map[string][]entity.Span{}
+		for _, a := range snap.Addresses {
+			if len(a.Foreign) > 0 {
+				spans[a.IP] = a.Foreign
+			}
+		}
+	}
 	obs, total, err := s.store.QueryObservations(r.Context(), store.ObservationFilter{
 		Source: q.Get("source"), Attribute: q.Get("attribute"), Query: q.Get("q"),
-		Limit: limit, Offset: offset, ExcludeSubjects: exclude,
+		Limit: limit, Offset: offset, ExcludeSubjects: exclude, ExcludeSpans: spans,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

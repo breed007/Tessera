@@ -128,6 +128,20 @@ func (s *Store) ClearExclusionExpiry(ctx context.Context, id int64) error {
 	return nil
 }
 
+// UpdateExclusion sets an exclusion's reason and expiry in place, in one
+// statement, so the row is never absent while it changes. A nil expiry means
+// the exclusion stays in effect until removed. store.ErrNotFound when absent.
+func (s *Store) UpdateExclusion(ctx context.Context, id int64, reason string, expires *time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE exclusions SET reason = ?, expires_at = ? WHERE id = ?`, reason, optTime(expires), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 // ApproveExclusion marks a pending suggestion approved. store.ErrNotFound when
 // no pending suggestion has that id.
 func (s *Store) ApproveExclusion(ctx context.Context, id int64, by string, at time.Time) error {

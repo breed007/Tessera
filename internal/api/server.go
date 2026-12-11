@@ -191,6 +191,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/services", s.handleServices)
 	mux.HandleFunc("GET /api/topology", s.handleTopology)
 	mux.HandleFunc("GET /api/security", s.handleSecurity)
+	mux.HandleFunc("GET /api/security/accepted", s.handleAcceptedFindings)
 	mux.HandleFunc("GET /api/portmap", s.handlePortmap)
 	mux.HandleFunc("GET /api/conflicts", s.handleConflicts)
 	mux.HandleFunc("GET /api/new", s.handleNewDevices)
@@ -230,6 +231,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/security/suppress", s.handleSuppressFinding)
 	mux.HandleFunc("POST /api/security/unsuppress", s.handleUnsuppressFinding)
 	mux.HandleFunc("POST /api/exclusions", s.handleCreateExclusion)
+	mux.HandleFunc("PATCH /api/exclusions/{id}", s.handleUpdateExclusion)
 	mux.HandleFunc("DELETE /api/exclusions/{id}", s.handleDeleteExclusion)
 	mux.HandleFunc("POST /api/exclusions/{id}/approve", s.handleApproveExclusion)
 

@@ -187,6 +187,9 @@ type ExclusionStore interface {
 	// ClearExclusionExpiry removes an exclusion's expiry in place.
 	ClearExclusionExpiry(ctx context.Context, id int64) error
 	ApproveExclusion(ctx context.Context, id int64, by string, at time.Time) error
+	// UpdateExclusion sets an exclusion's reason and expiry in place (nil
+	// expiry = never expires).
+	UpdateExclusion(ctx context.Context, id int64, reason string, expires *time.Time) error
 	// SetExclusionResolved records the addresses an FQDN target resolved to,
 	// so a restart with DNS down still excludes them.
 	SetExclusionResolved(ctx context.Context, id int64, addrs []string, at time.Time) error

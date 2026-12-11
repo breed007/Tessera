@@ -39,7 +39,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	evs, err := s.store.ListEvents(ctx, entity.EventFilter{SinceID: since, Kinds: kinds, Limit: limit, ExcludeStableIDs: setKeys(hidden)})
+	evs, err := s.store.ListEvents(ctx, entity.EventFilter{SinceID: since, Kinds: kinds, Limit: limit, ExcludeStableIDs: setKeys(hidden),
+		HideHiddenExclusions: !canSeeHidden(r)})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

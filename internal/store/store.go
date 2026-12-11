@@ -162,6 +162,15 @@ type EventStore interface {
 	// PruneEvents keeps the most recent `keep` events and deletes older rows,
 	// bounding the table on a long-running instance. keep<=0 is a no-op.
 	PruneEvents(ctx context.Context, keep int) (removed int64, err error)
+
+	// SummarizeEvents counts a window's events by kind, cause and batch and
+	// returns the newest of each (2.0 U4); PageEvents returns the rest of one.
+	SummarizeEvents(ctx context.Context, f entity.EventSummaryFilter) (entity.EventSummary, error)
+	PageEvents(ctx context.Context, f entity.EventSummaryFilter, cause, batch string, offset, limit int) ([]entity.Event, error)
+	// ChangesSeen and SetChangesSeen keep where each user last looked at the
+	// changes view.
+	ChangesSeen(ctx context.Context, userID int64) (eventID int64, at time.Time, found bool, err error)
+	SetChangesSeen(ctx context.Context, userID, eventID int64, at time.Time) error
 }
 
 // ErrNotFound is returned when a keyed row does not exist.

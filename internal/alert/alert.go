@@ -149,6 +149,48 @@ type hostState struct {
 	// return at the same time: a network that comes back after a collapse
 	// was accepted sends one notification, not one per device.
 	Released bool `json:"released,omitempty"`
+	// What the device is, as last recorded, for the history's change events
+	// (2.0 U4). Attrs is false in a state saved before these were kept, so
+	// the first run after an upgrade records them without reporting every
+	// device as changed.
+	Attrs bool   `json:"attrs,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	Model string `json:"model,omitempty"`
+	OS    string `json:"os,omitempty"`
+	Name  string `json:"name,omitempty"`
+}
+
+// attrs fills in what the device is from the host.
+func (hs hostState) attrs(h entity.Host) hostState {
+	hs.Attrs = true
+	hs.Kind, hs.Model, hs.Name = h.DeviceClass, h.Model, h.DisplayName
+	hs.OS = strings.TrimSpace(h.OSGuess + " " + h.OSVersion)
+	return hs
+}
+
+// changes lists the history events for what the device is: its kind, model,
+// operating system and name. A value that became empty is not reported:
+// evidence aging out is not a change to the device.
+func (hs hostState) changes(old hostState, subject, name string, at time.Time) []Event {
+	if !old.Attrs {
+		return nil
+	}
+	var out []Event
+	add := func(kind, what, from, to string) {
+		if to == "" || to == from {
+			return
+		}
+		msg := fmt.Sprintf("%s: %s is now %s", name, what, to)
+		if from != "" {
+			msg = fmt.Sprintf("%s: %s changed from %s to %s", name, what, from, to)
+		}
+		out = append(out, Event{Type: kind, Title: "Device changed", Message: msg, Subject: subject, At: at, Old: from, New: to})
+	}
+	add(entity.EventKindChanged, "kind", old.Kind, hs.Kind)
+	add(entity.EventModelChanged, "model", old.Model, hs.Model)
+	add(entity.EventOSChanged, "operating system", old.OS, hs.OS)
+	add(entity.EventNameChanged, "name", old.Name, hs.Name)
+	return out
 }
 
 type state struct {
@@ -235,6 +277,7 @@ func (e *Engine) Process(ctx context.Context) error {
 		if a != nil {
 			hs = hostState{Online: a.online, IP: a.ip}
 		}
+		hs = hs.attrs(host)
 		cur.Hosts[host.StableID] = hs
 		if firstRun {
 			continue
@@ -255,7 +298,7 @@ func (e *Engine) Process(ctx context.Context) error {
 				// event, no alert, and the host stays online in the state so
 				// the offline is reported if the hold ends and it is still
 				// gone, and no spurious "back online" if it returns.
-				hs = old
+				hs = old.attrs(host)
 				hs.Held = true
 				cur.Hosts[host.StableID] = hs
 				held++
@@ -285,6 +328,7 @@ func (e *Engine) Process(ctx context.Context) error {
 				hs.Released = true
 				cur.Hosts[host.StableID] = hs
 			}
+			events = append(events, hs.changes(old, host.StableID, name, time.Now())...)
 			if old.IP != "" && hs.IP != "" && old.IP != hs.IP {
 				events = append(events, Event{TypeIPChanged, "IP changed", fmt.Sprintf("🔀 %s: IP changed %s → %s", name, old.IP, hs.IP), host.StableID, time.Now(), old.IP, hs.IP})
 			}
@@ -339,7 +383,17 @@ func (e *Engine) Process(ctx context.Context) error {
 
 		// Always record the change history (Activity feed + consumer sync), even
 		// when webhook alerting is off.
-		if err := e.store.AppendEvents(ctx, toEntityEvents(events)); err != nil {
+		causes := map[string]string{}
+		for sub := range released {
+			causes[sub+"\x1f"+TypeOffline] = entity.EventCauseHeld
+		}
+		for sub := range caught {
+			causes[sub+"\x1f"+TypeOffline] = entity.EventCauseCatchUp
+		}
+		for sub := range returned {
+			causes[sub+"\x1f"+TypeOnline] = entity.EventCauseReturned
+		}
+		if err := e.store.AppendEvents(ctx, toEntityEvents(events, causes)); err != nil {
 			e.log.Warn("event history persist failed", "err", err)
 		}
 
@@ -489,10 +543,14 @@ func quietSubjects(snap entity.Snapshot) map[string]bool {
 	return quiet
 }
 
-func toEntityEvents(evs []Event) []entity.Event {
+// toEntityEvents converts events for the history. causes maps
+// "<subject>\x1f<type>" to why the event was reported together with others,
+// so the changes view can show a group as one item (2.0 U4).
+func toEntityEvents(evs []Event, causes map[string]string) []entity.Event {
 	out := make([]entity.Event, 0, len(evs))
 	for _, e := range evs {
-		out = append(out, entity.Event{At: e.At, Kind: e.Type, StableID: e.Subject, Message: e.Message, Old: e.Old, New: e.New})
+		out = append(out, entity.Event{At: e.At, Kind: e.Type, StableID: e.Subject, Message: e.Message, Old: e.Old, New: e.New,
+			Cause: causes[e.Subject+"\x1f"+e.Type]})
 	}
 	return out
 }

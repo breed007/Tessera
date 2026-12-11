@@ -116,15 +116,36 @@ func (c *Client) login(ctx context.Context) error {
 }
 
 // get performs an authenticated GET against a private-API path under the site,
-// returning the raw body. It logs in first if needed.
+// returning the raw body. It logs in first if needed. A session the
+// controller has expired answers 401: the client then logs in again and
+// retries the request once, so a poll is not lost to the expiry (2.0 B2).
 func (c *Client) get(ctx context.Context, apiPath string) ([]byte, error) {
-	if err := c.login(ctx); err != nil {
+	data, status, err := c.getOnce(ctx, apiPath)
+	if err == nil && status == http.StatusUnauthorized && !c.cfg.Auth.usesAPIKey() {
+		c.loggedIn = false
+		data, status, err = c.getOnce(ctx, apiPath)
+		if err == nil && status == http.StatusUnauthorized {
+			c.loggedIn = false // try a fresh login on the next call too
+		}
+	}
+	if err != nil {
 		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("unifi: GET %s: HTTP %d", apiPath, status)
+	}
+	return data, nil
+}
+
+// getOnce logs in if needed and sends one GET, returning the body and status.
+func (c *Client) getOnce(ctx context.Context, apiPath string) ([]byte, int, error) {
+	if err := c.login(ctx); err != nil {
+		return nil, 0, err
 	}
 	url := c.cfg.BaseURL + c.cfg.PathPrefix + apiPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if c.cfg.Auth.usesAPIKey() {
@@ -132,21 +153,14 @@ func (c *Client) get(ctx context.Context, apiPath string) ([]byte, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("unifi: GET %s: %w", apiPath, err)
+		return nil, 0, fmt.Errorf("unifi: GET %s: %w", apiPath, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20)) // cap at 32 MiB
 	if err != nil {
-		return nil, fmt.Errorf("unifi: read %s: %w", apiPath, err)
+		return nil, 0, fmt.Errorf("unifi: read %s: %w", apiPath, err)
 	}
-	if resp.StatusCode == http.StatusUnauthorized && !c.cfg.Auth.usesAPIKey() {
-		// Session may have expired; force a re-login on next call.
-		c.loggedIn = false
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unifi: GET %s: HTTP %d", apiPath, resp.StatusCode)
-	}
-	return data, nil
+	return data, resp.StatusCode, nil
 }
 
 // siteAPI builds a private-API path scoped to the configured site.

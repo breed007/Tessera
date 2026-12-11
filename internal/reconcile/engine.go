@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,7 +47,8 @@ type engine struct {
 	precedence map[string]string
 
 	// first-pass identity resolution
-	ownerCand map[string]*resolver // ip -> candidate ip_binding observations (value = mac)
+	ownerCand map[string]*resolver     // ip -> candidate ip_binding observations (value = mac)
+	tenure    map[string][]entity.Span // ip -> when another device held it (foreignSpans), cached
 	// Controller-declared honeypots (2.0 E3). decoyPolls holds, per address,
 	// the times of the polls that declared it; declared holds the addresses
 	// with a controller-origin exclusion in effect now. Only an address in
@@ -116,6 +118,7 @@ func newEngine(now time.Time, p Params) *engine {
 		merges:     map[string]string{},
 		precedence: map[string]string{},
 		ownerCand:  map[string]*resolver{},
+		tenure:     map[string][]entity.Span{},
 		decoyPolls: map[string]map[int64]bool{},
 		declared:   map[string]bool{},
 		ids:        newIdentities(),
@@ -181,6 +184,100 @@ func (e *engine) currentOwner(ip string) (string, bool) {
 		return "", false
 	}
 	return w.obs.Subject, true
+}
+
+// beforeTenure reports whether obs, recorded against ip, belongs to another
+// holder of the address than the device it is keyed to now (2.0 B2), so the
+// fact (a name, an OS, a port, an operator's note) stays off that device.
+// Without this a hidden device's name lands on the next device at its
+// address, or on the previous holder when it comes back, where viewers see
+// it. See foreignSpans for what counts as another holder.
+func (e *engine) beforeTenure(ip string, obs observation.Observation) bool {
+	return entity.InSpans(e.foreignSpans(ip), obs.ObservedAt)
+}
+
+// foreignSpans returns, cached, the times at which ip was held by a device
+// other than the one it is keyed to now:
+//
+//   - each run of bindings by another MAC (consecutive in time, with no
+//     binding by the owner between them), widened by coWindow on both sides,
+//     because one pass records a name seconds before or after the binding
+//     that goes with it;
+//   - each episode of an identifier on ip that is not the current device's
+//     (another group, not anchored to the owner, and no longer claiming the
+//     address), widened the same way;
+//   - before the owner's first binding, when another holder came before it:
+//     up to coWindow before that binding, or up to the binding itself when
+//     the earlier holder was seen inside that window.
+//
+// An address no other device held keeps everything: a device first seen by
+// address keeps its history when it gains a MAC, and a device that returns to
+// its old address keeps what was recorded during its own earlier tenure.
+func (e *engine) foreignSpans(ip string) []entity.Span {
+	if s, ok := e.tenure[ip]; ok {
+		return s
+	}
+	owner, owned := e.currentOwner(ip)
+	var spans []entity.Span
+	var first time.Time // the owner's first binding
+	if owned {
+		cands := slices.Clone(e.ownerCand[ip].cands)
+		sort.SliceStable(cands, func(a, b int) bool { return cands[a].obs.ObservedAt.Before(cands[b].obs.ObservedAt) })
+		inRun := false
+		for _, c := range cands {
+			t := c.obs.ObservedAt
+			if c.obs.Subject == owner {
+				if first.IsZero() {
+					first = t
+				}
+				inRun = false
+				continue
+			}
+			if !inRun {
+				spans = append(spans, entity.Span{From: t.Add(-coWindow), To: t.Add(coWindow)})
+				inRun = true
+			} else {
+				spans[len(spans)-1].To = t.Add(coWindow)
+			}
+		}
+	}
+	// With a MAC owner, an identifier is the owner's only when its group is
+	// anchored to that MAC; one still claiming the address is a device the
+	// MAC took it from. With none, the identifiers keying it now are its own.
+	current := e.ids.ipGroup[ip]
+	mine := func(g *idGroup, id string) bool {
+		if owned {
+			return g.anchor == owner
+		}
+		return g == current || containsString(e.ids.ipLatest[ip], id)
+	}
+	for _, id := range sortedKeys(e.ids.episodes) {
+		eps, ok := e.ids.episodes[id][ip]
+		g := e.ids.groupOf(id)
+		if !ok || g == nil || mine(g, id) {
+			continue
+		}
+		for _, ep := range eps {
+			spans = append(spans, entity.Span{From: ep.first.Add(-coWindow), To: ep.last.Add(coWindow)})
+		}
+	}
+	if owned {
+		var prev time.Time // the latest sign of another holder before the owner's first binding
+		for _, sp := range spans {
+			if end := sp.To.Add(-coWindow); !end.After(first) && end.After(prev) {
+				prev = end
+			}
+		}
+		switch {
+		case prev.IsZero():
+		case prev.After(first.Add(-coWindow)):
+			spans = append(spans, entity.Span{To: first})
+		default:
+			spans = append(spans, entity.Span{To: first.Add(-coWindow)})
+		}
+	}
+	e.tenure[ip] = spans
+	return spans
 }
 
 // hostKeyFor maps an observation's subject to its canonical host identity (§3.3):
@@ -301,6 +398,21 @@ func (e *engine) applyIP(h *hostAcc, obs observation.Observation) {
 		return
 	}
 	a := e.addr(ip, ver, h.stableID)
+
+	// A fact about the device (a name, an OS, a port, an operator's note) that
+	// was recorded against the address before its owner held it describes the
+	// previous holder, not the owner (2.0 B2). Without this a hidden device's
+	// name lands on the next device at its address, where viewers see it.
+	// What the address itself carries (liveness, a reservation, the lease)
+	// still counts.
+	if e.beforeTenure(ip, obs) {
+		switch obs.Attribute {
+		case observation.AttrLiveness, observation.AttrFirstSeen, observation.AttrLastSeen,
+			observation.AttrReservation, observation.AttrDHCPLease, observation.AttrIPBinding:
+		default:
+			return
+		}
+	}
 
 	switch obs.Attribute {
 	case observation.AttrLiveness, observation.AttrFirstSeen, observation.AttrLastSeen:
@@ -704,13 +816,19 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			// reconcile, with no migration.
 			host.DeviceClass = s.obs.Value // already canonical — see hostAttr
 			host.DeviceClassBy = string(s.obs.Source)
-			host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
+			host.Confidence = e.hostConfidence(h, s)
 		}
+		// The confidence is the class's when there is one, else the OS's. It
+		// is owned by whichever set it, even at 0: a stated class whose
+		// confidence has decayed to nothing keeps that figure rather than
+		// showing the OS's under the class's name (2.0 B2).
+		confOwned := host.DeviceClass != ""
 		if s, ok := winnerScoredPref(h.attrs[observation.AttrOSGuess], e.precedence["os_guess"]); ok {
 			host.OSGuess = s.obs.Value
 			host.OSGuessBy = string(s.obs.Source)
-			if host.Confidence == 0 {
-				host.Confidence = clampConf(s.eff * e.randomizedFactor(h))
+			if !confOwned {
+				host.Confidence = e.hostConfidence(h, s)
+				confOwned = true
 			}
 		}
 		// os_version is contested on its own evidence but only ATTACHES to an OS
@@ -753,15 +871,16 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 				// issue quotes and what a fix greps for.
 				host.DeviceClassBy = string(observation.SourceInferred)
 				host.DeviceClassRules = res.deviceRules
-				if host.Confidence == 0 {
+				if !confOwned {
 					host.Confidence = res.deviceConf
+					confOwned = true
 				}
 			}
 			if host.OSGuess == "" && res.osGuess != "" {
 				host.OSGuess = res.osGuess
 				host.OSGuessBy = string(observation.SourceInferred)
 				host.OSGuessRules = res.osRules
-				if host.Confidence == 0 {
+				if !confOwned {
 					host.Confidence = res.osConf
 				}
 			}
@@ -823,6 +942,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			State:     e.ageState(a),
 			FirstSeen: a.firstSeen,
 			LastSeen:  a.lastSeen,
+			Foreign:   e.foreignSpans(ip),
 		}
 		if w, ok := a.dhcp.winner(); ok {
 			addr.DHCP = w.obs.Value
@@ -984,6 +1104,14 @@ func (e *engine) collectConflicts(subject string, r *resolver) []conflictRec {
 	if !ok {
 		return nil
 	}
+	// A value the operator set settles the attribute (2.0 B2). A source that
+	// says otherwise is still listed with the claim, but there is nothing
+	// left to decide, so no conflict is open; clearing the value hands the
+	// attribute back to the sources, and a disagreement among them opens
+	// one again.
+	if w.obs.Source == observation.SourceManual {
+		return nil
+	}
 	// The model is shown after the specificity guard. When the guard
 	// overrode the ranked winner, that is the conflict: the value shown
 	// against the value the ranking chose, whatever their sources, so an
@@ -1141,6 +1269,17 @@ func winnerScored(r *resolver) (scored, bool) {
 		return scored{}, false
 	}
 	return r.winner()
+}
+
+// hostConfidence is the figure a winning kind or OS gives the host: its
+// confidence decayed with age, discounted for a randomized MAC. A value the
+// operator set does not decay (2.0 B2): it is as true today as when it was
+// set, so it keeps the confidence it was recorded with.
+func (e *engine) hostConfidence(h *hostAcc, s scored) int {
+	if s.obs.Source == observation.SourceManual {
+		return clampConf(float64(s.obs.Confidence))
+	}
+	return clampConf(s.eff * e.randomizedFactor(h))
 }
 
 func clampConf(f float64) int {

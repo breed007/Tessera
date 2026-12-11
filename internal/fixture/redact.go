@@ -289,11 +289,11 @@ var commonWords = func() map[string]bool {
 		linux ubuntu debian windows macos osx ios ipados tvos watchos android chromeos freebsd openbsd netbsd
 		darwin centos fedora rhel alpine arch raspbian openwrt ddwrt routeros proxmox truenas unraid dsm
 		openssh dropbear nginx apache lighttpd samba busybox docker esxi vmware
-		apple iphone ipad macbook imac mac mini homepod appletv airport google pixel nest chromecast
+		apple iphone ipad macbook imac mac mini pro homepod appletv airport google pixel nest chromecast
 		amazon echo kindle roku sonos samsung galaxy sony playstation xbox nintendo
-		synology qnap netgear ubiquiti unifi asus linksys mikrotik cisco epson brother canon lenovo dell
-		intel raspberry raspberrypi espressif tasmota shelly tuya philips hue ikea ecobee wyze reolink
-		hikvision dahua eufy arlo homeassistant plex pihole octoprint
+		synology qnap netgear ubiquiti unifi udm asus linksys mikrotik cisco epson brother canon lenovo dell
+		intel raspberry raspberrypi espressif tasmota tuya philips hue ikea ecobee wyze reolink
+		hikvision dahua eufy homeassistant plex pihole octoprint
 		tessera`) {
 		out[w] = true
 	}

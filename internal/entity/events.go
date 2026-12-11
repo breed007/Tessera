@@ -36,6 +36,11 @@ const (
 	EventCollectorPartial     = "collector_partial"
 	EventCollectorRecovered   = "collector_recovered"
 	EventCollectorAccepted    = "collector_accepted"
+	// A collector that keeps changing state is recorded once as flapping and
+	// once more when it is steady again (2.0 B2). New is the state it
+	// settled in: "ok", "unreachable" or "collapsed".
+	EventCollectorFlapping = "collector_flapping"
+	EventCollectorSteady   = "collector_steady"
 )
 
 // Causes for events reported together.
@@ -54,8 +59,12 @@ const (
 // an id above AfterID, or, when AfterID is zero, those recorded at or after
 // Since. The exclusion fields work as in EventFilter.
 type EventSummaryFilter struct {
-	AfterID              int64
-	Since                time.Time
+	AfterID int64
+	Since   time.Time
+	// UpToID, when positive, leaves out events newer than it: the cursor
+	// of the summary a page continues, so events recorded since do not
+	// shift the pages (2.0 B2).
+	UpToID               int64
 	Kinds                []string // when non-empty, only these kinds
 	ExcludeStableIDs     []string
 	HideHiddenExclusions bool
@@ -81,4 +90,15 @@ type EventSummary struct {
 	Counts []EventCount
 	Events []Event
 	MaxID  int64
+	// Subjects lists each distinct (kind, subject) among the single events
+	// (no cause), so a reader can count devices rather than events: one
+	// device whose kind changed four times is one device changed (2.0 B2).
+	// The subject is the stable id, or the target when there is none.
+	Subjects []EventSubject
+}
+
+// EventSubject is one kind of event about one subject in a summary window.
+type EventSubject struct {
+	Kind    string
+	Subject string
 }

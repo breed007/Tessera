@@ -56,7 +56,9 @@ import (
 //     address once another device answers there: something answered a probe
 //     on it after the identifier's last sighting, and the identifier has
 //     since been seen on another address; or a confident source now names
-//     the address differently than while the identifier was there; or the
+//     the address with a name no source gave it while the identifier was
+//     there (sameName: a domain is no rename, nor an mDNS "-N" suffix on a
+//     name seen during the claim); or the
 //     address has answered for claimCeiling (a week) without presenting it
 //     (claimEnded). StaleAfter alone ends no claim: a device that keeps
 //     answering but stops presenting its identifier for a day or two (a
@@ -350,7 +352,8 @@ func (e *engine) resolveIdentities() {
 // not keep the address, and absorb the next device's facts, forever:
 //
 //   - A different name. A confident source named the address while the
-//     identifier was presented there, and names it something else since.
+//     identifier was presented there, and names it something else since:
+//     a name no source gave during the claim (sameName).
 //   - claimCeiling. Something has answered on the address for that long
 //     without presenting the identifier once.
 func (ids *identities) claimEnded(id, ip string, last time.Time) bool {
@@ -389,13 +392,43 @@ func (ids *identities) renamed(id, ip string, last time.Time) bool {
 	var latest nameSeen
 	for _, n := range names {
 		if !n.at.Before(first.Add(-coWindow)) && !n.at.After(last.Add(coWindow)) {
-			during[n.name] = true
+			during[firstLabel(n.name)] = true
 		}
 		if n.at.After(last.Add(coWindow)) && n.at.After(latest.at) {
 			latest = n
 		}
 	}
-	return len(during) > 0 && latest.name != "" && !during[latest.name]
+	return len(during) > 0 && latest.name != "" && !sameName(during, latest.name)
+}
+
+// sameName reports whether name is one of the names in during, the first
+// labels given while the claim was active (2.0 B2). Only the first label is
+// compared, so "nas", "nas.lan" and an FQDN agree. A trailing "-N" is
+// ignored only when the name without it was itself seen during the claim:
+// that is an mDNS conflict rename ("printer" to "printer-2"). A sibling
+// ("node-1" to "node-2") is another device.
+func sameName(during map[string]bool, name string) bool {
+	label := firstLabel(name)
+	if during[label] {
+		return true
+	}
+	base, ok := withoutCounter(label)
+	return ok && during[base]
+}
+
+// firstLabel is the first DNS label of a hostname, without a trailing dot.
+func firstLabel(name string) string {
+	label, _, _ := strings.Cut(strings.TrimSuffix(name, "."), ".")
+	return label
+}
+
+// withoutCounter strips a trailing "-N" (digits only) from a label.
+func withoutCounter(label string) (string, bool) {
+	i := strings.LastIndexByte(label, '-')
+	if i <= 0 || i == len(label)-1 || strings.Trim(label[i+1:], "0123456789") != "" {
+		return label, false
+	}
+	return label[:i], true
 }
 
 // nameSeen is a confident hostname observed on an address.

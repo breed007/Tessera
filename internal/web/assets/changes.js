@@ -17,7 +17,7 @@
 
   // Collector kinds that are trouble; a recovery is good news and does not
   // count toward the top bar's warnings.
-  const COLLECTOR_TROUBLE = ["collector_collapsed", "collector_unreachable", "collector_partial", "collector_accepted"];
+  const COLLECTOR_TROUBLE = ["collector_collapsed", "collector_unreachable", "collector_partial", "collector_accepted", "collector_flapping"];
 
   const COLLECTORS = {
     unifi: "The UniFi controller",
@@ -44,20 +44,23 @@
   // which names what is counted.
   function phrases(g, first) {
     const n = singleCount(g);
+    // The device phrases count devices, not events: one device that changed
+    // four times is "1 changed". An older server sends no devices count.
+    const d = n && typeof g.devices === "number" ? g.devices : n;
     const dev = (k) => (first ? (k === 1 ? " device" : " devices") : "");
     const out = [];
     switch (g.group) {
-      case "appeared": if (n) out.push(`${num(n)}${dev(n)} appeared`); break;
+      case "appeared": if (d) out.push(`${num(d)}${dev(d)} appeared`); break;
       case "left":
-        if (n) out.push(`${num(n)}${dev(n)} left`);
+        if (d) out.push(`${num(d)}${dev(d)} left`);
         for (const b of batchesOf(g)) out.push(`${num(b.count)}${out.length || !first ? "" : dev(b.count)} ${b.cause === "returned" ? "came back" : "left"} together`);
         break;
       case "returned":
-        if (n) out.push(`${num(n)}${dev(n)} came back`);
+        if (d) out.push(`${num(d)}${dev(d)} came back`);
         for (const b of batchesOf(g)) out.push(`${num(b.count)}${out.length || !first ? "" : dev(b.count)} came back together`);
         break;
-      case "changed": if (n) out.push(`${num(n)}${dev(n)} changed`); break;
-      case "moved": if (n) out.push(`${num(n)}${dev(n)} moved`); break;
+      case "changed": if (d) out.push(`${num(d)}${dev(d)} changed`); break;
+      case "moved": if (d) out.push(`${num(d)}${dev(d)} moved`); break;
       case "disagree": if (n) out.push(plural(n, "new disagreement", "new disagreements")); break;
       case "findings": if (n) out.push(plural(n, "new finding", "new findings")); break;
       case "collectors": {
@@ -171,6 +174,11 @@
       case "collector_partial": return { subject: false, text: `${collectorName(it.target)} was read only in part. Devices from the unread part are not marked offline.` };
       case "collector_recovered": return { subject: false, text: `${collectorName(it.target)} recovered and reported ${num(it.new)} devices.` };
       case "collector_accepted": return { subject: false, text: `${collectorName(it.target)} has reported about ${num(it.new)} devices for long enough that Tessera now treats that as its usual count.` };
+      case "collector_flapping": return { subject: false, text: `${collectorName(it.target)} keeps failing and recovering. Its changes are not listed one by one until it is steady.` };
+      case "collector_steady":
+        if (it.new === "unreachable") return { subject: false, text: `${collectorName(it.target)} stopped flapping and still cannot be read.` };
+        if (it.new === "collapsed") return { subject: false, text: `${collectorName(it.target)} stopped flapping and still reports fewer devices than usual.` };
+        return { subject: false, text: `${collectorName(it.target)} stopped flapping and is working again.` };
       case "exclusion_added":
         if (it.old === "controller") return { subject: false, text: `The controller declared a honeypot at ${it.target}. Tessera keeps it out of probing.` };
         if (it.old === "suggested") return { subject: false, text: `Tessera suspects a decoy at ${it.target}. Approve or dismiss it under Exclusions.` };

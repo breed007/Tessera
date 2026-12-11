@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -512,10 +513,10 @@ func (s *Store) ReplaceEntities(ctx context.Context, snap entity.Snapshot) error
 	}
 	for _, a := range snap.Addresses {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO addresses
-			(id, ip, ip_version, subnet_id, mac, host_id, state, dhcp, first_seen, last_seen)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(id, ip, ip_version, subnet_id, mac, host_id, state, dhcp, first_seen, last_seen, foreign_spans)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.ID, a.IP, a.IPVersion, a.SubnetID, a.MAC, a.HostID, string(a.State), a.DHCP,
-			ft(a.FirstSeen), ft(a.LastSeen)); err != nil {
+			ft(a.FirstSeen), ft(a.LastSeen), formatSpans(a.Foreign)); err != nil {
 			return fmt.Errorf("sqlite: insert address: %w", err)
 		}
 	}
@@ -664,7 +665,7 @@ func (s *Store) loadInterfaces(ctx context.Context) ([]entity.Interface, error) 
 }
 
 func (s *Store) loadAddresses(ctx context.Context) ([]entity.Address, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, ip, ip_version, subnet_id, mac, host_id, state, dhcp, first_seen, last_seen FROM addresses ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, ip, ip_version, subnet_id, mac, host_id, state, dhcp, first_seen, last_seen, foreign_spans FROM addresses ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -673,8 +674,8 @@ func (s *Store) loadAddresses(ctx context.Context) ([]entity.Address, error) {
 	for rows.Next() {
 		var v entity.Address
 		var subnet, host sql.NullInt64
-		var st, dhcp, fs, ls string
-		if err := rows.Scan(&v.ID, &v.IP, &v.IPVersion, &subnet, &v.MAC, &host, &st, &dhcp, &fs, &ls); err != nil {
+		var st, dhcp, fs, ls, foreign string
+		if err := rows.Scan(&v.ID, &v.IP, &v.IPVersion, &subnet, &v.MAC, &host, &st, &dhcp, &fs, &ls, &foreign); err != nil {
 			return nil, err
 		}
 		v.SubnetID = nullInt64Ptr(subnet)
@@ -683,9 +684,43 @@ func (s *Store) loadAddresses(ctx context.Context) ([]entity.Address, error) {
 		v.DHCP = dhcp
 		v.FirstSeen, _ = parseTime(fs)
 		v.LastSeen, _ = parseTime(ls)
+		v.Foreign = parseSpans(foreign)
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// formatSpans writes an address's foreign spans as "from,to;..." in Unix
+// nanoseconds, from 0 for a span open toward the past (migration 0028).
+func formatSpans(spans []entity.Span) string {
+	parts := make([]string, 0, len(spans))
+	for _, sp := range spans {
+		var from int64
+		if !sp.From.IsZero() {
+			from = sp.From.UnixNano()
+		}
+		parts = append(parts, strconv.FormatInt(from, 10)+","+strconv.FormatInt(sp.To.UnixNano(), 10))
+	}
+	return strings.Join(parts, ";")
+}
+
+// parseSpans reads formatSpans' form; a malformed span is skipped.
+func parseSpans(v string) []entity.Span {
+	var out []entity.Span
+	for _, part := range strings.Split(v, ";") {
+		a, b, ok := strings.Cut(part, ",")
+		from, err1 := strconv.ParseInt(a, 10, 64)
+		to, err2 := strconv.ParseInt(b, 10, 64)
+		if !ok || err1 != nil || err2 != nil {
+			continue
+		}
+		sp := entity.Span{To: time.Unix(0, to).UTC()}
+		if from != 0 {
+			sp.From = time.Unix(0, from).UTC()
+		}
+		out = append(out, sp)
+	}
+	return out
 }
 
 func (s *Store) loadServices(ctx context.Context) ([]entity.Service, error) {

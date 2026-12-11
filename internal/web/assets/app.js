@@ -182,6 +182,7 @@ const EVENT_KINDS_2 = {
   exclusion_added: "Exclusion added", exclusion_removed: "Exclusion removed", exclusion_approved: "Exclusion approved",
   collector_collapsed: "Collector collapsed", collector_unreachable: "Collector unreachable", collector_partial: "Collector read in part",
   collector_recovered: "Collector recovered", collector_accepted: "Collector count accepted",
+  collector_flapping: "Collector flapping", collector_steady: "Collector steady",
 };
 let activityKind = "";
 
@@ -2720,6 +2721,8 @@ function wireChanges(root) {
 async function chgMore(btn) {
   const w = (chg.sum && chg.sum.window) || {};
   const p = new URLSearchParams({ group: btn.dataset.group, offset: btn.dataset.offset, limit: "50" });
+  // The summary's cursor fixes the pages: what arrives meanwhile is not on them.
+  if (chg.sum && chg.sum.cursor) p.set("upto", String(chg.sum.cursor));
   if (btn.dataset.cause) { p.set("cause", btn.dataset.cause); p.set("batch", btn.dataset.batch); }
   if (w.basis === "last_looked") p.set("after", String(w.after_id || 0));
   else p.set("since", w.since);

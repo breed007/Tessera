@@ -361,7 +361,10 @@ are hex and the last one contains a digit: no top-level domain does, so
 `dead.beef.cafe` and `cafe.babe.home` are host names. A MAC whose last four
 digits are all letters is written with colons. Eight colon groups of two hex
 digits are refused as an 8-byte hardware address rather than read as IPv6;
-other colon forms are IPv6.
+other colon forms are IPv6. Eight groups of one hex digit each, such as
+`1:2:3:4:5:6:7:8`, are one of those other forms: no hardware address is
+written that way, so the target is the IPv6 address `1:2:3:4:5:6:7:8`
+(`0001:0002:…:0008` in full) and is accepted.
 
 | Reach | Effect |
 |---|---|

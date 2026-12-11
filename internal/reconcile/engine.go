@@ -1055,6 +1055,14 @@ func (e *engine) collectConflicts(subject string, r *resolver) []conflictRec {
 	if !ok {
 		return nil
 	}
+	// A value the operator set settles the attribute (2.0 B2). A source that
+	// says otherwise is still listed with the claim, but there is nothing
+	// left to decide, so no conflict is open; clearing the value hands the
+	// attribute back to the sources, and a disagreement among them opens
+	// one again.
+	if w.obs.Source == observation.SourceManual {
+		return nil
+	}
 	// The model is shown after the specificity guard. When the guard
 	// overrode the ranked winner, that is the conflict: the value shown
 	// against the value the ranking chose, whatever their sources, so an

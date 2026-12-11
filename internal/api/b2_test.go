@@ -37,6 +37,30 @@ func TestViewerEventsOmitAHiddenDevicesFormerAddressKey(t *testing.T) {
 	}
 }
 
+// A model the operator sets settles the claim: no open conflict with the
+// source that said otherwise, which is still listed (2.0 B2).
+func TestOperatorModelSettlesTheClaim(t *testing.T) {
+	r := newClearRig(t)
+	const mac, ip = "00:00:5e:00:53:71", "192.0.2.71"
+	r.rec(0, observation.SourcePassiveARP, observation.SubjectMAC, mac, observation.AttrIPBinding, ip, 95)
+	r.rec(0, observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrModel, "Bench Cam 4", 90)
+	r.refresh()
+	r.annotate(map[string]any{"stable_id": "mac:" + mac, "model": "Bench Doorbell"})
+	m := claimByKind(t, r.claims("mac:"+mac), claimModel)
+	if m.Value != "Bench Doorbell" || m.Conflict != nil {
+		t.Errorf("model claim %q conflict %+v, want the operator's value and no open conflict", m.Value, m.Conflict)
+	}
+	also := false
+	for _, s := range m.Sources {
+		if s.Source == string(observation.SourceUniFi) && s.Value == "Bench Cam 4" && !s.Agrees {
+			also = true
+		}
+	}
+	if !also {
+		t.Errorf("sources %+v, want unifi's value listed as also said", m.Sources)
+	}
+}
+
 // An identifier left on an address by a device since forgotten resolves to no
 // host, but only one presented by more than one live host is shared. Treated as
 // shared, the forgotten device's annotations would be pulled into the next

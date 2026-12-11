@@ -226,3 +226,58 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
 .sheet-glyphs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; font-size: var(--fs-small); }
 .sheet-glyphs span { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
 .sheet-glyphs .glyph { color: var(--ink); }
+
+/* ── the device ledger (§6) ────────────────────────────────────────────────────
+   One renderer serves the device dialog (#detail-body.ledger) and the floor's
+   right column (.selection.ledger). The name is the one bold thing; the rest
+   is quiet ink on the bed. */
+.ledger .addr { color: var(--ink-2); margin: 0; }
+.ledger > h2 { font-size: var(--fs-title); line-height: 1.2; font-weight: var(--w-display); letter-spacing: -0.015em; margin: 2px 0 6px; overflow-wrap: anywhere; }
+.ledger .what { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.ledger .what .tile { --tile: 16px; display: inline-block; flex: 0 0 auto; cursor: default; }
+.ledger .note { color: var(--ink-2); font-size: var(--fs-small); margin: 0 0 12px; }
+.ledger h3 { font-size: var(--fs-body); font-weight: var(--w-strong); color: var(--ink); margin: 22px 0 8px; padding: 0; border: 0; }
+.ledger h4 { font-size: var(--fs-small); font-weight: var(--w-strong); margin: 14px 0 4px; }
+.ledger .finding p { margin: 4px 0 0; }
+.ledger .finding ul { margin: 4px 0 0; padding-left: 18px; }
+.ledger .finding li + li { margin-top: 8px; }
+.ledger .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.ledger .actions.settle { margin: 8px 0 0; }
+.ledger .kept-out .button, .ledger .finding .button.quiet { min-height: 0; padding: 0 4px; font-size: var(--fs-small); }
+.ledger-status:empty { display: none; }
+
+.claims .val.none { font-weight: var(--w-body); color: var(--ink-2); }
+.claims .val { overflow-wrap: anywhere; }
+.claims .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 2px 0; }
+.claims .conf-words { color: var(--ink-2); }
+.claims .meta .meter { margin-left: -4px; }
+.claims .disputed { font-weight: var(--w-strong); border: 1px solid var(--ink); border-radius: 3px; padding: 0 6px; }
+.ledger .button { margin: 0; }
+.claims .rules { display: block; color: var(--ink-2); margin-top: 2px; }
+.claims .rules code { font: inherit; font-variant-numeric: tabular-nums; color: var(--ink); background: var(--raised); border-radius: 3px; padding: 0 4px; }
+details.sources { margin-top: 4px; }
+details.sources summary { cursor: pointer; width: max-content; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+details.sources ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+details.sources li { margin: 2px 0; overflow-wrap: anywhere; }
+details.sources b { font-weight: var(--w-strong); color: var(--ink); }
+.differs { color: var(--ink); font-weight: var(--w-strong); }
+
+.ledger-form { background: var(--raised); border-radius: var(--r-panel); box-shadow: inset 0 0 0 1px var(--rule); padding: 14px; margin: 0 0 14px; }
+.ledger-form .actions { margin-bottom: 0; }
+.ledger-form textarea.input { min-height: 70px; resize: vertical; font: inherit; }
+.ledger-form fieldset.reach { border: 0; margin: 0 0 var(--stack); padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ledger-form legend { font-size: var(--fs-small); color: var(--ink-2); margin-bottom: 6px; padding: 0; }
+.ledger-form .check { align-items: flex-start; }
+.ledger-form .check input { margin-top: 3px; }
+
+.ledger details.more { margin: 0 0 10px; }
+.ledger details.more > summary { cursor: pointer; font-weight: var(--w-strong); padding: 4px 0; }
+.ledger .record { margin: 0; padding-left: 18px; font-size: var(--fs-small); }
+.ledger .record li { margin: 2px 0; overflow-wrap: anywhere; }
+.ledger .record .button, .ledger .evidence .button { min-height: 0; padding: 0 4px; font-size: var(--fs-small); }
+.evidence { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
+.evidence th, .evidence td { text-align: left; vertical-align: top; padding: 4px 8px 4px 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.evidence thead th { color: var(--ink-2); font-weight: var(--w-body); border-top: 0; }
+.evidence .num { text-align: right; font-variant-numeric: tabular-nums; }
+.ledger .forget { margin-top: 20px; }
+.ledger .notes-text { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }

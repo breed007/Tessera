@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/portrisk"
@@ -51,6 +52,11 @@ type HostDetail struct {
 	SecHigh       int                `json:"sec_high"`              // active high-severity findings for this host
 	SecFindings   int                `json:"sec_findings"`          // active findings (all severities)
 	OpenConflicts int                `json:"open_conflicts"`        // unresolved conflicts on this host
+	// Claims are the device ledger's rows (2.0 U3): each thing Tessera says
+	// about the device, with the sources, confidence and rules behind it.
+	Claims []Claim `json:"claims"`
+	// Family is the device's glaze in the mosaic (design-2.0 §3).
+	Family string `json:"family"`
 }
 
 // ChangeView is one meaningful change derived from the observation history — the
@@ -210,6 +216,8 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		detail.MergedFrom = mergedInto(ms, host.StableID, former)
 	}
 	detail.SecHigh, detail.SecFindings, detail.OpenConflicts = s.hostIssues(r.Context(), host, detail.Services, snap)
+	detail.Family = string(deviceclass.FamilyOf(host.DeviceClass))
+	detail.Claims = buildClaims(host, detail.Interfaces, detail.Addresses, obs, s.openConflicts(r.Context(), snap))
 	writeJSON(w, http.StatusOK, detail)
 }
 

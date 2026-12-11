@@ -1,0 +1,144 @@
+// Tests for internal/web/assets/ledger.js, run by CI with `node --test
+// internal/web/jstest`. The file has no DOM dependencies; it is evaluated in a
+// bare context and read from globalThis. Data is synthetic (RFC 5737, RFC 7042,
+// made-up names and models).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const SRC = readFileSync(fileURLToPath(new URL("../assets/ledger.js", import.meta.url)), "utf8");
+const ctx = {};
+vm.runInNewContext(SRC, ctx);
+const L = ctx.TesseraLedger;
+
+const T1 = "2026-08-14T09:00:00Z";
+const T2 = "2026-12-08T10:00:00Z";
+const src = (source, value, agrees, extra) => ({ source, value, agrees, count: 1, confidence: 80, first_seen: T1, last_seen: T2, ...extra });
+
+const nas = () => ({
+  family: "compute",
+  host: { stable_id: "mac:00:00:5e:00:53:12", display_name: "Basement store", device_class: "NAS", model: "ES-410", confidence: 82, first_seen: T1 },
+  interfaces: [{ mac: "00:00:5e:00:53:12", oui_vendor: "Example Storage", is_randomized: false }],
+  addresses: [{ ip: "192.0.2.12", state: "active", last_seen: T2 }],
+  services: [{ port: 443, proto: "tcp", banner: "HTTPS", source: "active_tcp", last_seen: T2 }],
+  changes: [{ at: T2, kind: "ip", from: "192.0.2.11", to: "192.0.2.12" }],
+  claims: [
+    { kind: "kind", value: "NAS", by: "passive_mdns", confidence: 82, last_seen: T2, sources: [src("passive_mdns", "NAS", true), src("unifi", "NAS", true), src("fingerbank", "router / gateway", false)],
+      conflict: { attribute: "device_class", value_a: "NAS", source_a: "unifi", value_b: "router / gateway", source_b: "fingerbank", identity: true } },
+    { kind: "model", value: "ES-410", by: "unifi", confidence: 70, last_seen: T2, sources: [src("unifi", "ES-410", true), src("passive_mdns", "ES-420", false)],
+      conflict: { attribute: "model", value_a: "ES-410", source_a: "unifi", value_b: "ES-420", source_b: "passive_mdns", identity: true } },
+    { kind: "vendor", value: "Example Storage", by: "unifi", confidence: 90, sources: [src("unifi", "Example Storage", true)] },
+    { kind: "os", value: "", confidence: 0, sources: [] },
+    { kind: "identity", value: "00:00:5e:00:53:12", detail: "mac", confidence: 90, first_seen: T1, last_seen: T2, sources: [src("unifi", "00:00:5e:00:53:12", true), src("passive_arp", "00:00:5e:00:53:12", true)] },
+    { kind: "name", value: "Basement store", by: "manual", confidence: 100, last_seen: T2, sources: [src("manual", "Basement store", true), src("passive_dhcp", "store-01", false)] },
+    { kind: "address", value: "192.0.2.12", detail: "active", last_seen: T2, sources: [src("unifi", "192.0.2.12", true)] },
+    { kind: "address", value: "192.0.2.11", detail: "stale", sources: [src("passive_arp", "192.0.2.11", true)] },
+  ],
+});
+
+test("every claim says where it came from in plain words", () => {
+  const d = nas();
+  const why = (k) => L.whyLine(d.claims.find((c) => c.kind === k), { interfaces: d.interfaces });
+  assert.match(why("kind"), /^From its mDNS announcements, confirmed by the UniFi controller\. Last said on Dec 8, 2026\.$/);
+  assert.match(why("identity"), /^Its hardware address, seen by the UniFi controller and ARP traffic\. Same device since Aug 14, 2026\.$/);
+  assert.equal(why("name"), "You set this on Dec 8, 2026.");
+  assert.equal(why("os"), "No source has said what it runs.");
+  assert.match(L.whyLine(d.claims[6], {}), /^In use now\. Seen by the UniFi controller, last on Dec 8, 2026\.$/);
+});
+
+test("an inferred claim says so and points at its rules", () => {
+  const c = { kind: "kind", value: "camera", by: "inferred", rules: ["vendor:camera-maker"], confidence: 40, sources: [] };
+  assert.match(L.whyLine(c, {}), /^Inferred from what Tessera has seen; no source states it directly\. The rules that matched are listed\.$/);
+  const html = L.render({ host: { device_class: "camera" }, claims: [c] }, { mode: "aside" });
+  assert.match(html, /<code class="rule-chip">vendor:camera-maker<\/code>/);
+  assert.match(html, /Medium confidence/);
+});
+
+test("an unknown maker says why rather than guessing", () => {
+  const c = { kind: "vendor", value: "", sources: [] };
+  assert.match(L.whyLine(c, { interfaces: [{ mac: "00:00:5e:00:53:21", is_randomized: true }] }), /randomized/);
+  assert.match(L.whyLine(c, { interfaces: [] }), /has not seen its hardware address/);
+  assert.equal(L.whyLine({ kind: "vendor", value: "Example Optics", by: "oui_registry", sources: [] }, {}), "The maker registered for its hardware address.");
+});
+
+test("an address-keyed identity warns that a move looks like a new device", () => {
+  const c = { kind: "identity", value: "198.51.100.7", detail: "ip", first_seen: T1, sources: [] };
+  assert.match(L.whyLine(c, {}), /a new address will look like a new device/);
+  const udn = { kind: "identity", value: "udn:00000000-0000-4000-8000-000000000001", detail: "udn", sources: [] };
+  assert.equal(L.claimValue(udn), "00000000-0000-4000-8000-000000000001");
+});
+
+test("disagreements are sentences at the top, identity first", () => {
+  const d = nas();
+  const cs = L.conflicts(d.claims);
+  assert.equal(cs.length, 2);
+  assert.equal(L.conflictTitle(cs), "Sources disagree about 2 things.");
+  assert.equal(L.conflictTitle([cs[1]]), "Two sources disagree about its model.");
+  assert.equal(L.conflictSentence(cs[1]),
+    "According to the UniFi controller, its model is “ES-410”; according to its mDNS announcements, “ES-420”. Tessera shows “ES-410”.");
+  assert.match(L.conflictSentence(cs[0]), /^According to the UniFi controller, it is “NAS”; according to Fingerbank, “router \/ gateway”\./);
+
+  const html = L.render(d, { mode: "full", conflictActions: () => "<button>settle</button>" });
+  const top = html.indexOf('class="finding"');
+  assert.ok(top > 0 && top < html.indexOf("Why Tessera thinks so"), "the disagreement comes before the claims");
+  assert.equal((html.match(/<button>settle<\/button>/g) || []).length, 2, "each disagreement can be settled");
+  assert.equal((html.match(/class="disputed"/g) || []).length, 2, "each disputed claim is marked in words");
+});
+
+test("a source that differs without an open conflict is still shown", () => {
+  const d = nas();
+  const html = L.render(d, { mode: "aside" });
+  assert.match(html, /Also said: “store-01” \(DHCP\)\./);
+  // Every claim lists its sources with what, how often, how sure and when.
+  assert.match(html, /<b>Fingerbank<\/b> said “router \/ gateway” <span class="differs">\(differs\)<\/span>, once, confidence 80, last on <time datetime="2026-12-08T10:00:00Z">Dec 8, 2026<\/time>/);
+});
+
+test("the aside shows the current address and leaves history to the full ledger", () => {
+  const d = nas();
+  const aside = L.render(d, { mode: "aside", titleId: "sel-title" });
+  assert.match(aside, /<h2 id="sel-title" tabindex="-1">Basement store<\/h2>/);
+  assert.match(aside, /1 earlier address in the full ledger\./);
+  assert.doesNotMatch(aside, /Earlier address/);
+  assert.doesNotMatch(aside, /<h3>History<\/h3>/);
+
+  const full = L.render(d, { mode: "full" });
+  assert.match(full, /<th scope="row">Earlier address<\/th>/);
+  assert.match(full, /<h3>Listening<\/h3>/);
+  assert.match(full, /Address changed from <b>192\.0\.2\.11<\/b> to <b>192\.0\.2\.12<\/b>\./);
+  assert.match(full, /First seen\./);
+
+  const moved = L.render(d, { mode: "aside", address: "192.0.2.11" });
+  assert.match(moved, /<p class="addr">192\.0\.2\.11, now at 192\.0\.2\.12<\/p>/);
+});
+
+test("a device Tessera cannot identify says so and does not guess", () => {
+  const d = { host: { stable_id: "ip:198.51.100.40" }, addresses: [{ ip: "198.51.100.40", state: "active" }],
+    claims: [{ kind: "kind", value: "", sources: [] }, { kind: "model", value: "", sources: [] }] };
+  assert.equal(L.identified(d), false);
+  const html = L.render(d, { mode: "aside", canEdit: true });
+  assert.match(html, /<h2 id="ledger-title" tabindex="-1">Not yet identified<\/h2>/);
+  assert.match(html, /It will not guess\. If you know, name it\./);
+  assert.match(html, /<h3>What Tessera has<\/h3>/);
+  assert.match(html, /<span class="val none">Unknown<\/span>/);
+});
+
+test("values from the network are escaped", () => {
+  const d = nas();
+  d.host.display_name = '<img src=x onerror="alert(1)">';
+  d.claims[1].sources[1].value = "<script>";
+  d.claims[1].conflict.value_b = "<b>bold</b>";
+  const html = L.render(d, { mode: "full" });
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /“<b>bold<\/b>”/);
+});
+
+test("the confidence meter is labeled and never the only carrier", () => {
+  const html = L.render(nas(), { mode: "aside" });
+  assert.match(html, /High confidence<\/span><span class="meter" role="img" aria-label="Confidence 82 out of 100"/);
+  assert.equal(L.confLabel(39), "low");
+  assert.equal(L.confLabel(40), "medium");
+  assert.equal(L.confLabel(70), "high");
+});

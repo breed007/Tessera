@@ -830,13 +830,14 @@ go build ./...                              # build
 go test ./...                               # full suite
 go vet ./...                                # vet
 for f in internal/web/assets/*.js; do node --check "$f"; done   # UI syntax (no build step)
-node --test 'internal/web/jstest/*.test.mjs'                     # UI logic (appearance, mosaic)
+node --test 'internal/web/jstest/*.test.mjs'                     # UI logic (appearance, mosaic, ledger)
 ```
 
 **Run all five before committing.** The UI has no build step, so a syntax error
 in `app.js` is only caught by the fourth command. The mosaic's tile classes,
-screen-reader labels, keyboard movement and list sorting live in `mosaic.js`
-with no DOM dependency, so the Node tests cover them without a browser.
+screen-reader labels, keyboard movement and list sorting live in `mosaic.js`,
+and the device ledger's claim wording and markup in `ledger.js`, both with no
+DOM dependency, so the Node tests cover them without a browser.
 
 ```sh
 go build -tags pcap ./...                   # capture-enabled build

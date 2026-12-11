@@ -222,9 +222,9 @@ at sunset.
 - **Right: the ledger.** The selected device. Under 1100 px it moves below the
   floor; at phone width the rail becomes a row of thumbnails and the bed
   scrolls sideways at the 24 px touch target (see "As built in U2" above).
-- **Until U3 builds the ledger,** the right column describes the selected
-  address and opens the 1.x device page. Until U5 and U6 build their screens,
-  the rail also links the 1.x screens (All devices, topology, switch ports,
+- **The right column** describes the selected address, and for a device it
+  shows the device's claims (§6) with a button to the full ledger. Until U5
+  and U6 build their screens, the rail also links the 1.x screens (All devices, topology, switch ports,
   findings, observations, activity), with each count beside its link.
 - **The top bar carries one sentence of change**, not summary cards. "Since you
   last looked: 3 devices appeared, 1 left, 2 were reclassified", each phrase a
@@ -252,6 +252,38 @@ it.
 Actions use verbs that match their results: **Correct a claim**, **Rename**,
 **Keep out**. "Keep out" opens the exclusion choices from E2 with the reach
 explained in one line each.
+
+**As built in U3.** These choices fill in what the paragraphs above leave open:
+
+- **Two places, one renderer.** The floor's right column shows the claims
+  for the selected device; Enter on the selected tile, or "Open the full
+  ledger", opens the device dialog with everything: the claims, the actions,
+  what it listens on, its history, availability, and under "More" the raw
+  record, merge and split, the icon and Forget. Every other screen that opens
+  a device opens the dialog.
+- **The claims, in order:** kind, model, maker, operating system, firmware
+  (only when a source reported one), identity, name, then the current
+  address. The dialog adds the earlier addresses. Each row has the value,
+  the "why" line, a confidence meter with its level in words (kind, model
+  and operating system only), the rules behind an inferred answer, other
+  answers sources gave, and a disclosure listing every source with what it
+  said, how often, how sure and when.
+- **Confidence** for the kind is the reconciler's own figure, decayed with
+  age. For everything else it is the highest confidence a source stated for
+  the held value. An operating system inferred after a kind was found shows
+  no meter rather than borrowing the kind's figure.
+- **Disagreements** are a sentence each ("According to the controller, its
+  model is ..."), disagreements about what the device is first. An operator
+  can settle one in place by keeping either answer; a settled one leaves the
+  ledger as it leaves the conflicts list. The row says "Disputed" in words.
+- **Not yet identified:** with no kind and no model the heading says so, the
+  claims section is called "What Tessera has", and the first action is
+  "Name this device".
+- **Keep out** excludes the device's hardware address, which follows it to
+  any address, or its address when Tessera has no hardware address.
+- **Rescan** for a device an exclusion keeps out of probing is marked
+  unavailable, with the reason beside it, and still says why when pressed.
+  The server refuses it too (E2).
 
 ---
 

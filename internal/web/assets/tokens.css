@@ -207,6 +207,8 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 b, strong { font-weight: var(--w-strong); }
 a { color: inherit; text-underline-offset: 3px; }
+/* A placeholder is text someone has to read; secondary ink meets AA. */
+::placeholder { color: var(--ink-2); opacity: 1; }
 
 /* Keyboard focus is always visible, in ink, which meets 3:1 on every ground. */
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

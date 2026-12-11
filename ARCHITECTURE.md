@@ -187,7 +187,11 @@ else:
 
 - each run of another MAC's bindings to the address, from ten minutes before
   its first binding to ten minutes after its last (one pass records a name
-  seconds before or after the binding that goes with it);
+  seconds before or after the binding that goes with it). A binding made
+  within ten minutes of one by the owner is not another holder's: two MACs
+  that answer for the address together (a MAC-translating extender, a shared
+  VRRP or CARP address) are co-holders, and what is recorded then stays with
+  the device the address is keyed to;
 - each episode of an identifier seen there that is not the current device's
   (for a MAC owner: any identifier not anchored to that MAC), widened the
   same way;
@@ -200,8 +204,9 @@ device that returns to its old lease does not take what was recorded while
 another device held it, but keeps what was recorded during its own earlier
 tenure. An address no other device held keeps everything: a device first seen
 by address keeps its history when it gains a MAC. The spans are stored with
-the address (not served), and a host's evidence in the device ledger leaves
-out the same rows. A fact recorded in a gap, after one holder's last binding
+the address (not served). A host's evidence in the device ledger leaves out
+the same rows, and so does the raw log (`/observations`) whenever a device is
+hidden from the reader. A fact recorded in a gap, after one holder's last binding
 plus ten minutes and before the next one's first less ten, cannot be told
 apart and counts for the device keyed to the address now.
 

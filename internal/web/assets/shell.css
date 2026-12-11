@@ -209,6 +209,37 @@ header.top .userbar .role { color: var(--ink-2); }
 #ko-body[aria-busy="true"], #acc-body[aria-busy="true"] { opacity: 0.6; }
 .sec-row + .accept-form { margin: 0 0 12px; }
 
+/* ── how Tessera sees: sources, coverage and corrections (U6) ──────────────
+   Health is said in words; cinnabar stays reserved for conflicts and
+   findings, so a source in trouble is marked by weight and a rule, not hue. */
+.sees-list { list-style: none; margin: 0; padding: 0; }
+.sees-item { padding: 12px 0; border-top: 1px solid var(--rule); }
+.sees-item h2, .sees-item h3, .sees-item h4 { font-size: var(--fs-body); font-weight: var(--w-strong); margin: 0 0 4px; overflow-wrap: anywhere; }
+.sees-item p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.sees-state { font-weight: var(--w-body); color: var(--ink-2); font-size: var(--fs-small); margin-left: 6px; }
+.sees-item.trouble { border-left: 3px solid var(--ink); padding-left: 12px; }
+.sees-item.trouble .sees-state { color: var(--ink); font-weight: var(--w-strong); }
+.sees-reads, .sees-rules { color: var(--ink-2); font-size: var(--fs-small); }
+.sees-fix { font-size: var(--fs-small); }
+.sees-fix a, .sees-warn a { color: var(--ink); }
+.sees-detail { font-size: var(--fs-small); color: var(--ink-2); margin: 4px 0; }
+.sees-detail summary { cursor: pointer; }
+.sees-detail p { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sees-warn { border-left: 3px solid var(--ink); padding: 2px 0 2px 12px; margin: 0 0 20px; max-width: 70ch; }
+.sees-warn p { margin: 0 0 6px; }
+.sees-calm { color: var(--ink-2); margin: 0 0 16px; }
+.sees-sub { font-size: var(--fs-body); font-weight: var(--w-strong); margin: 20px 0 8px; }
+.sees-scroll { overflow-x: auto; }
+.sees-table { border-collapse: collapse; font-size: var(--fs-small); font-variant-numeric: tabular-nums; min-width: 100%; }
+.sees-table th, .sees-table td { text-align: left; vertical-align: top; padding: var(--row-pad) 12px var(--row-pad) 0; border-top: 1px solid var(--rule); }
+.sees-table thead th { font-weight: var(--w-body); color: var(--ink-2); border-top: 0; }
+.sees-table tbody th { font-weight: var(--w-strong); white-space: nowrap; }
+.sees-overrides { margin: 0 0 4px; padding-left: 18px; }
+.sees-overrides li { margin: 2px 0; overflow-wrap: anywhere; }
+.sees-rank { margin: 0; padding-left: 22px; }
+.sees-rank li { margin: 0 0 6px; }
+#src-body[aria-busy="true"], #cov-body[aria-busy="true"], #cor-body[aria-busy="true"] { opacity: 0.6; }
+
 /* Under 1100 px the selection moves below the floor (design §5). */
 @media (max-width: 1100px) {
   .network { grid-template-columns: minmax(0, 1fr); }
@@ -232,6 +263,9 @@ header.top .userbar .role { color: var(--ink-2); }
   .since { order: 3; flex-basis: 100%; }
   #chg-ranges { overflow-x: auto; max-width: 100%; }
   #chg-ranges button { white-space: nowrap; }
+  /* A long rule id wraps instead of squeezing the counts beside it. */
+  .sees-table tbody th { white-space: normal; overflow-wrap: anywhere; min-width: 7em; }
+  .sees-table th, .sees-table td { padding-right: 8px; }
   /* Tiles keep the 24 px touch target (tokens.css), so a row of 16 runs past
      the screen: the bed scrolls sideways under row labels that stay put, and
      the tile cut off at the edge plus the hint say there is more. */

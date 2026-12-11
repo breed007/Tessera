@@ -9,6 +9,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // Poller is the long-running UniFi collector. On each cycle it fetches clients,
@@ -66,7 +67,7 @@ func (p *Poller) Run(ctx context.Context, sink *observation.Sink) error {
 
 	// Poll once immediately so the inventory populates without waiting a cycle.
 	if err := p.pollOnce(ctx, sink); err != nil && ctx.Err() == nil {
-		p.log.Warn("unifi initial poll failed", "err", err)
+		p.log.Warn("unifi initial poll failed", "err", redact.Error(err))
 	}
 
 	ticker := time.NewTicker(p.interval)
@@ -77,7 +78,7 @@ func (p *Poller) Run(ctx context.Context, sink *observation.Sink) error {
 			return nil
 		case <-ticker.C:
 			if err := p.pollOnce(ctx, sink); err != nil && ctx.Err() == nil {
-				p.log.Warn("unifi poll failed", "err", err)
+				p.log.Warn("unifi poll failed", "err", redact.Error(err))
 			}
 		}
 	}
@@ -96,7 +97,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	// poll writes, and before the first sweep (which waits for this poll).
 	if hps, found, err := p.client.fetchHoneypots(ctx); err != nil {
 		firstErr = errOnce(firstErr, err)
-		p.log.Warn("unifi: could not read the honeypot configuration; keeping the last-known honeypot exclusions", "err", err)
+		p.log.Warn("unifi: could not read the honeypot configuration; keeping the last-known honeypot exclusions", "err", redact.Error(err))
 	} else if !found {
 		p.log.Warn("unifi: the controller returned no threat-management settings; keeping the last-known honeypot exclusions")
 	} else {
@@ -164,7 +165,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	} else {
 		p.Success(fmt.Sprintf("polled controller — %d observations", written))
 	}
-	return firstErr
+	return redact.Error(firstErr)
 }
 
 func errOnce(existing, err error) error {

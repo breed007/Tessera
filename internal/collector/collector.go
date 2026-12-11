@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/redact"
 )
 
 // Collector is a long-running signal source. Run blocks until ctx is canceled
@@ -98,7 +99,7 @@ func (h *Health) Cycle(devices int) { h.report(Cycle{Devices: devices}) }
 // back offline reports for the devices only it saw.
 func (h *Health) CycleFailed(err error) {
 	if err != nil {
-		h.report(Cycle{Err: err})
+		h.report(Cycle{Err: redact.Error(err)})
 	}
 }
 
@@ -106,7 +107,7 @@ func (h *Health) CycleFailed(err error) {
 // Parts to compute devices and unread.
 func (h *Health) CyclePartial(devices int, unread []string, err error) {
 	if err != nil {
-		h.report(Cycle{Devices: devices, Err: err, Partial: true, Unread: unread})
+		h.report(Cycle{Devices: devices, Err: redact.Error(err), Partial: true, Unread: unread})
 	}
 }
 
@@ -119,11 +120,13 @@ func NewHealth(name, detail string) *Health {
 func (h *Health) Success(detail string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.st = Status{Name: h.name, State: "ok", LastRun: time.Now(), Detail: detail}
+	h.st = Status{Name: h.name, State: "ok", LastRun: time.Now(), Detail: redact.Text(detail)}
 }
 
-// Failure records a failed cycle.
+// Failure records a failed cycle. The error is stored without the
+// credentials a URL in it may carry (2.0 U6).
 func (h *Health) Failure(err error) {
+	err = redact.Error(err)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.st = Status{Name: h.name, State: "error", LastRun: time.Now(), Err: err.Error()}

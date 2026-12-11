@@ -8,7 +8,7 @@ hosts: 7 before, 7 after
 mac:00:00:5e:00:53:11
   device_class: "printer" (inferred: port:printing) -> "server" (manual)
   display_name: "" -> "front-office-printer"
-  confidence:   45 -> 99
+  confidence:   45 -> 100
 
 == re-keyed (1) ==
 

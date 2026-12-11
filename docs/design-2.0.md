@@ -222,9 +222,9 @@ at sunset.
 - **Right: the ledger.** The selected device. Under 1100 px it moves below the
   floor; at phone width the rail becomes a row of thumbnails and the bed
   scrolls sideways at the 24 px touch target (see "As built in U2" above).
-- **Until U3 builds the ledger,** the right column describes the selected
-  address and opens the 1.x device page. Until U5 and U6 build their screens,
-  the rail also links the 1.x screens (All devices, topology, switch ports,
+- **The right column** describes the selected address, and for a device it
+  shows the device's claims (§6) with a button to the full ledger. Until U5
+  and U6 build their screens, the rail also links the 1.x screens (All devices, topology, switch ports,
   findings, observations, activity), with each count beside its link.
 - **The top bar carries one sentence of change**, not summary cards. "Since you
   last looked: 3 devices appeared, 1 left, 2 were reclassified", each phrase a
@@ -252,6 +252,59 @@ it.
 Actions use verbs that match their results: **Correct a claim**, **Rename**,
 **Keep out**. "Keep out" opens the exclusion choices from E2 with the reach
 explained in one line each.
+
+**As built in U3.** These choices fill in what the paragraphs above leave open:
+
+- **Two places, one renderer.** The floor's right column shows the claims
+  for the selected device; Enter on the selected tile, or "Open the full
+  ledger", opens the device dialog with everything: the claims, the actions,
+  what it listens on, its history, availability, and under "More" the raw
+  record, merge and split, the icon and Forget. Every other screen that opens
+  a device opens the dialog.
+- **The claims, in order:** kind, model, maker, operating system, firmware
+  (only when a source reported one), identity, name, then the current
+  address. The dialog adds the earlier addresses. Each row has the value,
+  the "why" line, a confidence meter with its level in words (kind, model
+  and operating system only), the rules behind an inferred answer, other
+  answers sources gave, and a disclosure listing every source with what it
+  said, how often, how sure and when.
+- **Confidence:** the reconciler keeps one figure per device, decayed with
+  age, and it belongs to whichever of kind and operating system it scored
+  first (a stated kind, then a stated OS, then an inferred kind, then an
+  inferred OS). That claim shows it; any other shows the highest confidence a
+  source stated for its value. An inferred answer whose own figure is not kept
+  says "No confidence figure for this inference" rather than borrowing
+  another claim's. A figure that has decayed to nothing says the evidence is
+  old. A value the operator set reads "Set by you".
+- **Correct a claim and Rename** send only the fields the operator changed.
+  Emptying a field hands it back: the operator's own answers for it on this
+  device, including a settled disagreement, are retracted (`clear` on the
+  annotate call), and the sources' winner shows again. That covers answers
+  recorded while the device had another key: an address it was known by, an
+  identifier it published before it had a MAC, or a host merged into it. An
+  answer set on an identifier several devices share is folded into each of
+  them, so clearing it from one clears it for all, and the ledger says so. The
+  reply counts the rows removed; with none, the ledger says there was nothing
+  to hand back instead of claiming it did. A settled OS disagreement can be
+  cleared the same way (`os_guess`). Recording an empty value instead would
+  pin "unknown" over every source.
+- **Disagreements** are a sentence each ("According to the controller, its
+  model is ..."), disagreements about what the device is first. An operator
+  can settle one in place by keeping either answer; a settled one leaves the
+  ledger as it leaves the conflicts list. The row says "Disputed" in words.
+- **Not yet identified:** with no kind and no model the heading says so, the
+  claims section is called "What Tessera has", and the first action is
+  "Name this device".
+- **Keep out** excludes the device's hardware address, which follows it to
+  any address, or its address when Tessera has no hardware address. When the
+  only hardware address is randomized, both are offered, and neither is
+  described as following the device.
+- **Results of an action** stay on screen after the ledger redraws and are
+  announced through a live region outside the redrawn part. After Forget,
+  focus goes to the screen's heading.
+- **Rescan** for a device an exclusion keeps out of probing is marked
+  unavailable, with the reason beside it, and still says why when pressed.
+  The server refuses it too (E2).
 
 ---
 

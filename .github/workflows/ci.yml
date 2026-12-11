@@ -42,8 +42,9 @@ jobs:
         run: for f in internal/web/assets/*.js; do node --check "$f" || exit 1; done
 
       # The UI scripts that hold logic worth pinning (appearance, the sign-in
-      # hand-off, and the mosaic's labels, keyboard movement and list) have
-      # tests that run in Node with no dependencies.
+      # hand-off, the mosaic's labels, keyboard movement and list, and the
+      # device ledger's wording) have tests that run in Node with no
+      # dependencies.
       - name: UI script tests
         run: node --test 'internal/web/jstest/*.test.mjs'
 

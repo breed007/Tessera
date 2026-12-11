@@ -41,7 +41,8 @@
       "get": {
         "tags": ["inventory"], "summary": "One host with everything attached (interfaces, addresses, services, topology, provenance, availability, issue counts)",
         "parameters": [{ "name": "id", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Stable id: mac:00:00:5e:00:53:01 for a host with a MAC; for one without, an identifier it publishes (udn:…, hap:…, sshfp:SHA256:…, tlsfp:…) or, failing that, ip:192.0.2.5. URL-encode it: an sshfp: key can contain + and /." }],
-        "responses": { "200": { "description": "Host detail", "content": { "application/json": { "schema": { "type": "object" } } } }, "404": { "description": "Unknown host" } }
+        "description": "claims[] (2.0) lists each thing Tessera says about the device, in the order the device ledger shows them: kind, model, vendor, os, firmware (only when known), identity, name, then one per address (up to 16). Each names the value held, the source it came from, the rules behind an inferred answer, a confidence, the time span of its evidence, every source that said something with what it said, and any open disagreement.",
+        "responses": { "200": { "description": "Host detail", "content": { "application/json": { "schema": { "type": "object", "properties": { "claims": { "type": "array", "items": { "$ref": "#/components/schemas/Claim" } }, "family": { "type": "string", "enum": ["infra", "compute", "personal", "media", "things", "periph", "unknown", "decoy"], "description": "The device's family, as the mosaic glazes it" } } } } } }, "404": { "description": "Unknown host" } }
       }
     },
     "/subnets": {
@@ -175,6 +176,44 @@
       "IncludeHidden": { "name": "include_hidden", "in": "query", "schema": { "type": "boolean" }, "description": "Include devices a hidden exclusion covers (left out by default). Honored only for an operator or admin: hidden is access control for viewers, and a viewer gets nothing about a hidden device." }
     },
     "schemas": {
+      "Claim": {
+        "type": "object",
+        "required": ["kind", "value", "confidence", "sources"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["kind", "model", "vendor", "os", "firmware", "identity", "name", "address"] },
+          "value": { "type": "string", "description": "The value Tessera holds; empty when it holds none" },
+          "detail": { "type": "string", "description": "The release for os; the identifier's kind for identity (mac, ip, udn, hap, sshfp, tlsfp); the address state for address" },
+          "by": { "type": "string", "description": "The source whose answer is held. inferred means the inference layer (see rules); oui_registry means the offline registry of hardware-address blocks; manual means an operator." },
+          "rules": { "type": "array", "items": { "type": "string" }, "description": "The inference rules that voted for an inferred value" },
+          "confidence": { "type": "integer", "minimum": 0, "maximum": 100, "description": "For kind, the reconciler's figure, decayed with age; otherwise the highest confidence a source stated for the held value. 0 when nothing scores it." },
+          "first_seen": { "type": "string", "format": "date-time" },
+          "last_seen": { "type": "string", "format": "date-time" },
+          "sources": { "type": "array", "items": { "$ref": "#/components/schemas/ClaimSource" }, "description": "One entry per source and value, those that agree with the held value first" },
+          "conflict": { "$ref": "#/components/schemas/ClaimConflict" }
+        }
+      },
+      "ClaimSource": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string" },
+          "value": { "type": "string" },
+          "agrees": { "type": "boolean" },
+          "count": { "type": "integer" },
+          "confidence": { "type": "integer" },
+          "first_seen": { "type": "string", "format": "date-time" },
+          "last_seen": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ClaimConflict": {
+        "type": "object",
+        "description": "An open disagreement: no resolution recorded and no source-precedence setting settles it",
+        "properties": {
+          "attribute": { "type": "string" },
+          "value_a": { "type": "string" }, "source_a": { "type": "string" },
+          "value_b": { "type": "string" }, "source_b": { "type": "string" },
+          "identity": { "type": "boolean", "description": "The disagreement is about what the device is (the mosaic's chipped tile)" }
+        }
+      },
       "SubnetMap": {
         "type": "object",
         "properties": {

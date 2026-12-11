@@ -132,6 +132,7 @@ async function refresh() {
   }
   renderRailCounts(summary); renderHosts(hosts); renderDevices(hosts, summary.open_conflicts);
   renderTrends();
+  refreshSince();
   // The rail lists networks on every screen, not only the network floor.
   if (currentView === "network") refreshNetwork();
   else loadRail().catch(() => { if (!net.subnets.length) renderRail(); });
@@ -182,6 +183,14 @@ const EVENT_KINDS = {
   conflict:       { icon: "⚠️", label: "Conflict" },
   risky_service:  { icon: "🛡️", label: "Risky service" },
 };
+// Kinds added in 2.0 (U4). They show in the feed but get no filter chip of
+// their own; the changes view groups them.
+const EVENT_KINDS_2 = {
+  kind_changed: "Kind changed", model_changed: "Model changed", os_changed: "Operating system changed", name_changed: "Name changed",
+  exclusion_added: "Exclusion added", exclusion_removed: "Exclusion removed", exclusion_approved: "Exclusion approved",
+  collector_collapsed: "Collector collapsed", collector_unreachable: "Collector unreachable", collector_partial: "Collector read in part",
+  collector_recovered: "Collector recovered", collector_accepted: "Collector count accepted",
+};
 let activityKind = "";
 
 async function renderActivity() {
@@ -195,7 +204,7 @@ async function renderActivity() {
   const filters = `<div class="act-filters">${chip("", "All")}${Object.entries(EVENT_KINDS).map(([k, m]) => chip(k, m.icon + " " + m.label)).join("")}</div>`;
 
   const rows = events.length ? events.map((ev) => {
-    const m = EVENT_KINDS[ev.kind] || { icon: "•", label: ev.kind };
+    const m = EVENT_KINDS[ev.kind] || { icon: "•", label: EVENT_KINDS_2[ev.kind] || ev.kind };
     const delta = ev.old && ev.new ? ` <span class="mono">${esc(ev.old)}</span> → <span class="mono">${esc(ev.new)}</span>` : "";
     return `<div class="act-row" data-host="${esc(ev.stable_id)}">
       <span class="act-ico" title="${esc(m.label)}">${m.icon}</span>
@@ -2675,8 +2684,108 @@ function toast(msg) {
 $("detail-close").onclick = closePanels;
 $("overlay").onclick = closePanels;
 
+// ── changes: the top bar's sentence and the changes view (design §5, U4) ────
+// The sentence counts what changed since the user last looked; the view
+// lists it, grouped. Opening the view is what marks the changes seen, on the
+// server, so the sentence follows the user between browsers.
+const CHG = window.TesseraChanges;
+const chg = { range: "last", sum: null, seq: 0, focusRange: false };
+
+const fmtLooked = (iso) => {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return `on ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+};
+
+async function refreshSince() {
+  let sum;
+  try { sum = await getJSON("/api/events/summary?since=last&limit=0"); } catch { return; }
+  $("since").innerHTML = CHG.sentenceHTML(sum);
+  $("rc-changes").textContent = sum.total ? sum.total.toLocaleString() : "";
+}
+
+function chgSummaryURL(range) {
+  return `/api/events/summary?since=${encodeURIComponent(range)}&limit=20`;
+}
+
+async function openChanges(params) {
+  const range = CHG.RANGES.some((r) => r.id === params.get("range")) ? params.get("range") : "last";
+  chg.range = range;
+  const seq = ++chg.seq;
+  const ranges = $("chg-ranges");
+  ranges.innerHTML = CHG.RANGES.map((r) =>
+    `<button type="button" data-range="${r.id}" aria-pressed="${r.id === range}">${esc(r.label)}</button>`).join("");
+  for (const b of ranges.querySelectorAll("button")) b.onclick = () => chgSetRange(b.dataset.range, true);
+  if (chg.focusRange) { chg.focusRange = false; const p = ranges.querySelector('[aria-pressed="true"]'); if (p) p.focus(); }
+  $("chg-intro").textContent = "";
+  $("chg-body").setAttribute("aria-busy", "true");
+  let sum;
+  try { sum = await getJSON(chgSummaryURL(range)); } catch (e) {
+    if (seq !== chg.seq) return;
+    $("chg-body").removeAttribute("aria-busy");
+    $("chg-body").innerHTML = `<div class="chg-empty"><p>Couldn't load the changes: ${esc(e.message)}. Try again in a moment.</p>` +
+      `<button type="button" class="button" id="chg-retry">Try again</button></div>`;
+    $("chg-retry").onclick = () => openChanges(params);
+    return;
+  }
+  if (seq !== chg.seq) return; // a newer range was asked for meanwhile
+  chg.sum = sum;
+  $("chg-intro").textContent = CHG.intro(sum, range, fmtLooked);
+  const body = $("chg-body");
+  body.innerHTML = CHG.viewHTML(sum, range, Date.now());
+  body.removeAttribute("aria-busy");
+  wireChanges(body);
+  const want = params.get("group");
+  const h = want && document.getElementById("chg-" + want);
+  if (h) { h.scrollIntoView({ block: "start" }); h.focus({ preventScroll: true }); }
+  if (CHG.shouldMarkSeen(sum)) {
+    try { await post("/api/events/summary/seen", { cursor: sum.cursor }); } catch { /* an API token has no last look */ }
+    refreshSince();
+  }
+}
+
+function chgSetRange(range, focus) {
+  chg.focusRange = !!focus;
+  location.hash = "#changes" + (range && range !== "last" ? "?range=" + encodeURIComponent(range) : "");
+}
+
+function wireChanges(root) {
+  for (const b of root.querySelectorAll(".chg-dev")) if (!b.onclick) b.onclick = () => openHost(b.dataset.id);
+  for (const b of root.querySelectorAll(".chg-more")) if (!b.onclick) b.onclick = () => chgMore(b);
+  for (const b of root.querySelectorAll("[data-range]")) if (!b.onclick) b.onclick = () => chgSetRange(b.dataset.range, false);
+}
+
+// chgMore loads the next page of a group, or of a batch, into its list. The
+// window is the one the summary reported, so marking the view seen in
+// between does not empty it.
+async function chgMore(btn) {
+  const w = (chg.sum && chg.sum.window) || {};
+  const p = new URLSearchParams({ group: btn.dataset.group, offset: btn.dataset.offset, limit: "50" });
+  if (btn.dataset.cause) { p.set("cause", btn.dataset.cause); p.set("batch", btn.dataset.batch); }
+  if (w.basis === "last_looked") p.set("after", String(w.after_id || 0));
+  else p.set("since", w.since);
+  btn.disabled = true;
+  let page;
+  try { page = await getJSON("/api/events/summary?" + p.toString()); } catch (e) {
+    btn.disabled = false;
+    toast("Couldn't load more changes: " + e.message);
+    return;
+  }
+  const list = btn.previousElementSibling;
+  const before = list.children.length;
+  list.insertAdjacentHTML("beforeend", (page.items || []).map((it) => CHG.itemHTML(it, Date.now())).join(""));
+  wireChanges(list);
+  const offset = Number(btn.dataset.offset) + (page.items || []).length;
+  const first = list.children[before];
+  if (page.more) { btn.dataset.offset = String(offset); btn.disabled = false; btn.textContent = "Show more"; }
+  else btn.remove();
+  const target = first && (first.querySelector("button") || first);
+  if (target) { if (target === first) first.tabIndex = -1; target.focus(); }
+  $("page-live").textContent = `${(page.items || []).length} more shown.`;
+}
+
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["network", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
+const VIEWS = ["network", "changes", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
 // 1.x bookmarks: the dashboard's content is now All devices.
 const VIEW_ALIASES = { dashboard: "devices" };
 let currentView = "";
@@ -2707,6 +2816,7 @@ function showView(name, params) {
   }
   window.scrollTo(0, 0);
   if (name === "network") openNetwork(params);
+  else if (name === "changes") openChanges(params);
   else if (name === "topology") renderTopology();
   else if (name === "settings") openSettings().then(() => {
     const sec = params.get("section") && document.getElementById("settings-" + params.get("section"));

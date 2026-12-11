@@ -291,8 +291,19 @@ func TestHiddenDeviceIsInvisibleToViewers(t *testing.T) {
 	}
 	_, out := h.do(h.viewer, "GET", "/api/v1/events?since=1", nil)
 	_ = json.Unmarshal([]byte(out), &page)
-	if len(page.Events) != 1 || page.Cursor != page.Events[0].ID {
-		t.Errorf("viewer events since 1 = %+v cursor %d, want only the other device's, and the cursor on it", page.Events, page.Cursor)
+	// Exclusion changes are in the history too (2.0 U4); the no-probe one
+	// the harness made is visible to a viewer, the hidden one is not.
+	var devices []entity.Event
+	for _, e := range page.Events {
+		if e.StableID != "" {
+			devices = append(devices, e)
+		}
+		if e.Target == exMACa || e.New == string(entity.ReachHidden) {
+			t.Errorf("viewer sees the hidden exclusion's event: %+v", e)
+		}
+	}
+	if len(devices) != 1 || devices[0].StableID != "mac:"+exMACb || len(page.Events) == 0 || page.Cursor != page.Events[len(page.Events)-1].ID {
+		t.Errorf("viewer events since 1 = %+v cursor %d, want only the other device's, and the cursor on the last shown", page.Events, page.Cursor)
 	}
 	// The log's size and its facets leave out the hidden device's rows.
 	var vs, os Summary

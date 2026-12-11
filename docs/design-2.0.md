@@ -230,6 +230,39 @@ at sunset.
   last looked: 3 devices appeared, 1 left, 2 were reclassified", each phrase a
   link into the changes view.
 
+**As built in U4.** These choices fill in what the paragraphs above leave open:
+
+- **"Since you last looked"** is kept on the server for each user, as the
+  newest change the user was shown. It moves when the user opens the changes
+  view, not when a page loads, so the sentence follows them between browsers.
+  A user who has never opened it sees the last seven days, and the sentence
+  says so. An API token has no last look and gets the same seven days.
+- **A late report still counts as new.** When a collector's trouble ends and
+  the devices it stopped reporting are still gone, Tessera reports them then,
+  dated when each was last seen. The changes view counts what was recorded
+  since the last look, so those departures show even though their dates are
+  older.
+- **Devices reported gone together are one item.** "47 devices left
+  together" with the devices behind a disclosure, and one phrase in the
+  sentence, rather than 47 departures. The collector's collapse and its
+  acceptance appear once each under the collectors.
+- **The sentence** names at most three kinds of change, then counts the rest
+  ("and 4 other changes"). With nothing new it says so in gray text, with no
+  links.
+- **The changes view** is a screen of its own under Devices in the rail, not a
+  third view of one network: the sentence is about every network, and a
+  change such as a collector warning belongs to none. Its periods are since
+  the last look, 24 hours, 7 days and 30 days. Showing a period that reaches
+  back to the last look marks it seen; a shorter one does not.
+- **Groups**, in order: appeared, went offline, came back, changes to what a
+  device is (kind, model, operating system, name), moved to another address,
+  sources disagreeing, new findings, collectors, and what Tessera keeps out
+  (exclusions added, removed, approved or expired, and decoys). Each heading
+  is its count in a sentence; each device opens its ledger.
+- **Hidden devices** leave no trace for a viewer: no item, no count, no
+  exclusion that names them, and no movement in the cursor the view marks
+  seen.
+
 ---
 
 ## 6. The device ledger

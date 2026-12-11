@@ -267,6 +267,7 @@ func (r *rig) restart() {
 	if err := r.tr.Load(r.ctx); err != nil {
 		r.t.Fatal(err)
 	}
+	r.tr.SetEventLog(r.st.AppendEvents)
 }
 
 func (r *rig) step() {
@@ -437,6 +438,44 @@ func TestRealShrinkIsAcceptedAfterTheWindow(t *testing.T) {
 	}
 	if hooks := r.webhooks(); len(hooks) != 1 {
 		t.Fatalf("%d webhooks after the shrink was accepted, want one summary", len(hooks))
+	}
+}
+
+// In the change history (2.0 U4) a collapse is one warning, and the devices
+// still gone when it is accepted are one batch: every departure carries the
+// same cause and recorded time, so the changes view shows a single item. A
+// restart mid-collapse replays the samples without recording the collapse
+// again.
+func TestCollapseIsOneGroupInTheHistory(t *testing.T) {
+	r := newRig(t)
+	r.history(12)
+	r.run(6*time.Hour, always(span(1, 2)), 0)
+	r.restart()
+	r.run(DefaultWindow-5*time.Hour, always(span(1, 2)), 18)
+	if n := r.events(entity.EventCollectorCollapsed); n != 1 {
+		t.Errorf("%d collapse events, want 1", n)
+	}
+	if n := r.events(entity.EventCollectorAccepted); n != 1 {
+		t.Errorf("%d accepted events, want 1", n)
+	}
+	evs, err := r.st.ListEvents(r.ctx, entity.EventFilter{Kinds: []string{entity.EventOffline}, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evs) != 18 {
+		t.Fatalf("%d departures, want 18", len(evs))
+	}
+	for _, e := range evs {
+		if e.Cause != entity.EventCauseHeld || !e.RecordedAt.Equal(evs[0].RecordedAt) {
+			t.Fatalf("departure %+v, want cause held and one recorded time", e)
+		}
+	}
+	sum, err := r.st.SummarizeEvents(r.ctx, entity.EventSummaryFilter{Kinds: []string{entity.EventOffline}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Counts) != 1 || sum.Counts[0].Count != 18 || sum.Counts[0].Batch == "" {
+		t.Errorf("summary counts %+v, want one batch of 18", sum.Counts)
 	}
 }
 

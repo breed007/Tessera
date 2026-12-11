@@ -79,17 +79,20 @@ func (c *Collector) runOnce(ctx context.Context, sink *observation.Sink) {
 		ls, err := readLeaseFile(path)
 		if err != nil {
 			c.Failure(fmt.Errorf("read %s: %w", path, err))
+			c.CycleFailed(err)
 			return
 		}
 		for _, l := range ls {
 			if err := emitLease(ctx, sink, l); err != nil {
 				c.Failure(err)
+				c.CycleFailed(err)
 				return
 			}
 			leases++
 		}
 	}
 	c.Success(fmt.Sprintf("read %d lease(s) from %d file(s)", leases, len(c.cfg.Files)))
+	c.Cycle(leases)
 }
 
 // emitLease records the binding, hostname, and (dynamic) lease class for a lease.

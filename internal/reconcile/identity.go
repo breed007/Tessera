@@ -146,6 +146,7 @@ func (e *engine) observeIdentity(obs observation.Observation) {
 	if err != nil {
 		return
 	}
+	e.cov.identifier(id, obs.ObservedAt)
 	byIP := e.ids.sightings[id]
 	if byIP == nil {
 		byIP = map[string][]time.Time{}

@@ -21,6 +21,7 @@ import (
 	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/coverage"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
@@ -53,10 +54,13 @@ type Options struct {
 	// probes refuse until it is true.
 	ProbeReady func() bool
 	Statuses   func() []collector.Status // collector connection health (UniFi, Fingerbank)
-	Dropped    func() int64              // observations dropped under backpressure (SPAN overload)
-	Version    string                    // marketing version (footer)
-	Build      string                    // build stamp YYYY.MM.DD.HH.mm (footer)
-	OnRestart  func()                    // triggers a graceful restart to apply settings
+	// Coverage assembles GET /api/v1/coverage (2.0 E6). Nil serves rule
+	// coverage from the store alone, with no collector health or reach.
+	Coverage  func(context.Context) (coverage.Report, error)
+	Dropped   func() int64 // observations dropped under backpressure (SPAN overload)
+	Version   string       // marketing version (footer)
+	Build     string       // build stamp YYYY.MM.DD.HH.mm (footer)
+	OnRestart func()       // triggers a graceful restart to apply settings
 
 	Log *slog.Logger
 }
@@ -81,6 +85,7 @@ type Server struct {
 	probeReady    func() bool
 	rescan        func(context.Context, []netip.Addr) error
 	statuses      func() []collector.Status
+	coverage      func(context.Context) (coverage.Report, error)
 	dropped       func() int64
 	startedAt     time.Time
 	version       string
@@ -117,6 +122,7 @@ func New(opts Options) *Server {
 		rescan:        opts.Rescan,
 		probeReady:    opts.ProbeReady,
 		statuses:      opts.Statuses,
+		coverage:      opts.Coverage,
 		dropped:       opts.Dropped,
 		startedAt:     time.Now(),
 		version:       opts.Version,
@@ -191,6 +197,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/observations", s.handleObservations)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/coverage", s.handleCoverage)
 	mux.HandleFunc("GET /api/system", s.handleSystem)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("GET /api/metrics", s.handleMetrics)

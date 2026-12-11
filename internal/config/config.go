@@ -19,6 +19,7 @@ type Config struct {
 	DHCP        DHCP        `yaml:"dhcp"`
 	DNS         DNS         `yaml:"dns"`
 	Reconcile   Reconcile   `yaml:"reconcile"`
+	Health      Health      `yaml:"health"`
 	Storage     Storage     `yaml:"storage"`
 	API         API         `yaml:"api"`
 	Alerts      Alerts      `yaml:"alerts"`
@@ -189,6 +190,15 @@ type Reconcile struct {
 	ForgetDormantDays    int  `yaml:"forget_dormant_days"`
 }
 
+// Health configures the collector collapse warning (2.0 E6): a collector whose
+// cycle count falls below CollapseFraction of its median over CollapseWindow
+// raises a warning, and its absences are not read as devices leaving.
+type Health struct {
+	CollapseFraction  float64       `yaml:"collapse_fraction"`   // 0 < f <= 1
+	CollapseWindow    time.Duration `yaml:"collapse_window"`     // how far back the median looks
+	CollapseMinCycles int           `yaml:"collapse_min_cycles"` // cycles recorded before the warning arms
+}
+
 // MaxProxmoxInstances caps how many Proxmox VE endpoints can be polled at once.
 const MaxProxmoxInstances = 5
 
@@ -357,6 +367,11 @@ func Default() Config {
 			CompactInterval:      6 * time.Hour,
 			ForgetDormantEnabled: false,
 			ForgetDormantDays:    30,
+		},
+		Health: Health{
+			CollapseFraction:  0.5,
+			CollapseWindow:    48 * time.Hour,
+			CollapseMinCycles: 6,
 		},
 		Storage: Storage{
 			Driver: "sqlite",

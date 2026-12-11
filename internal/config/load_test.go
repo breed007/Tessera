@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeTemp(t *testing.T, body string) string {
@@ -264,5 +265,22 @@ func TestTCPPortsOverlay(t *testing.T) {
 	}
 	if len(cfg.ActiveProbe.TCPPorts) != 0 {
 		t.Errorf("an explicit empty tcp_ports should scan nothing, got %v", cfg.ActiveProbe.TCPPorts)
+	}
+}
+
+// The collapse window must outlast stale_after with margin, or an accepted
+// collapse would leave devices to go offline one by one after the warning.
+func TestValidateCollapseWindowAgainstStaleAfter(t *testing.T) {
+	c := Default()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("defaults: %v", err)
+	}
+	c.Health.CollapseWindow = 26 * time.Hour
+	if err := c.Validate(); err == nil {
+		t.Error("a 26h window with a 24h stale_after validated")
+	}
+	c.Health.CollapseWindow, c.Reconcile.StaleAfter = 26*time.Hour, 12*time.Hour
+	if err := c.Validate(); err != nil {
+		t.Errorf("a 26h window with a 12h stale_after: %v", err)
 	}
 }

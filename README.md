@@ -313,6 +313,58 @@ sweep finds both. With a probe cycle of ten minutes or less, a device that
 moves also looks like two devices at once, so identifiers stop following
 moves; the default cycle is 15 minutes.
 
+### What Tessera can and cannot see
+
+`GET /api/v1/coverage` answers two questions about this install. The first is
+which identification rules and identity probes have fired on this network: for
+each one, how many hosts it matches now, how many it helped classify, and when
+it last fired. A rule or probe that has never fired is listed with
+`fired: false`, which usually means the network has no such device, and
+sometimes means the probe never ran.
+
+The second is what the install cannot see, each entry with a sentence the
+interface shows as written: an unprivileged container, packet capture off,
+ICMP off or unavailable (and whether ICMP uses a datagram socket or the raw
+socket fallback), configured scopes the sweep skips, a controller or source
+that could not be read, and ranges excluded from probing.
+
+It also reports each polling collector's health. A controller that suddenly
+reports 3 clients instead of its usual 50 is broken, and so is one that cannot
+be read at all; in neither case have the devices left.
+
+- **Collapse.** A cycle below `health.collapse_fraction` (default 0.5) of the
+  collector's median raises a warning. The warning arms after
+  `health.collapse_min_cycles` (default 6) cycles, and only for a collector
+  that usually reports at least four devices. The median is frozen while the
+  warning lasts.
+- **Unreachable.** A cycle that cannot read its devices raises a warning that
+  lasts until a cycle succeeds.
+- **Partial read.** When one Proxmox node or one DNS source cannot be read,
+  only the devices that part reported last time are held; the parts that read
+  fine are trusted as usual.
+- **While either lasts,** a device that only that collector had seen is not
+  reported offline: no event, no webhook, no availability change.
+- **When the collector recovers,** the devices it reports again come back with
+  no event. The ones it still does not report get a full `stale_after` from
+  the recovery to reappear, and are then reported offline together, in one
+  notification.
+- **No device is held for longer than `health.collapse_window`** from when it
+  was last seen, even if the collector keeps failing. A device released this
+  way is reported offline as of when it was last seen, in one notification
+  with the others released at the same time; if they come back, their returns
+  are summarized too.
+- **If the network really did get smaller,** a collapse that lasts
+  `health.collapse_window` (default 48 hours) is accepted: the smaller count
+  becomes the usual one, and the devices still missing are reported offline at
+  once, in one notification. Each still has its own `device_offline` event in
+  the change history. The window must be at least 6 hours longer than
+  `reconcile.stale_after`, so every missing device is stale by then; the
+  configuration is refused otherwise.
+
+The rule counts describe the network now: `hosts` is how many hosts a rule
+currently matches, not how many times it has ever fired. A rule that matched a
+device since forgotten reads 0 hosts and keeps its `last_fired` time.
+
 ### Enabling the passive sensor
 
 The packaged binaries are pure-Go and have no capture support. To run the passive
@@ -348,6 +400,8 @@ internal/web/          embedded web UI (M6); 2.0 tokens, Atkinson Hyperlegible N
 internal/export/       JSON/CSV + NetBox/phpIPAM export generators (M7)
 internal/exclusion/    exclusions: target parsing, the prober's guard, applying reach to hosts (2.0 E2)
 internal/decoy/        the suspected-decoy heuristic and its suggestions (2.0 E3)
+internal/health/       collector collapse warning and the offline hold (2.0 E6)
+internal/coverage/     GET /api/v1/coverage: rule coverage and what the install cannot see (2.0 E6)
 deploy/                systemd unit + nfpm maintainer scripts (M8)
 .goreleaser.yaml       multi-arch release: binaries + .deb/.rpm/.apk (M8)
 Dockerfile, Makefile   container build + dev/release tasks (M8)

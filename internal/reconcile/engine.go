@@ -55,7 +55,8 @@ type engine struct {
 	// honeypot), and the log says the controller showed it as a decoy.
 	decoyPolls map[string]map[int64]bool
 	declared   map[string]bool
-	ids        *identities // device identifiers for addresses with no MAC (identity.go)
+	ids        *identities  // device identifiers for addresses with no MAC (identity.go)
+	cov        *coverageAcc // which rules and identity probes fired (rules.go, 2.0 E6)
 
 	// second-pass accumulation, keyed by canonical host id ("mac:.." / "ip:..")
 	hosts   map[string]*hostAcc
@@ -118,6 +119,7 @@ func newEngine(now time.Time, p Params) *engine {
 		decoyPolls: map[string]map[int64]bool{},
 		declared:   map[string]bool{},
 		ids:        newIdentities(),
+		cov:        newCoverageAcc(),
 		hosts:      map[string]*hostAcc{},
 		ifaces:     map[string]*ifaceAcc{},
 		addrs:      map[string]*addrAcc{},
@@ -703,7 +705,11 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 		// services, so anything inferred from them describes the bait rather
 		// than the device. The captured gateway honeypot otherwise reads as
 		// "Windows" from a port 445 that never answered.
-		if (host.DeviceClass == "" || host.OSGuess == "") && host.DeviceClass != deviceclass.Decoy {
+		//
+		// Inference runs on every other host, classified or not, so rule
+		// coverage (2.0 E6) can count every host a rule's evidence matches.
+		// Its answer is still used only where there is a gap.
+		if host.DeviceClass != deviceclass.Decoy {
 			res := infer(inferInput{
 				openPorts:   portsByHost[k],
 				banners:     bannersByHost[k],
@@ -731,6 +737,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 					host.Confidence = res.osConf
 				}
 			}
+			e.cov.recordHost(host, res.fired)
 		}
 		// Record conflicts on the high-value attributes.
 		for attr := range highValueAttrs {

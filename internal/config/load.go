@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -107,6 +108,19 @@ func (c Config) Validate() error {
 		if s.Kind != "interface" && s.Kind != "span" {
 			return fmt.Errorf("config: sensor source kind %q must be 'interface' or 'span'", s.Kind)
 		}
+	}
+	if f := c.Health.CollapseFraction; f < 0 || f > 1 {
+		return fmt.Errorf("config: health.collapse_fraction %v must be between 0 and 1", f)
+	}
+	if c.Health.CollapseWindow < 0 || c.Health.CollapseMinCycles < 0 {
+		return fmt.Errorf("config: health.collapse_window and health.collapse_min_cycles must not be negative")
+	}
+	// A collapse is accepted as the network's real size after the window. By
+	// then every device the collector stopped reporting must already be
+	// stale, or those devices would go offline one by one after the warning
+	// had cleared.
+	if w, stale := c.Health.CollapseWindow, c.Reconcile.StaleAfter; w > 0 && stale > 0 && w < stale+6*time.Hour {
+		return fmt.Errorf("config: health.collapse_window (%s) must be at least 6h longer than reconcile.stale_after (%s)", w, stale)
 	}
 	if c.DNS.Enabled {
 		switch c.DNS.ServerType {

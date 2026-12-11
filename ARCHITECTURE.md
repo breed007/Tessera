@@ -424,6 +424,102 @@ declaration's class and model are not folded into that device.
 Security-finding suppressions stay separate: accepting a risk on a device is a
 different decision from not looking at it.
 
+### 4.5 Coverage and collector health
+
+`GET /api/v1/coverage` (2.0 E6) says what Tessera has been able to see on this
+network and what it cannot see.
+
+**Rule coverage is derived, not counted.** Each rebuild runs inference on every
+host except a decoy, classified or not, and notes every rule that cast a vote
+(`internal/reconcile/rules.go`). The answer is still applied only where an
+authoritative source left a gap, so classifications do not change. The
+identity pass notes every device identifier it reads. Because a rebuild
+replays the whole log, the counts it produces are a property of the log: the
+same after a restart, after compaction (which keeps the first and latest row of
+every fact) and in a `tessera diff` replay. A live counter bumped per rebuild
+would grow every 30 seconds and mean nothing. What the log cannot keep is a
+rule that fired on a device since forgotten, so the time each rule last fired
+is stored (`rule_coverage`) and never moves backward; a rule's "last fired" is
+the latest sighting of a host it fired on, not the wall-clock time of a
+rebuild, so it does not tick forward on a stale host. Only `Rebuild` writes
+the table; `Replay` writes nothing. The catalog in `rules.go` lists every rule
+`inference.go` can vote with, checked by a test, so a rule that never fires is
+listed as such rather than missing.
+
+**What the install cannot see** is assembled when asked, from the running
+process: an unprivileged container (`/proc/self/uid_map` maps its root to a
+host user), a build with no packet capture or capture turned off, ICMP off or
+unavailable and which socket it uses, subnets the sweep skips, controllers and
+sources whose last cycle failed, collapsed collectors, and scopes excluded from
+probing. Each entry carries a sentence the interface shows as written.
+
+**Collector health** (`internal/health`). Each polling collector (UniFi,
+Proxmox, DHCP leases, DNS, the active sweep) reports every cycle: how many
+devices it returned, or that it could not read them. Both kinds are stored
+(`collector_samples`, a failed cycle as count -1), and the state is replayed
+from them at startup, so a collapse or an outage survives a restart.
+
+- **Baseline:** the median of the collector's healthy samples in
+  `health.collapse_window` (48 hours). The warning arms once
+  `collapse_min_cycles` (6) samples exist and the baseline is at least four
+  devices.
+- **Collapse:** a sample below `collapse_fraction` (0.5) of the baseline. The
+  baseline is frozen at its value before the collapse, and samples taken
+  during it never enter it. How long the warning lasts therefore depends on
+  time alone, not on how much history exists. Were low samples let into the
+  median, the warning would clear after half the window, about when the
+  missing devices go stale, and the hold would never hold anything.
+- **Recovery:** a sample at or above the threshold of the frozen baseline.
+- **Acceptance:** a collapse that has lasted the whole window is the network's
+  real size; its samples become the new baseline. Config validation requires
+  the window to be at least 6 hours longer than `reconcile.stale_after`, so
+  every device the collector stopped reporting is stale, and held, by then.
+- **Unreachable:** a cycle that could not read its devices. It lasts until the
+  next successful cycle and is never accepted, because an unreadable
+  controller says nothing about the network. A collector removed from the
+  configuration stops counting, whatever its stored history says.
+- **Partial read:** a cycle that read some parts and not others (one Proxmox
+  node or guest, one DNS source). The collector remembers which subjects each
+  part returned on its last good read (`collector.Parts`) and names those of
+  the failed parts; only they are held. The sample counts the unread parts at
+  their last size, so a part that cannot be read does not look like a
+  collapse. The names are kept in memory only: until a restarted collector has
+  read every part once, a partial read is reported as a failed cycle.
+- **Re-arming after acceptance:** if the count returns to the threshold of the
+  baseline from before the accepted collapse, the acceptance was wrong. The
+  accepted samples are dropped and the baseline is learned again from the
+  return, so a second collapse warns and holds like the first.
+
+While a collector is collapsed or unreachable, absence is not read as
+departure. When a host goes from online to offline, the collectors that wrote
+about its MACs, addresses or key in the window before it was last seen are
+looked up. If every one of them that reports presence is holding (operator
+edits, the reconciler's marks and Fingerbank enrichment are not presence),
+the change is held: no `device_offline` event, no webhook, no availability
+row, and the host keeps its online state in the alert state. A host last seen
+before the collector's last full cycle ahead of the trouble is not held:
+a full cycle had already missed it, so its absence is real evidence. A cycle
+counts as full when it is at or above the baseline, not merely above the
+collapse threshold, so the devices a gradual decline drops before it crosses
+the threshold stay held.
+
+The hold ends in one of three ways. On a recovery the collector keeps holding
+for `stale_after`. A device it reports again comes back with no event, and
+one it still does not report has had a full stale window to reappear. On an
+acceptance the hold ends at once. And no device is held longer than the
+collapse window from when it was last seen, whatever the collector's state:
+a source that alternates between failing and answering keeps restarting its
+grace, but it cannot move a departed device's last sighting. In every case
+the devices still missing get their own `device_offline` events and
+availability rows, stamped when each was last seen, and the webhook receives
+one summary instead of one notification each. If they come back later, their
+returns are summarized the same way.
+
+The tracker's clock never runs backward. A clock set back is absorbed into an
+offset, so it cannot lengthen a grace or a hold. The entity layer itself is
+unchanged: address aging stays a pure function of the log, so a replay never
+depends on collector health.
+
 ---
 
 ## 5. Configuration and defaults

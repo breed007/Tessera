@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"path/filepath"
@@ -61,6 +62,8 @@ type App struct {
 	alerts     *alert.Engine                 // dispatches notifications on reconcile deltas
 	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
+	held       *claim                        // data directory lock (and the socket until the API takes it)
+	closeOnce  sync.Once                     // Close runs once (a restart in place closes early)
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
 	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
 	health     *health.Tracker               // collector collapse warning (2.0 E6)
@@ -71,7 +74,31 @@ type App struct {
 // New builds the App: opens the store, applies DB settings over the file config,
 // bootstraps the admin user, and constructs the enabled collectors from the
 // EFFECTIVE config. The caller owns the lifecycle via Run/Close.
+//
+// New is for the tools that open an install's database (fixture, demo). The
+// daemon starts with NewDaemon.
 func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, error) {
+	return newApp(ctx, fileCfg, log, nil)
+}
+
+// NewDaemon is New for `tessera run`. It first locks the data directory and
+// binds the listen port, so a second instance, or one whose port is taken,
+// fails with ErrInUse and leaves the staged restore, the schema and the
+// setup token as it found them.
+func NewDaemon(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, error) {
+	held, err := claimStart(fileCfg)
+	if err != nil {
+		return nil, err
+	}
+	a, err := newApp(ctx, fileCfg, log, held)
+	if err != nil {
+		held.release()
+		return nil, err
+	}
+	return a, nil
+}
+
+func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *claim) (*App, error) {
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
 	if fileCfg.Storage.Driver == "sqlite" {
 		applyPendingRestore(fileCfg.Storage.DSN, log)
@@ -234,7 +261,11 @@ func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, er
 			OnRestart:       a.requestRestart,
 			Log:             log,
 		})
+		if ln := held.takeListener(cfg.API.ListenAddr); ln != nil { // nil-safe
+			a.api.UseListener(ln)
+		}
 	}
+	a.held = held
 
 	a.alerts.SetAbsenceHold(a.holdAbsence)
 	a.alerts.SetCatchUp(a.health.Params().Window)
@@ -636,6 +667,13 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 // and announcing FIRST-RUN SETUP from it told the operator to browse to a UI
 // that was not running.
 func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	// Never migrate under a running daemon: it would go on with a schema it
+	// does not know.
+	lock, err := lockDataDir(filepath.Dir(cfg.Storage.DSN))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	st, err := openStore(cfg)
 	if err != nil {
 		return err
@@ -658,6 +696,17 @@ func (a *App) Reconciler() *reconcile.Reconciler { return a.recon }
 // then periodically rebuilds the entity layer from the log until ctx is
 // canceled, after which it waits for the collectors to stop.
 func (a *App) Run(ctx context.Context) error {
+	// Bind the API port first: with the port taken, nothing else starts and
+	// the process exits non-zero, rather than run unreachable beside the
+	// instance that holds it.
+	if a.api != nil {
+		if err := a.api.Listen(); err != nil {
+			if errors.Is(err, syscall.EADDRINUSE) {
+				return portInUse(a.cfg.API.ListenAddr, true)
+			}
+			return err
+		}
+	}
 	a.log.Info("tessera running", "collectors", len(a.collectors), "reconcile_interval", reconcileInterval)
 
 	var wg sync.WaitGroup
@@ -940,9 +989,16 @@ func (a *App) runCollector(ctx context.Context, c collector.Collector) {
 }
 
 // Close releases resources. Safe to call once after Run returns.
+// Close releases the store and the data directory lock. It is safe to call
+// more than once (a restart in place closes before the deferred Close runs).
 func (a *App) Close() error {
-	a.log.Info("closing storage")
-	return a.store.Close()
+	var err error
+	a.closeOnce.Do(func() {
+		a.log.Info("closing storage")
+		err = a.store.Close()
+		a.held.release()
+	})
+	return err
 }
 
 // reconcileInterval is the M1 fixed cadence for full rebuilds. M2 makes this

@@ -4,7 +4,7 @@
 //
 //	tessera run     [-config path]   run the daemon (default)
 //	tessera migrate [-config path]   apply schema migrations and exit
-//	tessera demo    [-config path] [-full]  seed synthetic observations, reconcile, print entities
+//	tessera demo    [-config path] [-full] [-data dir]  seed an invented network into its own data directory, print entities
 //	tessera fixture -subject <mac|ip|id>    capture a redacted regression fixture
 //	tessera diff    -db <copy> [-json] [-against <binary>]  replay a log and compare (exit 0 same, 1 differ, 2 error)
 //	tessera version                  print version and exit
@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/breed007/Tessera/internal/app"
@@ -47,6 +48,12 @@ func main() {
 		os.Exit(st.code)
 	}
 	fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
+	// The port or the data directory is held, or the directory cannot be
+	// locked: a distinct status, which the systemd unit does not restart on,
+	// since restarting cannot fix either.
+	if errors.Is(err, app.ErrInUse) || errors.Is(err, app.ErrNoLock) {
+		os.Exit(app.ExitInUse)
+	}
 	os.Exit(1)
 }
 
@@ -127,23 +134,46 @@ func cmdRun(args []string) error {
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// A manual cancel layer so the API's "restart to apply settings" can trigger a
-	// clean exit (systemd Restart=always brings the process back with new settings).
+	// A manual cancel layer for the API's "restart to apply settings": it
+	// stops the daemon cleanly, then restartInPlace starts it again.
 	ctx, cancel := context.WithCancel(sigCtx)
 	defer cancel()
+	var restart atomic.Bool
 
 	app.Version, app.Build = version, buildNumber
-	a, err := app.New(ctx, cfg, log)
+	a, err := app.NewDaemon(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
 	defer a.Close()
-	a.SetRestart(cancel)
+	a.SetRestart(func() { restart.Store(true); cancel() })
 
 	if err := a.Run(ctx); err != nil {
 		return err
 	}
+	if restart.Load() && sigCtx.Err() == nil {
+		// Release the database and the data directory lock before the new
+		// image takes them; Run has already closed the listener.
+		_ = a.Close()
+		return restartInPlace(log)
+	}
 	log.Info("tessera stopped cleanly")
+	return nil
+}
+
+// restartInPlace replaces this process with a fresh run of the same binary,
+// with the same arguments and environment, keeping the process id. The
+// service manager sees one long-running service, so restarts made from the
+// UI never count toward its start limit, which is kept for real crash loops.
+// It returns only if the exec fails; Tessera then exits cleanly and the
+// service manager starts it again, as it did before.
+func restartInPlace(log *slog.Logger) error {
+	exe, err := os.Executable()
+	if err == nil {
+		log.Info("restarting in place")
+		err = syscall.Exec(exe, os.Args, os.Environ())
+	}
+	log.Error("restart in place failed; exiting so the service manager starts Tessera again", "err", err)
 	return nil
 }
 

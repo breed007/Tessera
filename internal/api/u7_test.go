@@ -262,6 +262,10 @@ func TestScanRanges(t *testing.T) {
 		if code != 400 || !strings.Contains(body, c.want) {
 			t.Errorf("subnets %v → %d %s, want 400 naming %q", c.subnets, code, body, c.want)
 		}
+		// A refusal is not saved, so it must not read like a kept warning.
+		if strings.Contains(body, "skipped") {
+			t.Errorf("subnets %v refused with warning wording: %s", c.subnets, body)
+		}
 	}
 	// Host bits are masked, not refused.
 	if code, body := put([]string{"192.0.2.7/24"}, true, false, 0); code != 200 {

@@ -10,7 +10,17 @@
 //     quote one, is taken whole up to the closing quote, so a space inside a
 //     value or the userinfo does not end it early;
 //   - outside URLs: the value after a common secret name written as
-//     "token: …", "password=…" or "apikey …" (see secretName).
+//     "token: …", "password=…", "apikey …" or URL-encoded "token%3D…" (see
+//     secretName), and the credential in an "Authorization: Basic …" header.
+//
+// What it leaves alone, so an error stays readable: a host and port that
+// happen to start with a secret's name ("dial tcp token:443"), a small
+// count after one ("sid 5 of 12"), and after "name: " a parenthetical of
+// words with no digits ("password: (none set)"). After "ticket: ",
+// "token: " or "sid: " only, a short lowercase word followed by more words
+// is read as a sentence ("decode ticket: invalid character …"); those names
+// head protocol messages, while a password, community or key is chosen by a
+// person and can be any word, so after those names every value is masked.
 //
 // What it cannot remove: a secret in a URL's path segments or host name, or
 // a bare secret with no name in front of it. Nothing can tell those from an
@@ -43,11 +53,30 @@ var (
 // "name " is masked; the plain-space form only for a value that looks like
 // a secret (see looksSecret), so "the token is invalid" stays readable. A
 // JSON key ("token":"…") counts as "name:". A bearer token is always masked.
-const secretName = `(?:access[_-]?token|api[_-]?key|apikey|api[_-]?token|auth[_-]?token|bearer|client[_-]?secret|passwd|password|pwd|secret|session[_-]?id|sid|ticket|token)`
+//
+// Also named: SNMP communities, private keys, and the cookies and headers
+// the collectors' controllers use (Proxmox PVEAuthCookie and
+// CSRFPreventionToken, UniFi unifises and csrf_token).
+const secretName = `(?:access[_-]?token|api[_-]?key|apikey|api[_-]?token|auth[_-]?token|bearer|client[_-]?secret|community|csrf[_-]?token|csrfpreventiontoken|passphrase|passwd|password|private[_ -]?key|pveauthcookie|pwd|secret|session[_-]?id|sid|ticket|token|unifises)`
+
+// quoted is a quoted value, backslash escapes included, so `"ab\"cd"` is
+// one value and not "ab\" followed by cd.
+const quoted = `"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`
 
 var (
-	namedRe = regexp.MustCompile(`(?i)\b(` + secretName + `)("?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"',;&)]+)`)
-	spaceRe = regexp.MustCompile(`(?i)\b(` + secretName + `)(\s+)("[^"]*"|[^\s"',;&)]+)`)
+	// The separator is ":" or "=", either of them URL-encoded (%3A, %3D).
+	namedRe = regexp.MustCompile(`(?i)\b(` + secretName + `)("?\s*(?:[:=]|%3[ad])\s*)(` + quoted + `|[^\s"',;&)]+)`)
+	spaceRe = regexp.MustCompile(`(?i)\b(` + secretName + `)(\s+)(` + quoted + `|[^\s"',;&)]+)`)
+	// authRe is an Authorization header's scheme and credential.
+	authRe = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization"?\s*[:=]\s*"?(?:basic|bearer|digest|negotiate|pveapitoken)[\s=]+)([^\s"',;]+)`)
+	// portRe is a port: "token:443" in "dial tcp token:443" is a host.
+	portRe = regexp.MustCompile(`^\d{1,5}:?$`)
+	// wordRe is a short lowercase word; proseRe is what follows one in a
+	// sentence. A longer run of letters is more likely a generated value.
+	wordRe  = regexp.MustCompile(`^[a-z]{1,12}$`)
+	proseRe = regexp.MustCompile(`^ [a-z]`)
+	// sentenceNames are the names whose value may be a sentence instead.
+	sentenceNames = map[string]bool{"ticket": true, "token": true, "sid": true}
 )
 
 // Text returns s with credentials removed, as the package comment
@@ -58,7 +87,8 @@ func Text(s string) string {
 		s = quotedURLRe.ReplaceAllStringFunc(s, func(m string) string { return `"` + oneURL(m[1:len(m)-1]) + `"` })
 		s = urlRe.ReplaceAllStringFunc(s, oneURL)
 	}
-	s = namedRe.ReplaceAllString(s, "${1}${2}"+Mask)
+	s = authRe.ReplaceAllString(s, "${1}"+Mask)
+	s = maskNamed(s)
 	return spaceRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := spaceRe.FindStringSubmatch(m)
 		if !strings.EqualFold(sub[1], "bearer") && !looksSecret(sub[3]) {
@@ -68,11 +98,64 @@ func Text(s string) string {
 	})
 }
 
+// maskNamed masks the value in each "name: value" or "name=value", except
+// where the package comment says it leaves one alone.
+func maskNamed(s string) string {
+	idx := namedRe.FindAllStringSubmatchIndex(s, -1)
+	if idx == nil {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range idx {
+		name, sep, val, rest := s[m[2]:m[3]], s[m[4]:m[5]], s[m[6]:m[7]], s[m[7]:]
+		if notSecret(strings.ToLower(name), sep, val, rest) {
+			continue
+		}
+		b.WriteString(s[last:m[6]])
+		b.WriteString(Mask)
+		last = m[7]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// notSecret reports whether a named value is ordinary text, as the package
+// comment describes. Only a plain ":" separator qualifies; "=", "%3D" and a
+// JSON key always mask.
+func notSecret(name, sep, val, rest string) bool {
+	if val == Mask || strings.ContainsAny(sep, `"=%`) {
+		return val == Mask
+	}
+	if sep == ":" {
+		return portRe.MatchString(val) && (rest == "" || rest[0] == ':' || rest[0] == ' ')
+	}
+	if strings.HasPrefix(val, "(") {
+		return wordsInParens(val + rest)
+	}
+	return sentenceNames[name] && wordRe.MatchString(val) && proseRe.MatchString(rest)
+}
+
+// wordsInParens reports whether s starts with a parenthetical of at least
+// two words and no digits, such as "(none set)".
+func wordsInParens(s string) bool {
+	end := strings.IndexByte(s, ')')
+	if end < 0 {
+		return false
+	}
+	inner := s[1:end]
+	return strings.Contains(inner, " ") && !strings.ContainsAny(inner, "0123456789")
+}
+
 // looksSecret reports whether a value after a secret's name, separated by a
 // space only, is a credential rather than an ordinary word: quoted, or
 // holding a digit, or mixing cases, or long.
 func looksSecret(v string) bool {
 	if v == Mask {
+		return false
+	}
+	// A small count, as in "sid 5 of 12", is not a credential.
+	if len(v) <= 3 && strings.Trim(v, "0123456789") == "" {
 		return false
 	}
 	if strings.HasPrefix(v, `"`) || strings.HasPrefix(v, `'`) || len(v) >= 20 {

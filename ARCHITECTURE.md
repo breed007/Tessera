@@ -947,7 +947,7 @@ DOM dependency, so the Node tests cover them without a browser.
 
 ```sh
 go build -tags pcap ./...                   # capture-enabled build
-./tessera demo -full -config <cfg>.yaml     # seed an invented network
+./tessera demo -full                        # seed an invented network into ./tessera-demo
 goreleaser release --snapshot --clean       # packages into dist/
 ```
 

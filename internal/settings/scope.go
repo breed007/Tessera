@@ -41,11 +41,17 @@ func rangeOf(raw string) (netip.Prefix, bool) {
 	return p.Masked(), true
 }
 
-// scanProblem is what the sweep cannot do with a range that parses, or "".
-func scanProblem(p netip.Prefix) string {
+// scanProblem says why the sweep cannot use a range that parses, or returns
+// "" when it can. refused words it for a new range, which is not saved;
+// otherwise it is worded for a saved one, which is kept and skipped.
+func scanProblem(p netip.Prefix, refused bool) string {
 	switch {
+	case !p.Addr().Is4() && refused:
+		return fmt.Sprintf("%s is an IPv6 range, and Tessera sweeps IPv4 only. Enter an IPv4 range instead", p)
 	case !p.Addr().Is4():
 		return fmt.Sprintf("%s is an IPv6 range; Tessera sweeps IPv4 only, so it is skipped. Remove it", p)
+	case p.Bits() < WidestScanBits && refused:
+		return fmt.Sprintf("%s is wider than a /%d, the most Tessera sweeps. Split it into /%d ranges or narrower", p, WidestScanBits, WidestScanBits)
 	case p.Bits() < WidestScanBits:
 		return fmt.Sprintf("%s is wider than a /%d, the most Tessera sweeps, so it is skipped. Split it into /%d ranges or narrower", p, WidestScanBits, WidestScanBits)
 	}
@@ -107,9 +113,9 @@ func CheckScan(next, cur Editable, confirmBroad bool) (Editable, []string, error
 			continue
 		}
 		seen[key] = true
-		if problem := scanProblem(p); problem != "" {
+		if problem := scanProblem(p, false); problem != "" {
 			if !had[key] {
-				return next, nil, fmt.Errorf("%w: %s", ErrInvalid, problem)
+				return next, nil, fmt.Errorf("%w: %s", ErrInvalid, scanProblem(p, true))
 			}
 			warnings = append(warnings, problem+".")
 		} else if !had[key] {

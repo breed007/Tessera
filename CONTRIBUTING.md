@@ -275,7 +275,8 @@ For UI screenshots, use `tessera demo -full`, which seeds an entirely invented
 network:
 
 ```sh
-./tessera demo -full -config configs/tessera.example.yaml
+./tessera demo -full
+./tessera run -config configs/demo.yaml
 ```
 
 ---

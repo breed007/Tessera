@@ -28,6 +28,10 @@ func TestNameFormChangesDoNotEndTheClaim(t *testing.T) {
 		{"short name from another source", []nm{{observation.SourceActiveRDNS, "nas.lan"}}, []nm{{observation.SourceActiveMDNS, "nas"}}, []string{udnA}},
 		{"name another source gave during", []nm{{observation.SourceActiveRDNS, "nas.lan"}, {observation.SourceActiveMDNS, "bench-box"}}, []nm{{observation.SourceActiveRDNS, "bench-box.lan"}}, []string{udnA}},
 		{"a different name", []nm{{observation.SourceActiveRDNS, "bench-tv.lan"}}, []nm{{observation.SourceActiveRDNS, "newcomer-printer.lan"}}, []string{"ip:192.0.2.10"}},
+		// A sibling is another device: the "-N" is ignored only when the
+		// name without it was seen during the claim.
+		{"sibling node", []nm{{observation.SourceActiveRDNS, "node-1.lan"}}, []nm{{observation.SourceActiveRDNS, "node-2.lan"}}, []string{"ip:192.0.2.10"}},
+		{"sibling camera", []nm{{observation.SourceActiveRDNS, "camera-01.lan"}}, []nm{{observation.SourceActiveRDNS, "camera-02.lan"}}, []string{"ip:192.0.2.10"}},
 	} {
 		l := newIDLog(t)
 		t0 := testT0
@@ -51,13 +55,14 @@ func TestNameFormChangesDoNotEndTheClaim(t *testing.T) {
 	}
 }
 
-func TestNameStem(t *testing.T) {
-	for in, want := range map[string]string{
-		"nas": "nas", "nas.lan": "nas", "nas.home.arpa.": "nas", "printer-2": "printer",
-		"printer-12.local": "printer", "bench-tv": "bench-tv", "pixel-8": "pixel", "-2": "-2", "a-": "a-",
+func TestSameName(t *testing.T) {
+	during := map[string]bool{"nas": true, "printer": true, "node-1": true}
+	for name, want := range map[string]bool{
+		"nas.lan": true, "nas.home.arpa.": true, "printer-2": true, "printer-12.local": true,
+		"node-1": true, "node-2": false, "pixel-8": false, "-2": false,
 	} {
-		if got := nameStem(in); got != want {
-			t.Errorf("nameStem(%q) = %q, want %q", in, got, want)
+		if got := sameName(during, name); got != want {
+			t.Errorf("sameName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

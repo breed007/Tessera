@@ -12,8 +12,34 @@ import (
 // All values are synthetic: RFC 5737 and ULA addresses, the RFC 7042
 // documentation MAC range, invented names.
 func TestRedactLeakSweep(t *testing.T) {
+	f := leakSweepFixture()
+	NewRedactor().Redact(f)
+	blob := strings.ToLower(string(mustJSON(t, f)))
+
+	for _, bad := range leakSweepOriginals {
+		if strings.Contains(blob, bad) {
+			t.Errorf("redacted fixture still contains %q", bad)
+		}
+	}
+	checkLeakSweepSignal(t, f)
+}
+
+// leakSweepOriginals is every original identifier in leakSweepFixture, or a
+// fragment of one, lower-cased. None may appear in anything redacted from it.
+var leakSweepOriginals = []string{
+	"fd12:3456", "203.0.113.44", "203.000.113.009", "203.0.113.9",
+	"198.51.100.7", "198.051.100.007",
+	"00:53:01", "5e00.5311", "5311", "00005e005312", "5312", "53-13", "53:13",
+	"élodie", "zoë", "vault", "smithfamily",
+	"alder", "birch", "cedar", "dogwood", "elm.example",
+	"fe80", "5eff:fe00", "eth-kids",
+	"123456", "12:34:56", "203.0.113.77", "istanbul",
+	"198.51.100.5", "198.51.100.66", "203.0.113.88", "wlan-",
+}
+
+func leakSweepFixture() *Fixture {
 	const subjMAC = "00:00:5e:00:53:01"
-	f := &Fixture{
+	return &Fixture{
 		Name:        "leak-sweep",
 		Description: "Captured from a live install: printer · Linux · zoë 198.51.100.7, link fe80::1: down",
 		Note:        "élodie-pc sits next to it",
@@ -93,24 +119,12 @@ func TestRedactLeakSweep(t *testing.T) {
 				Value: "udp/161|sysObjectID 1.3.6.1.4.1.8072.3.2.10", Confidence: 75},
 		},
 	}
-	NewRedactor().Redact(f)
-	blob := strings.ToLower(string(mustJSON(t, f)))
+}
 
-	for _, bad := range []string{
-		"fd12:3456", "203.0.113.44", "203.000.113.009", "203.0.113.9",
-		"198.51.100.7", "198.051.100.007",
-		"00:53:01", "5e00.5311", "5311", "00005e005312", "5312", "53-13", "53:13",
-		"élodie", "zoë", "vault", "smithfamily",
-		"alder", "birch", "cedar", "dogwood", "elm.example",
-		"fe80", "5eff:fe00", "eth-kids",
-		"123456", "12:34:56", "203.0.113.77", "istanbul",
-		"198.51.100.5", "198.51.100.66", "203.0.113.88", "wlan-",
-	} {
-		if strings.Contains(blob, bad) {
-			t.Errorf("redacted fixture still contains %q", bad)
-		}
-	}
-
+// checkLeakSweepSignal asserts that redacting leakSweepFixture kept what
+// identification reasons about: vocabulary words, versions, OIDs and OUIs.
+func checkLeakSweepSignal(t *testing.T, f *Fixture) {
+	t.Helper()
 	byValue := map[string]string{}
 	for _, o := range f.Observations {
 		if o.Attribute == "service_banner" {

@@ -1391,6 +1391,27 @@ function settleConflict(c) {
   return `<div class="actions settle">${keep(f.value_a, f.source_a)}${keep(f.value_b, f.source_b)}</div>`;
 }
 
+// ledgerCorrections lists what a value set by hand overrode, when Tessera
+// still concludes otherwise, with "Report this" downloads (2.0 E7). The
+// fixture and issue text are built and redacted by this server and only
+// downloaded; nothing is sent anywhere. The full corrections screen is U6.
+const CORRECTION_LABELS = { device_class: "Kind", os_guess: "Operating system", model: "Model", hostname: "Hostname" };
+async function ledgerCorrections(stableId) {
+  let c;
+  try { c = await getJSON("/api/v1/corrections?id=" + encodeURIComponent(stableId)); } catch { return ""; }
+  const host = (c.hosts || [])[0];
+  if (!host || host.stable_id !== stableId || !(host.overrides || []).length) return "";
+  const q = "/api/v1/corrections/report?id=" + encodeURIComponent(stableId);
+  const items = host.overrides.map((o) => {
+    const how = LEDGER.sourcePhrase(o.source) + ((o.rules || []).length ? ", rules " + o.rules.join(", ") : "");
+    return `<li>${esc(CORRECTION_LABELS[o.attribute] || o.attribute)}: Tessera concludes “${esc(o.value)}” from ${esc(how)}; you set “${esc(o.manual)}”.</li>`;
+  }).join("");
+  return `<h3>Corrections</h3><ul class="record">${items}</ul>` +
+    `<div class="actions"><a class="button" href="${q}&amp;download=fixture" download>Report this: fixture</a>` +
+    `<a class="button" href="${q}&amp;download=issue" download>Issue text</a></div>` +
+    `<p class="note">Both files are redacted by this server, and nothing is sent anywhere. Read them before you post them.</p>`;
+}
+
 // ledgerMore is the rest of the full ledger: availability, findings, the raw
 // record, merge and split, the icon, and forgetting the device.
 async function ledgerMore(d) {
@@ -1418,6 +1439,7 @@ async function ledgerMore(d) {
   const obsRows = (d.observations || []).map((o) =>
     `<tr><td><time datetime="${esc(o.observed_at)}">${esc(fmtTime(o.observed_at))}</time></td><td>${esc(LEDGER.sourceLabel(o.source))}</td><td>${esc(o.attribute)}</td><td>${esc(o.value)}</td><td class="num">${o.confidence}</td>` +
     (canEdit ? `<td>${xbtn(`data-kind="observation" data-id="${o.id}"`, "this observation")}</td>` : "") + `</tr>`).join("");
+  html += await ledgerCorrections(h.stable_id);
   html += `<h3>More</h3>` +
     `<details class="more"><summary>Everything Tessera recorded (${(d.observations || []).length})</summary>` +
     `<h4>Hardware addresses</h4>` + list((d.interfaces || []).map((i) => `<li>${esc(i.mac)}${i.is_randomized ? ", randomized" : ""}${i.oui_vendor ? ", " + esc(i.oui_vendor) : ""}${xbtn(`data-kind="interface" data-mac="${esc(i.mac)}"`, i.mac)}</li>`)) +

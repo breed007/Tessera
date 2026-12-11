@@ -475,7 +475,7 @@ func (s *Store) ReplaceEntities(ctx context.Context, snap entity.Snapshot) error
 	defer tx.Rollback() //nolint:errcheck // no-op after a successful Commit
 
 	// Order matters for FK constraints on delete; children first.
-	for _, t := range []string{"conflicts", "services", "topology", "addresses", "interfaces", "hosts", "subnets"} {
+	for _, t := range []string{"displaced_verdicts", "conflicts", "services", "topology", "addresses", "interfaces", "hosts", "subnets"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 			return fmt.Errorf("sqlite: clear %s: %w", t, err)
 		}
@@ -545,6 +545,9 @@ func (s *Store) ReplaceEntities(ctx context.Context, snap entity.Snapshot) error
 			return fmt.Errorf("sqlite: insert conflict: %w", err)
 		}
 	}
+	if err := insertDisplaced(ctx, tx, snap.Displaced); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -572,6 +575,9 @@ func (s *Store) LoadEntities(ctx context.Context) (entity.Snapshot, error) {
 		return snap, err
 	}
 	if snap.Conflicts, err = s.loadConflicts(ctx); err != nil {
+		return snap, err
+	}
+	if snap.Displaced, err = s.loadDisplaced(ctx); err != nil {
 		return snap, err
 	}
 	return snap, nil

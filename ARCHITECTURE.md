@@ -564,6 +564,31 @@ offset, so it cannot lengthen a grace or a hold. The entity layer itself is
 unchanged: address aging stays a pure function of the log, so a replay never
 depends on collector health.
 
+### 4.6 Corrections
+
+When an operator sets a device class, OS, model or hostname by hand, the manual
+value wins (§3.2) and the verdict it displaced is kept (2.0 E7). The rebuild
+works out what the host would show without the manual candidates, the same way
+it works out the shown value: source precedence, the model specificity guard,
+and for the class and OS the inference layer when no collector answered. The
+result is stored in `displaced_verdicts` with its source, confidence and, for
+an inferred verdict, the rules. It is part of the entity layer, so it is
+rewritten from the log on every rebuild and survives one without being stored
+anywhere else. It is recomputed with the running build's rules, so a rule fixed
+since the override stops counting against itself. A row exists only while the
+two disagree (case-insensitively for the free-text fields); an operator who
+filled a gap has corrected nothing. A display name is not tracked: it labels a
+device and says nothing about how it was identified.
+
+`GET /api/v1/corrections` lists the hosts and ranks rules by how often they
+are overridden; a collector's own verdict is ranked under its source with no
+rule. `GET /api/v1/corrections/report?id=…` builds a report for one host
+(`internal/fixture/report.go`): its observations without the manual ones, as
+a fixture whose expect block holds the operator's values, and issue text built
+only from values the fixture's redactor has already rewritten. Both are
+returned to the caller; nothing is sent anywhere. Hidden devices are never
+shown to a viewer on either endpoint.
+
 ---
 
 ## 5. Configuration and defaults

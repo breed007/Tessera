@@ -256,9 +256,10 @@ func (c *Collector) serverRecords(ctx context.Context) ([]record, error) {
 	}
 }
 
-// get fetches u. The client's error quotes the URL, and a Technitium token
-// travels in it, so every error is returned with the URL's credentials
-// removed (2.0 U6). header, when set, is sent as extra request headers.
+// get fetches u. The client's error quotes the URL, so every error is
+// returned with the URL's credentials removed (2.0 U6); no secret is put in
+// a URL in the first place. header, when set, is sent as extra request
+// headers.
 func (c *Collector) get(ctx context.Context, u string, basicAuth bool, header ...[2]string) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -267,6 +268,26 @@ func (c *Collector) get(ctx context.Context, u string, basicAuth bool, header ..
 	if basicAuth && (c.cfg.ServerUser != "" || c.cfg.ServerToken != "") {
 		req.SetBasicAuth(c.cfg.ServerUser, c.cfg.ServerToken)
 	}
+	for _, h := range header {
+		req.Header.Set(h[0], h[1])
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, 0, redact.Error(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return body, resp.StatusCode, nil
+}
+
+// postForm posts form to u with the extra headers, with the same error
+// redaction as get. Technitium reads its token from here.
+func (c *Collector) postForm(ctx context.Context, u string, form url.Values, header ...[2]string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, 0, redact.Error(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for _, h := range header {
 		req.Header.Set(h[0], h[1])
 	}
@@ -389,12 +410,19 @@ func parsePiholeHosts(body []byte) ([]record, error) {
 	return recs, nil
 }
 
-// Technitium: list zones (GET /api/zones/list?token=…) then pull each zone's
-// records (GET /api/zones/records/get?…&listZone=true), keeping A/AAAA answers.
+// Technitium: list zones (/api/zones/list) then pull each zone's records
+// (/api/zones/records/get with listZone=true), keeping A/AAAA answers.
+//
+// The token never goes in the URL. Its API documentation (APIDOCS.md, "API
+// Authentication") says every call takes GET or POST, that version 15.0 and
+// later read the token from an "Authorization: Bearer" header, and that the
+// token form parameter is still accepted for backward compatibility. Each
+// call is therefore a POST carrying the token in both the header and the
+// form body, which servers before and after 15.0 read.
 func (c *Collector) technitiumRecords(ctx context.Context) ([]record, error) {
 	base := strings.TrimRight(c.cfg.ServerURL, "/")
-	tok := url.QueryEscape(c.cfg.ServerToken)
-	body, code, err := c.get(ctx, base+"/api/zones/list?token="+tok, false)
+	bearer := [2]string{"Authorization", "Bearer " + c.cfg.ServerToken}
+	body, code, err := c.postForm(ctx, base+"/api/zones/list", url.Values{"token": {c.cfg.ServerToken}}, bearer)
 	if err != nil {
 		return nil, err
 	}
@@ -410,9 +438,8 @@ func (c *Collector) technitiumRecords(ctx context.Context) ([]record, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		u := fmt.Sprintf("%s/api/zones/records/get?token=%s&domain=%s&zone=%s&listZone=true",
-			base, tok, url.QueryEscape(z), url.QueryEscape(z))
-		rb, rc, rerr := c.get(ctx, u, false)
+		form := url.Values{"token": {c.cfg.ServerToken}, "domain": {z}, "zone": {z}, "listZone": {"true"}}
+		rb, rc, rerr := c.postForm(ctx, base+"/api/zones/records/get", form, bearer)
 		if rerr != nil || rc != http.StatusOK {
 			continue // skip a zone we can't read rather than fail the whole poll
 		}

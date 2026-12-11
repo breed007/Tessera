@@ -177,14 +177,35 @@ snapshot.
 ### 3.5 Identity without a MAC
 
 A MAC is the primary identity, and an address with a current owner MAC folds
-into that MAC's host. What was recorded against the address before that MAC
-first held it (a name, an OS, open ports, an operator's note) describes the
-previous holder and is left out, so the next device at an address never
-inherits the last one's facts. One pass can record a fact seconds before the
-binding that goes with it, so facts up to ten minutes before the first binding
-count, unless another MAC was bound to the address inside those ten minutes.
-An address no other MAC held keeps everything: a device first seen by address
-keeps its history when it gains a MAC. An address with no owner (anything behind a router that
+into that MAC's host.
+
+**Facts follow their holder (2.0 B2).** A fact recorded against an address (a
+name, an OS, open ports, an operator's note) belongs to whichever device held
+the address when it was recorded, and the reconciler leaves it off every
+other. For the device keyed to an address now, these times belong to someone
+else:
+
+- each run of another MAC's bindings to the address, from ten minutes before
+  its first binding to ten minutes after its last (one pass records a name
+  seconds before or after the binding that goes with it);
+- each episode of an identifier seen there that is not the current device's
+  (for a MAC owner: any identifier not anchored to that MAC), widened the
+  same way;
+- if another device held the address first, everything before the owner's
+  first binding less ten minutes, or before the binding itself when the other
+  device was seen inside those ten minutes.
+
+So the next device at an address never inherits the last one's facts, and a
+device that returns to its old lease does not take what was recorded while
+another device held it, but keeps what was recorded during its own earlier
+tenure. An address no other device held keeps everything: a device first seen
+by address keeps its history when it gains a MAC. The spans are stored with
+the address (not served), and a host's evidence in the device ledger leaves
+out the same rows. A fact recorded in a gap, after one holder's last binding
+plus ten minutes and before the next one's first less ten, cannot be told
+apart and counts for the device keyed to the address now.
+
+An address with no owner (anything behind a router that
 no controller reports) used to become a provisional `ip:` host, and a new device
 whenever it moved. Since 2.0 (E4) it is keyed on an identifier the device
 publishes itself, carried in the log as a `device_id` observation whose value is
@@ -242,9 +263,10 @@ the fold, from the log alone:
   identifier was seen there in a later pass; or a confident source now names
   the address with a name no source gave it during the claim; or the address
   has answered for a week without presenting the identifier. Names are
-  compared by their first label without a trailing `-N`, so `nas`, `nas.lan`
-  and an FQDN are one name, and so are `printer` and its mDNS conflict rename
-  `printer-2`. A real change of name (a DHCP client that renames itself) still
+  compared by their first label, so `nas`, `nas.lan` and an FQDN are one
+  name. A trailing `-N` is ignored only when the name without it was seen
+  during the claim, so `printer` and its mDNS conflict rename `printer-2` are
+  one name, while `node-1` and `node-2` are siblings and two. A real change of name (a DHCP client that renames itself) still
   ends the claim, because nothing in the log tells it from a new device that
   publishes no identifier. The address then becomes
   whatever now answers on it, an `ip:` host if that device publishes nothing.

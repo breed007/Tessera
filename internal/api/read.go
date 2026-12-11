@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -629,9 +630,11 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 			subjects = append(subjects, i.MAC)
 		}
 	}
+	foreign := map[string][]entity.Span{}
 	for _, a := range snap.Addresses {
 		if a.HostID != nil && *a.HostID == host.ID {
 			subjects = append(subjects, a.IP)
+			foreign[a.IP] = a.Foreign
 		}
 	}
 	subjects = dedupe(subjects)
@@ -639,6 +642,11 @@ func (s *Server) hostObservations(ctx context.Context, snap entity.Snapshot, hos
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	// What was recorded against an address while another device held it is
+	// that device's, and the reconciler left it out of this host (2.0 B2).
+	obs = slices.DeleteFunc(obs, func(o observation.Observation) bool {
+		return entity.InSpans(foreign[o.Subject], o.ObservedAt)
+	})
 	// The identifiers the reconciler resolves to this host now, not every
 	// identifier ever seen on its addresses: an address that changed hands
 	// carries the previous device's identifiers, and a shared identifier

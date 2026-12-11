@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,8 +47,8 @@ type engine struct {
 	precedence map[string]string
 
 	// first-pass identity resolution
-	ownerCand map[string]*resolver // ip -> candidate ip_binding observations (value = mac)
-	tenure    map[string]time.Time // ip -> start of the owner's tenure (beforeTenure), cached
+	ownerCand map[string]*resolver     // ip -> candidate ip_binding observations (value = mac)
+	tenure    map[string][]entity.Span // ip -> when another device held it (foreignSpans), cached
 	// Controller-declared honeypots (2.0 E3). decoyPolls holds, per address,
 	// the times of the polls that declared it; declared holds the addresses
 	// with a controller-origin exclusion in effect now. Only an address in
@@ -117,7 +118,7 @@ func newEngine(now time.Time, p Params) *engine {
 		merges:     map[string]string{},
 		precedence: map[string]string{},
 		ownerCand:  map[string]*resolver{},
-		tenure:     map[string]time.Time{},
+		tenure:     map[string][]entity.Span{},
 		decoyPolls: map[string]map[int64]bool{},
 		declared:   map[string]bool{},
 		ids:        newIdentities(),
@@ -185,51 +186,98 @@ func (e *engine) currentOwner(ip string) (string, bool) {
 	return w.obs.Subject, true
 }
 
-// beforeTenure reports whether obs, recorded against ip, predates the current
-// owner's hold on the address, so it describes an earlier holder (2.0 B2).
-// The owner's tenure starts at its first binding to ip, widened by coWindow
-// because one pass can record a name seconds before the binding that goes
-// with it. The widening is refused when another MAC was bound to ip inside the
-// window: then the earlier fact may be that device's. An address no other MAC
-// held before its owner has no earlier holder, so everything on it counts;
-// that is how a host first seen by address keeps its history when it gains a
-// MAC.
+// beforeTenure reports whether obs, recorded against ip, belongs to another
+// holder of the address than the device it is keyed to now (2.0 B2), so the
+// fact (a name, an OS, a port, an operator's note) stays off that device.
+// Without this a hidden device's name lands on the next device at its
+// address, or on the previous holder when it comes back, where viewers see
+// it. See foreignSpans for what counts as another holder.
 func (e *engine) beforeTenure(ip string, obs observation.Observation) bool {
-	owner, ok := e.currentOwner(ip)
-	if !ok {
-		return false
-	}
-	start, ok := e.tenure[ip]
-	if !ok {
-		start = e.tenureStart(ip, owner)
-		e.tenure[ip] = start
-	}
-	return !start.IsZero() && obs.ObservedAt.Before(start)
+	return entity.InSpans(e.foreignSpans(ip), obs.ObservedAt)
 }
 
-// tenureStart is the cutoff beforeTenure applies on ip, or zero when no other
-// MAC held the address before owner.
-func (e *engine) tenureStart(ip, owner string) time.Time {
-	var first time.Time
-	for _, c := range e.ownerCand[ip].cands {
-		if c.obs.Subject == owner && (first.IsZero() || c.obs.ObservedAt.Before(first)) {
-			first = c.obs.ObservedAt
+// foreignSpans returns, cached, the times at which ip was held by a device
+// other than the one it is keyed to now:
+//
+//   - each run of bindings by another MAC (consecutive in time, with no
+//     binding by the owner between them), widened by coWindow on both sides,
+//     because one pass records a name seconds before or after the binding
+//     that goes with it;
+//   - each episode of an identifier on ip that is not the current device's
+//     (another group, not anchored to the owner, and no longer claiming the
+//     address), widened the same way;
+//   - before the owner's first binding, when another holder came before it:
+//     up to coWindow before that binding, or up to the binding itself when
+//     the earlier holder was seen inside that window.
+//
+// An address no other device held keeps everything: a device first seen by
+// address keeps its history when it gains a MAC, and a device that returns to
+// its old address keeps what was recorded during its own earlier tenure.
+func (e *engine) foreignSpans(ip string) []entity.Span {
+	if s, ok := e.tenure[ip]; ok {
+		return s
+	}
+	owner, owned := e.currentOwner(ip)
+	var spans []entity.Span
+	var first time.Time // the owner's first binding
+	if owned {
+		cands := slices.Clone(e.ownerCand[ip].cands)
+		sort.SliceStable(cands, func(a, b int) bool { return cands[a].obs.ObservedAt.Before(cands[b].obs.ObservedAt) })
+		inRun := false
+		for _, c := range cands {
+			t := c.obs.ObservedAt
+			if c.obs.Subject == owner {
+				if first.IsZero() {
+					first = t
+				}
+				inRun = false
+				continue
+			}
+			if !inRun {
+				spans = append(spans, entity.Span{From: t.Add(-coWindow), To: t.Add(coWindow)})
+				inRun = true
+			} else {
+				spans[len(spans)-1].To = t.Add(coWindow)
+			}
 		}
 	}
-	var prev time.Time // the latest binding by another MAC before owner's first
-	for _, c := range e.ownerCand[ip].cands {
-		if t := c.obs.ObservedAt; c.obs.Subject != owner && !t.After(first) && t.After(prev) {
-			prev = t
+	// With a MAC owner, an identifier is the owner's only when its group is
+	// anchored to that MAC; one still claiming the address is a device the
+	// MAC took it from. With none, the identifiers keying it now are its own.
+	current := e.ids.ipGroup[ip]
+	mine := func(g *idGroup, id string) bool {
+		if owned {
+			return g.anchor == owner
+		}
+		return g == current || containsString(e.ids.ipLatest[ip], id)
+	}
+	for _, id := range sortedKeys(e.ids.episodes) {
+		eps, ok := e.ids.episodes[id][ip]
+		g := e.ids.groupOf(id)
+		if !ok || g == nil || mine(g, id) {
+			continue
+		}
+		for _, ep := range eps {
+			spans = append(spans, entity.Span{From: ep.first.Add(-coWindow), To: ep.last.Add(coWindow)})
 		}
 	}
-	switch {
-	case prev.IsZero():
-		return time.Time{}
-	case prev.After(first.Add(-coWindow)):
-		return first
-	default:
-		return first.Add(-coWindow)
+	if owned {
+		var prev time.Time // the latest sign of another holder before the owner's first binding
+		for _, sp := range spans {
+			if end := sp.To.Add(-coWindow); !end.After(first) && end.After(prev) {
+				prev = end
+			}
+		}
+		switch {
+		case prev.IsZero():
+		case prev.After(first.Add(-coWindow)):
+			spans = append(spans, entity.Span{To: first})
+		default:
+			spans = append(spans, entity.Span{To: first.Add(-coWindow)})
+		}
 	}
+	e.tenure[ip] = spans
+	return spans
 }
 
 // hostKeyFor maps an observation's subject to its canonical host identity (§3.3):
@@ -894,6 +942,7 @@ func (e *engine) snapshot() (entity.Snapshot, []conflictRec) {
 			State:     e.ageState(a),
 			FirstSeen: a.firstSeen,
 			LastSeen:  a.lastSeen,
+			Foreign:   e.foreignSpans(ip),
 		}
 		if w, ok := a.dhcp.winner(); ok {
 			addr.DHCP = w.obs.Value

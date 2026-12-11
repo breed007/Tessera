@@ -61,6 +61,22 @@ func TestOperatorModelSettlesTheClaim(t *testing.T) {
 	}
 }
 
+// A clear of two fields, only one of them the operator's, says which one went
+// back to the sources (2.0 B2).
+func TestClearReportsWhichFieldsWereHandedBack(t *testing.T) {
+	r := newClearRig(t)
+	const mac, ip = "00:00:5e:00:53:72", "192.0.2.72"
+	r.rec(0, observation.SourcePassiveARP, observation.SubjectMAC, mac, observation.AttrIPBinding, ip, 95)
+	r.rec(0, observation.SourceUniFi, observation.SubjectMAC, mac, observation.AttrDeviceClass, "camera", 90)
+	r.refresh()
+	r.annotate(map[string]any{"stable_id": "mac:" + mac, "model": "Bench Doorbell"})
+	reply := r.annotate(map[string]any{"stable_id": "mac:" + mac, "clear": []string{"device_class", "model"}})
+	back, _ := reply["handed_back"].([]any)
+	if len(back) != 1 || back[0] != "model" {
+		t.Errorf("handed_back = %v, want only model", reply["handed_back"])
+	}
+}
+
 // An identifier left on an address by a device since forgotten resolves to no
 // host, but only one presented by more than one live host is shared. Treated as
 // shared, the forgotten device's annotations would be pulled into the next

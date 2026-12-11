@@ -170,6 +170,19 @@ test("a clear that found nothing of the operator's does not claim to hand anythi
   assert.match(L.clearResult(only, { cleared: 1, cleared_shared: true }, "x"), /^Handed back to the sources\. It was set on an identifier other devices share/);
 });
 
+test("a clear of two fields reports each one as it is", () => {
+  const two = { clear: ["device_class", "model"] };
+  assert.equal(L.clearResult(two, { cleared: 1, handed_back: ["model"] }, "Correction saved"),
+    "Handed back to the sources: the model. Nothing to hand back for the kind: you had not set it");
+  assert.equal(L.clearResult(two, { cleared: 2, handed_back: ["device_class", "model"] }, "Correction saved"),
+    "Handed back to the sources");
+  assert.equal(L.clearResult(two, { cleared: 0, handed_back: [] }, "Correction saved"),
+    "Nothing to hand back for the kind and the model: you had not set them, so the sources' answer stays");
+  const mixed = { display_name: "Bench", clear: ["device_class", "model"] };
+  assert.equal(L.clearResult(mixed, { cleared: 1, handed_back: ["device_class"] }, "Correction saved"),
+    "Correction saved. Nothing to hand back for the model: you had not set it");
+});
+
 test("a held value with no source on record never reads as undefined", () => {
   const line = L.whyLine({ kind: "model", value: "Desk Hub 4", by: "", sources: [] }, {});
   assert.doesNotMatch(line, /undefined/);

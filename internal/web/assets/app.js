@@ -1391,21 +1391,16 @@ function settleConflict(c) {
 // still concludes otherwise, with "Report this" downloads (2.0 E7). The
 // fixture and issue text are built and redacted by this server and only
 // downloaded; nothing is sent anywhere. The full corrections screen is U6.
-const CORRECTION_LABELS = { device_class: "Kind", os_guess: "Operating system", model: "Model", hostname: "Hostname" };
+// The words are the corrections screen's (sees.js), so both read alike.
 async function ledgerCorrections(stableId) {
   let c;
   try { c = await getJSON("/api/v1/corrections?id=" + encodeURIComponent(stableId)); } catch { return ""; }
   const host = (c.hosts || [])[0];
   if (!host || host.stable_id !== stableId || !(host.overrides || []).length) return "";
-  const q = "/api/v1/corrections/report?id=" + encodeURIComponent(stableId);
-  const items = host.overrides.map((o) => {
-    const how = LEDGER.sourcePhrase(o.source) + ((o.rules || []).length ? ", rules " + o.rules.join(", ") : "");
-    return `<li>${esc(CORRECTION_LABELS[o.attribute] || o.attribute)}: Tessera concludes “${esc(o.value)}” from ${esc(how)}; you set “${esc(o.manual)}”.</li>`;
-  }).join("");
+  const items = host.overrides.map((o) => `<li>${esc(window.TesseraSees.overrideText(o))}</li>`).join("");
   return `<h3>Corrections</h3><ul class="record">${items}</ul>` +
-    `<div class="actions"><a class="button" href="${q}&amp;download=fixture" download>Report this: fixture</a>` +
-    `<a class="button" href="${q}&amp;download=issue" download>Issue text</a></div>` +
-    `<p class="note">Both files are redacted by this server, and nothing is sent anywhere. Read them before you post them.</p>`;
+    window.TesseraSees.reportLinksHTML(stableId, host.display_name || stableId) +
+    `<p class="note">${esc(window.TesseraSees.REPORT_NOTE)} <a href="#corrections">See every correction</a></p>`;
 }
 
 // ledgerMore is the rest of the full ledger: availability, findings, the raw
@@ -2976,8 +2971,47 @@ async function openAccepted() {
   };
 }
 
+// ── how Tessera sees: sources, coverage and corrections (U6) ────────────────
+const SEES = window.TesseraSees;
+
+// seesLoad fills one of the three screens: it marks the body busy, fetches,
+// and on failure says what happened and offers to try again.
+async function seesLoad(bodyId, what, fetcher, render) {
+  const body = $(bodyId);
+  body.setAttribute("aria-busy", "true");
+  let data;
+  try { data = await fetcher(); } catch (e) {
+    body.removeAttribute("aria-busy");
+    body.innerHTML = `<div class="ko-empty"><p>Couldn't load ${esc(what)}: ${esc(e.message)}. Try again in a moment.</p>` +
+      `<button type="button" class="button" data-sees-retry>Try again</button></div>`;
+    body.querySelector("[data-sees-retry]").onclick = () => seesLoad(bodyId, what, fetcher, render);
+    return;
+  }
+  body.innerHTML = render(data);
+  body.removeAttribute("aria-busy");
+}
+
+function openSources() {
+  return seesLoad("src-body", "the sources",
+    () => Promise.all([getJSON("/api/v1/coverage"), getJSON("/api/v1/status").catch(() => [])]),
+    ([cov, st]) => SEES.sourcesHTML(cov, st, { isAdmin: !!(me && me.is_admin) }));
+}
+
+function openCoverage() {
+  return seesLoad("cov-body", "coverage", () => getJSON("/api/v1/coverage"), (cov) => SEES.coverageHTML(cov));
+}
+
+function openCorrections() {
+  const body = $("cor-body");
+  body.onclick = (ev) => {
+    const dev = ev.target.closest(".ko-dev");
+    if (dev) openHost(dev.dataset.open);
+  };
+  return seesLoad("cor-body", "the corrections", () => getJSON("/api/v1/corrections"), (c) => SEES.correctionsHTML(c));
+}
+
 // ── full-page views (router) ─────────────────────────────────────────────────
-const VIEWS = ["network", "changes", "exclusions", "accepted", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
+const VIEWS = ["network", "changes", "exclusions", "accepted", "sources", "coverage", "corrections", "devices", "activity", "topology", "ports", "observations", "security", "system", "settings", "design"];
 // 1.x bookmarks: the dashboard's content is now All devices.
 const VIEW_ALIASES = { dashboard: "devices" };
 let currentView = "";
@@ -3011,6 +3045,9 @@ function showView(name, params) {
   else if (name === "changes") openChanges(params);
   else if (name === "exclusions") openExclusions(params);
   else if (name === "accepted") openAccepted();
+  else if (name === "sources") openSources();
+  else if (name === "coverage") openCoverage();
+  else if (name === "corrections") openCorrections();
   else if (name === "topology") renderTopology();
   else if (name === "settings") openSettings().then(() => {
     const sec = params.get("section") && document.getElementById("settings-" + params.get("section"));

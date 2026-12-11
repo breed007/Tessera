@@ -66,6 +66,9 @@
     <section aria-labelledby="rail-sees-h">
       <h2 id="rail-sees-h">How Tessera sees</h2>
       <ul>
+        <li><a class="rail-link" href="#sources" data-view="sources">Sources</a></li>
+        <li><a class="rail-link" href="#coverage" data-view="coverage">Coverage</a></li>
+        <li><a class="rail-link" href="#corrections" data-view="corrections">Corrections</a></li>
         <li><a class="rail-link" href="#observations" data-view="observations">Observations <small id="rc-observations"></small></a></li>
         <li><a class="rail-link" href="#activity" data-view="activity">Activity</a></li>
         <li class="admin-only hidden"><a class="rail-link" href="#system" data-view="system">System</a></li>
@@ -127,6 +130,33 @@
           <p id="acc-intro">An accepted finding is one you have said is intentional. It stops counting against the device and stops alerting, and stays listed here with your reason until you withdraw it or it ends. Accepting a finding does not change what Tessera probes; to stop probing a device, add an exclusion.</p>
         </div>
         <div id="acc-body"></div>
+      </section>
+    </div>
+    <div id="view-sources" class="view hidden">
+      <section class="keepout sees" aria-labelledby="src-title">
+        <div class="floor-head">
+          <h1 id="src-title" tabindex="-1">Sources</h1>
+          <p>Where Tessera's information comes from, whether each source is being read, and what to do when one is not.</p>
+        </div>
+        <div id="src-body"></div>
+      </section>
+    </div>
+    <div id="view-coverage" class="view hidden">
+      <section class="keepout sees" aria-labelledby="cov-title">
+        <div class="floor-head">
+          <h1 id="cov-title" tabindex="-1">Coverage</h1>
+          <p>What this install cannot see, which of Tessera's detection rules fired on this network, and which never have.</p>
+        </div>
+        <div id="cov-body"></div>
+      </section>
+    </div>
+    <div id="view-corrections" class="view hidden">
+      <section class="keepout sees" aria-labelledby="cor-title">
+        <div class="floor-head">
+          <h1 id="cor-title" tabindex="-1">Corrections</h1>
+          <p>Devices where you set a value by hand and Tessera, left to itself, would conclude something else, and the rules that are overridden most. They show where Tessera gets your network wrong.</p>
+        </div>
+        <div id="cor-body"></div>
       </section>
     </div>
     <div id="view-devices" class="view hidden"><h1 class="sr-only">Devices</h1>
@@ -255,6 +285,7 @@
   <script src="ledger.js"></script>
   <script src="changes.js"></script>
   <script src="keepout.js"></script>
+  <script src="sees.js"></script>
   <script src="focus.js"></script>
   <script src="app.js"></script>
 </body>

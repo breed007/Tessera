@@ -187,9 +187,16 @@ func (s *Store) ListAPITokens(ctx context.Context) ([]account.APIToken, error) {
 	return out, rows.Err()
 }
 
+// DeleteAPIToken removes a token; account.ErrTokenNotFound if there was none.
 func (s *Store) DeleteAPIToken(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id=?`, id)
-	return err
+	res, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return account.ErrTokenNotFound
+	}
+	return nil
 }
 
 func (s *Store) LookupAPIToken(ctx context.Context, hash string) (account.APIToken, bool, error) {

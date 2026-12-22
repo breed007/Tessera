@@ -251,7 +251,7 @@
       "delete": {
         "tags": ["admin"], "summary": "Revoke an API token. Anything using it stops working at once. Admin only.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
-        "responses": { "200": { "description": "Revoked" }, "403": { "description": "Not an admin" } }
+        "responses": { "200": { "description": "Revoked" }, "403": { "description": "Not an admin" }, "404": { "description": "Unknown token" } }
       }
     },
     "/setup/networks": {

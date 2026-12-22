@@ -85,6 +85,12 @@ func (s *Server) publicPath(path string) bool {
 // allow_insecure is set, the API is fully open (a deliberate escape hatch).
 func (s *Server) authGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// API answers (inventory, settings, the backup file) are never kept
+		// by the browser or a proxy cache, where the next user of a shared
+		// machine could read them after sign-out.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		if s.allowInsecure || s.publicPath(r.URL.Path) {
 			// Even when open, attach an admin principal so write handlers work.
 			if s.allowInsecure {

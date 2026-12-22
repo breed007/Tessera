@@ -109,6 +109,8 @@ var (
 	ErrLastAdmin          = errors.New("cannot remove the last admin")
 	ErrUserExists         = errors.New("username already exists")
 	ErrNoSession          = errors.New("not a user session")
+	ErrUserNotFound       = errors.New("user not found")
+	ErrTokenNotFound      = errors.New("API token not found")
 )
 
 // Manager is the account service.
@@ -264,7 +266,7 @@ func (m *Manager) ListUsers(ctx context.Context) ([]User, error) { return m.stor
 func (m *Manager) UpdateUser(ctx context.Context, actor string, id int64, username string, role Role, newPassword string) error {
 	u, ok, err := m.store.UserByID(ctx, id)
 	if err != nil || !ok {
-		return errors.New("user not found")
+		return ErrUserNotFound
 	}
 	if u.Role == RoleAdmin && role != RoleAdmin {
 		if err := m.guardLastAdmin(ctx); err != nil {
@@ -298,7 +300,7 @@ func (m *Manager) UpdateUser(ctx context.Context, actor string, id int64, userna
 func (m *Manager) DeleteUser(ctx context.Context, actor string, id int64) error {
 	u, ok, err := m.store.UserByID(ctx, id)
 	if err != nil || !ok {
-		return errors.New("user not found")
+		return ErrUserNotFound
 	}
 	if u.Role == RoleAdmin {
 		if err := m.guardLastAdmin(ctx); err != nil {
@@ -319,7 +321,7 @@ func (m *Manager) DeleteUser(ctx context.Context, actor string, id int64) error 
 func (m *Manager) ChangePassword(ctx context.Context, username, keep, current, next string) error {
 	u, ok, err := m.store.UserByName(ctx, username)
 	if err != nil || !ok {
-		return errors.New("user not found")
+		return ErrUserNotFound
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(current)) != nil {
 		return ErrInvalidCredentials

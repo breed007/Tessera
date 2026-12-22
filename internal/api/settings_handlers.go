@@ -166,7 +166,10 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	if err := s.accounts.DeleteUser(r.Context(), p.username, id); err != nil {
+	if err := s.accounts.DeleteUser(r.Context(), p.username, id); errors.Is(err, account.ErrUserNotFound) {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

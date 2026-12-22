@@ -2,8 +2,8 @@
 //
 // Subcommands:
 //
-//	tessera run     [-config path]   run the daemon (default)
-//	tessera migrate [-config path]   apply schema migrations and exit
+//	tessera run     -config path     run the daemon (default)
+//	tessera migrate -config path     apply schema migrations and exit
 //	tessera demo    [-config path] [-full] [-data dir]  seed an invented network into its own data directory, print entities
 //	tessera fixture -subject <mac|ip|id>    capture a redacted regression fixture
 //	tessera diff    -db <copy> [-json] [-against <binary>]  replay a log and compare (exit 0 same, 1 differ, 2 error)
@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 
@@ -105,9 +106,23 @@ func newLogger(level slog.Level) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 }
 
-func loadConfig(args []string, name string) (config.Config, *slog.Logger, error) {
+// packagedConfigPath is where the packages install the config file; the
+// systemd unit and the container image pass it to run explicitly.
+const packagedConfigPath = "/etc/tessera/config.yaml"
+
+// loadConfig parses the shared flags and loads the config file. With
+// required set (run and migrate, the commands that write a database and
+// listen), -config must name a file that exists: falling back to the
+// built-in defaults would open /var/lib/tessera and listen on every
+// interface, which is never what a mistyped path meant. The other commands
+// keep the defaults for a missing file.
+func loadConfig(args []string, name string, required bool) (config.Config, *slog.Logger, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	path := fs.String("config", "configs/tessera.example.yaml", "path to config file")
+	def, usage := "configs/tessera.example.yaml", "path to config file"
+	if required {
+		def, usage = "", "path to config file (required; packaged installs use "+packagedConfigPath+")"
+	}
+	path := fs.String("config", def, usage)
 	debug := fs.Bool("debug", false, "verbose logging")
 	if err := fs.Parse(args); err != nil {
 		return config.Config{}, nil, err
@@ -117,6 +132,11 @@ func loadConfig(args []string, name string) (config.Config, *slog.Logger, error)
 		level = slog.LevelDebug
 	}
 	log := newLogger(level)
+	if required {
+		if err := requireConfigFile(name, *path); err != nil {
+			return config.Config{}, log, err
+		}
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
 		return config.Config{}, log, err
@@ -124,10 +144,35 @@ func loadConfig(args []string, name string) (config.Config, *slog.Logger, error)
 	return cfg, log, nil
 }
 
+// requireConfigFile reports a missing -config, or one naming no file, with
+// the path it expected and where a relative path was looked for.
+func requireConfigFile(cmd, path string) error {
+	if path == "" {
+		return fmt.Errorf("%s: -config is required: name the config file (packaged installs: -config %s)", cmd, packagedConfigPath)
+	}
+	fi, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		where := ""
+		if !filepath.IsAbs(path) {
+			if wd, werr := os.Getwd(); werr == nil {
+				where = fmt.Sprintf(" (a relative path is read from the working directory, %s)", wd)
+			}
+		}
+		return fmt.Errorf("%s: config file %s does not exist%s; pass -config with the path to the config file (packaged installs: %s)",
+			cmd, path, where, packagedConfigPath)
+	case err != nil:
+		return fmt.Errorf("%s: config file: %w", cmd, err)
+	case fi.IsDir():
+		return fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", cmd, path)
+	}
+	return nil
+}
+
 // cmdRun starts the daemon and blocks until SIGINT/SIGTERM, then shuts down
 // cleanly (§M0 graceful shutdown).
 func cmdRun(args []string) error {
-	cfg, log, err := loadConfig(args, "run")
+	cfg, log, err := loadConfig(args, "run", true)
 	if err != nil {
 		return err
 	}
@@ -151,14 +196,27 @@ func cmdRun(args []string) error {
 	if err := a.Run(ctx); err != nil {
 		return err
 	}
-	if restart.Load() && sigCtx.Err() == nil {
+	if restart.Load() {
 		// Release the database and the data directory lock before the new
 		// image takes them; Run has already closed the listener.
 		_ = a.Close()
-		return restartInPlace(log)
+		if restartWins(stop, func() bool { return sigCtx.Err() != nil }) {
+			return restartInPlace(log)
+		}
 	}
 	log.Info("tessera stopped cleanly")
 	return nil
+}
+
+// restartWins decides between a restart in place and a shutdown asked for at
+// the same moment, and shutdown wins. Signal handling is handed back to the
+// default (stopSignals) before the check, so a SIGINT or SIGTERM arriving
+// after it ends the process, here or in the image exec starts, instead of
+// being caught by a handler the exec discards. One that arrived before it has
+// already canceled the context the check reads.
+func restartWins(stopSignals func(), signaled func() bool) bool {
+	stopSignals()
+	return !signaled()
 }
 
 // restartInPlace replaces this process with a fresh run of the same binary,
@@ -179,7 +237,7 @@ func restartInPlace(log *slog.Logger) error {
 
 // cmdMigrate applies migrations and exits.
 func cmdMigrate(args []string) error {
-	cfg, log, err := loadConfig(args, "migrate")
+	cfg, log, err := loadConfig(args, "migrate", true)
 	if err != nil {
 		return err
 	}

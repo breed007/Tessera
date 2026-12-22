@@ -46,7 +46,7 @@ func cmdFixture(args []string) error {
 		return fmt.Errorf("fixture: -subject is required (a MAC, an IP, or a stable id)")
 	}
 
-	cfg, log, err := loadConfig([]string{"-config", *configPath}, "fixture")
+	cfg, log, err := loadConfig([]string{"-config", *configPath}, "fixture", false)
 	if err != nil {
 		return err
 	}

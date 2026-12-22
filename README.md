@@ -92,7 +92,9 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 
 # -full seeds a larger invented network (25 devices, 3 subnets, services,
 # topology and a real disagreement), enough to explore the UI with. The
-# demo config serves it on 127.0.0.1:10404 with nothing scanning.
+# demo config serves it on 127.0.0.1:10404 with nothing scanning. Run both
+# from the repository root: configs/demo.yaml and the tessera-demo directory
+# it reads are relative paths, resolved from the working directory.
 ./tessera demo -full
 ./tessera run -config configs/demo.yaml
 
@@ -118,6 +120,13 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 # Run the daemon (reconcile loop; Ctrl-C for graceful shutdown).
 ./tessera run -config configs/tessera.example.yaml
 ```
+
+`run` and `migrate` need `-config`, naming a file that exists; packaged
+installs use `/etc/tessera/config.yaml`, which the systemd unit and the
+container image pass. Without one they stop with an error that names the
+path they looked for. Through 1.1.x a missing file meant the built-in
+defaults: the database in `/var/lib/tessera` and the server on every
+interface, which a mistyped path never intended.
 
 With the daemon running, the inventory UI + read API are at **http://<host>:10404**
 (it binds all interfaces by default; set `api.listen_addr: 127.0.0.1:10404` for
@@ -412,7 +421,7 @@ default UniFi + active-prober setup needs none of that.
 ## Layout
 
 ```
-cmd/tessera/          entrypoint + subcommands (run | setup | migrate | demo | export | version)
+cmd/tessera/          entrypoint + subcommands (run | setup | migrate | demo | fixture | export | diff | version)
 internal/config/       config loader (YAML file + env secrets, validation)
 internal/observation/  the append-only log: types, enums, write sink, buffered writer
 internal/entity/       reconciled entity types (§3.2)

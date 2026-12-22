@@ -73,3 +73,62 @@ func TestMigratePrintsNoFirstRunBanner(t *testing.T) {
 		}
 	}
 }
+
+// A restart in place hands signals back before it checks for one, so a
+// SIGTERM can never land between the check and the exec and be lost. The
+// check must see a signal caught before the handoff, and a signal after it
+// is the default action's to deliver.
+func TestShutdownWinsTheRestartRace(t *testing.T) {
+	stopped := false
+	checkedAfterStop := false
+	restart := restartWins(
+		func() { stopped = true },
+		func() bool { checkedAfterStop = stopped; return false },
+	)
+	if !restart || !checkedAfterStop {
+		t.Errorf("restart=%v, checked after the handoff=%v; want both true", restart, checkedAfterStop)
+	}
+	if restartWins(func() {}, func() bool { return true }) {
+		t.Error("a restart went ahead after a shutdown signal")
+	}
+}
+
+// run and migrate write a database and listen; with no config file they
+// would fall back to /var/lib/tessera and every interface. Both refuse, and
+// say which path they expected.
+func TestRunAndMigrateRequireAConfigFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent.yaml")
+	for _, cmd := range []string{"run", "migrate"} {
+		err := run([]string{cmd})
+		if err == nil || !strings.Contains(err.Error(), "-config is required") || !strings.Contains(err.Error(), "/etc/tessera/config.yaml") {
+			t.Errorf("tessera %s with no -config: %v", cmd, err)
+		}
+		err = run([]string{cmd, "-config", missing})
+		if err == nil || !strings.Contains(err.Error(), missing) || !strings.Contains(err.Error(), "does not exist") {
+			t.Errorf("tessera %s -config <missing>: %v", cmd, err)
+		}
+		err = run([]string{cmd, "-config", "configs/absent-demo.yaml"})
+		if err == nil || !strings.Contains(err.Error(), "working directory") {
+			t.Errorf("tessera %s with a missing relative path does not name the working directory: %v", cmd, err)
+		}
+		err = run([]string{cmd, "-config", t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "is a directory") {
+			t.Errorf("tessera %s -config <dir>: %v", cmd, err)
+		}
+	}
+	// No command at all is run, and asks for the file the same way.
+	if err := run(nil); err == nil || !strings.Contains(err.Error(), "-config is required") {
+		t.Errorf("tessera with no arguments: %v", err)
+	}
+}
+
+// An empty or missing -data is refused by name, before anything is created;
+// it used to fail with "mkdir : no such file or directory".
+func TestDemoRejectsAnEmptyDataDirectory(t *testing.T) {
+	for _, args := range [][]string{{"demo", "-data", ""}, {"demo", "-data=  "}, {"demo", "-data"}} {
+		err := run(args)
+		if err == nil || !strings.Contains(err.Error(), "-data") || strings.Contains(err.Error(), "mkdir") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -17,10 +18,10 @@ import (
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
-// everythingOn builds a synthetic database with every setting that can send
+// seedEverythingOn builds a synthetic database with every setting that can send
 // traffic turned on, every address and credential filled in, an API token
 // and a session.
-func everythingOn(t *testing.T) string {
+func seedEverythingOn(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "copy.db")
@@ -69,7 +70,7 @@ func everythingOn(t *testing.T) string {
 }
 
 func TestNeutralizeEverythingOn(t *testing.T) {
-	path := everythingOn(t)
+	path := seedEverythingOn(t)
 
 	var out bytes.Buffer
 	if err := run([]string{"-db", path, "-check"}, &out); err == nil {
@@ -165,5 +166,94 @@ func TestRefusals(t *testing.T) {
 		if err := run(args, &out); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// setRaw overwrites the stored config row as is, the way a hand edit or an
+// older build might have left it.
+func setRaw(t *testing.T, path string, mutate func(m map[string]any)) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var raw string
+	if err := db.QueryRow(`SELECT value FROM settings WHERE key='config'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatal(err)
+	}
+	mutate(m)
+	b, _ := json.Marshal(m)
+	if _, err := db.Exec(`UPDATE settings SET value=? WHERE key='config'`, string(b)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// -check must judge the row the way Tessera reads it. A mistyped field or a
+// key Tessera would read differently fails the check, and neutralizing such
+// a row rewrites it into one that passes.
+func TestCheckSeesWhatTesseraReads(t *testing.T) {
+	cases := map[string]func(m map[string]any){
+		"mistyped field": func(m map[string]any) { m["forget_dormant_days"] = "30" },
+		"upper-case key": func(m map[string]any) { m["UNIFI_BASE_URL"] = "https://192.0.2.9"; m["Unifi_Enabled"] = true },
+		"unknown key":    func(m map[string]any) { m["unifi_enabled_v2"] = true },
+		"listen on all":  func(m map[string]any) { m["api_listen_addr"] = "0.0.0.0:18404" },
+		"default port":   func(m map[string]any) { m["api_listen_addr"] = "127.0.0.1:10404" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := seedEverythingOn(t)
+			var out bytes.Buffer
+			if err := run([]string{"-db", path}, &out); err != nil {
+				t.Fatalf("neutralize: %v\n%s", err, out.String())
+			}
+			setRaw(t, path, mutate)
+			out.Reset()
+			if err := run([]string{"-db", path, "-check"}, &out); err == nil {
+				t.Fatalf("-check passed:\n%s", out.String())
+			}
+			if strings.Contains(out.String(), "192.0.2") {
+				t.Errorf("the summary prints a value:\n%s", out.String())
+			}
+			out.Reset()
+			if err := run([]string{"-db", path}, &out); err != nil {
+				t.Errorf("neutralizing again: %v\n%s", err, out.String())
+			}
+		})
+	}
+}
+
+// Every traffic switch, turned on alone after neutralizing, fails the check.
+func TestEverySwitchFailsAlone(t *testing.T) {
+	path := seedEverythingOn(t)
+	var out bytes.Buffer
+	if err := run([]string{"-db", path}, &out); err != nil {
+		t.Fatal(err)
+	}
+	ty := reflect.TypeOf(settings.Editable{})
+	n := 0
+	for i := 0; i < ty.NumField(); i++ {
+		name, _, _ := strings.Cut(ty.Field(i).Tag.Get("json"), ",")
+		if !trafficBool(name) {
+			continue
+		}
+		n++
+		setRaw(t, path, func(m map[string]any) { m[name] = true })
+		out.Reset()
+		if err := run([]string{"-db", path, "-check"}, &out); err == nil {
+			t.Errorf("%s on: -check passed", name)
+		}
+		setRaw(t, path, func(m map[string]any) { m[name] = false })
+	}
+	if n < 30 {
+		t.Errorf("only %d traffic switches found; the key rules no longer match settings.Editable", n)
+	}
+	out.Reset()
+	if err := run([]string{"-db", path, "-check"}, &out); err != nil {
+		t.Errorf("all off again: %v\n%s", err, out.String())
 	}
 }

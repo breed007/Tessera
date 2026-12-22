@@ -147,3 +147,23 @@ func TestDeviceListSettingRoundTrips(t *testing.T) {
 		t.Error("the device list opt-in did not round-trip")
 	}
 }
+
+// One stored setting of the wrong type no longer throws away the rest: the
+// others apply, and the bad one is left at its zero value. Through the 2.0
+// betas the whole overlay was dropped and Tessera ran on the config file.
+func TestMistypedSettingKeepsTheRest(t *testing.T) {
+	ctx := context.Background()
+	st := memStore{}
+	if err := st.SettingSet(ctx, keyConfig, `{"unifi_enabled":false,"active_probe_enabled":false,"api_listen_addr":"127.0.0.1:18404","forget_dormant_days":"30"}`, false); err != nil {
+		t.Fatal(err)
+	}
+	base := config.Default()
+	base.UniFi.Enabled, base.ActiveProbe.Enabled = true, true
+	cfg, err := New(st, nil).Effective(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UniFi.Enabled || cfg.ActiveProbe.Enabled || cfg.API.ListenAddr != "127.0.0.1:18404" {
+		t.Errorf("the overlay was dropped: unifi=%v probe=%v listen=%q", cfg.UniFi.Enabled, cfg.ActiveProbe.Enabled, cfg.API.ListenAddr)
+	}
+}

@@ -190,8 +190,22 @@ func (s *Service) Effective(ctx context.Context, base config.Config) (config.Con
 		return base, err
 	} else if ok && raw != "" {
 		var e Editable
-		if err := json.Unmarshal([]byte(raw), &e); err == nil {
+		err := json.Unmarshal([]byte(raw), &e)
+		var typeErr *json.UnmarshalTypeError
+		switch {
+		case err == nil:
 			applyEditable(&base, e)
+		case errors.As(err, &typeErr):
+			// The decoder fills every other field and leaves this one at its
+			// zero value, which applyEditable treats as "off" or "keep the
+			// file's". Applying the rest keeps the operator's settings; the
+			// old behavior dropped all of them, silently, and ran on the
+			// config file alone.
+			slog.Warn("settings: a stored setting has the wrong type and was ignored; the others apply",
+				"field", typeErr.Field, "want", typeErr.Type.String(), "got", typeErr.Value)
+			applyEditable(&base, e)
+		default:
+			slog.Error("settings: the stored settings are not valid JSON and were ignored; running on the config file alone", "err", err)
 		}
 	}
 	// Decrypt secret overrides (DB wins over env when set).

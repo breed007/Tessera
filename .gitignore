@@ -27,3 +27,4 @@
 
 # Claude Code (machine-local)
 .claude/settings.local.json
+.claude/agent-memory/

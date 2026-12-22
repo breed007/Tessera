@@ -6,15 +6,18 @@
 //	go run ./tools/qa/neutralize-db -db /path/to/copy.db -check
 //
 // It rewrites the stored settings (the "config" row, which overrides the
-// config file): the listen address becomes 127.0.0.1 on a port other than
+// config file) through Tessera's own settings type, so no mistyped, unknown
+// or differently cased key survives: the listen address becomes 127.0.0.1 on a port other than
 // 10404; every collector, scan technique, alert and the UniFi device list
 // download is turned off; scan ranges, controller, Proxmox and DNS addresses,
 // SNMP communities and file paths are emptied. It deletes every stored secret
 // (controller, Proxmox, DNS, SNMP and Fingerbank credentials and the webhook
 // URL), every API token and every session.
 //
-// It then verifies the result and prints counts and key names only, never a
-// value. It exits non-zero if anything that could send traffic is still on.
+// It then verifies the result by asking Tessera's own settings code what the
+// copy would run with over a config file that turns everything on, and
+// prints counts and key names only, never a value. It exits non-zero if
+// anything that could send traffic is still on.
 // -check verifies without changing anything.
 //
 // Run it first on every copy, before any Tessera binary opens it; the copy
@@ -32,9 +35,15 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/secret"
+	"github.com/breed007/Tessera/internal/settings"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 
 	_ "modernc.org/sqlite"
 )
@@ -76,45 +85,54 @@ func run(args []string, out io.Writer) error {
 	if fi, err := os.Stat(abs); err != nil || !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s: not a database file", abs)
 	}
-	db, err := sql.Open("sqlite", abs)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
 	ctx := context.Background()
 	if !*check {
-		if err := neutralize(ctx, db, *port, out); err != nil {
+		db, err := sql.Open("sqlite", abs)
+		if err != nil {
+			return err
+		}
+		err = neutralize(ctx, db, *port, out)
+		db.Close()
+		if err != nil {
 			return err
 		}
 	}
-	return verify(ctx, db, out)
-}
-
-// Settings keys (settings.Editable) emptied or set, beyond the bools.
-var (
-	emptyLists   = []string{"active_probe_subnets", "proxmox_instances", "snmp_communities", "dhcp_lease_files", "dns_hosts_files"}
-	emptyStrings = []string{"unifi_base_url", "proxmox_base_url", "dns_server_url", "dns_server_user", "dns_server_type", "alerts_kind", "active_probe_interface"}
-)
-
-// trafficBool reports whether a boolean settings key can turn on something
-// that sends traffic or calls out: every *_enabled switch, every scan
-// technique, every alert, ICMP and the device list download. All are set off.
-func trafficBool(k string) bool {
-	return strings.HasSuffix(k, "_enabled") || strings.HasPrefix(k, "disc_") || strings.HasPrefix(k, "alert_") ||
-		k == "active_probe_icmp" || k == "unifi_device_list"
-}
-
-// Keys the neutral settings always carry, so a copy with no stored config
-// (or an older one) still overrides a config file that turns them on.
-var alwaysOff = []string{
-	"unifi_enabled", "proxmox_enabled", "fingerbank_enabled", "active_probe_enabled", "active_probe_icmp",
-	"sensor_enabled", "dhcp_enabled", "dns_enabled", "alerts_enabled", "unifi_device_list",
+	return verify(ctx, abs, out)
 }
 
 func hasTable(ctx context.Context, db *sql.DB, name string) bool {
 	var n int
 	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
 	return n > 0
+}
+
+// safeEditable turns the stored settings into ones that cannot send traffic.
+// It starts from what Tessera itself decodes (settings.Editable), so a
+// mistyped, unknown or differently cased key cannot survive the rewrite:
+// every bool is off, every address, range, community and file path empty.
+func safeEditable(e settings.Editable, port int) settings.Editable {
+	v := reflect.ValueOf(&e).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		f := v.Field(i)
+		switch {
+		case f.Kind() == reflect.Bool:
+			f.SetBool(false)
+		case f.Kind() == reflect.Pointer && f.Type().Elem().Kind() == reflect.Bool:
+			off := false
+			f.Set(reflect.ValueOf(&off))
+		}
+	}
+	e.APIListenAddr = "127.0.0.1:" + strconv.Itoa(port)
+	e.UniFiBaseURL, e.ProxmoxBaseURL = "", ""
+	e.ProxmoxInstances = []config.ProxmoxInstance{}
+	e.ActiveProbeSubnets = []string{}
+	e.ActiveProbeInterface = ""
+	e.SNMPCommunities = []string{}
+	e.DHCPLeaseFiles, e.DNSHostsFiles = []string{}, []string{}
+	e.DNSServerType, e.DNSServerURL, e.DNSServerUser = "", "", ""
+	e.FingerbankMode = "off"
+	e.AlertsKind = ""
+	return e
 }
 
 func neutralize(ctx context.Context, db *sql.DB, port int, out io.Writer) error {
@@ -127,40 +145,27 @@ func neutralize(ctx context.Context, db *sql.DB, port int, out io.Writer) error 
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
 
-	cfg := map[string]any{}
+	var e settings.Editable
 	var raw string
+	dropped := 0
 	switch err := tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='config'`).Scan(&raw); {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return err
 	default:
-		if raw != "" {
-			if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-				return fmt.Errorf("the stored config is not JSON: %w", err)
+		// A mistyped field leaves the rest decoded; a row that is not JSON
+		// at all is replaced outright. Either way the result is rewritten.
+		_ = json.Unmarshal([]byte(raw), &e)
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(raw), &m)
+		canon := canonicalKeys()
+		for k := range m {
+			if !canon[k] {
+				dropped++
 			}
 		}
 	}
-	off := 0
-	for k, v := range cfg {
-		if b, ok := v.(bool); ok && trafficBool(k) {
-			if b {
-				off++
-			}
-			cfg[k] = false
-		}
-	}
-	for _, k := range alwaysOff {
-		cfg[k] = false
-	}
-	for _, k := range emptyLists {
-		cfg[k] = []any{}
-	}
-	for _, k := range emptyStrings {
-		cfg[k] = ""
-	}
-	cfg["fingerbank_mode"] = "off"
-	cfg["api_listen_addr"] = "127.0.0.1:" + strconv.Itoa(port)
-	b, err := json.Marshal(cfg)
+	b, err := json.Marshal(safeEditable(e, port))
 	if err != nil {
 		return err
 	}
@@ -186,8 +191,8 @@ func neutralize(ctx context.Context, db *sql.DB, port int, out io.Writer) error 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "neutralized: %d switches turned off, %d stored secrets, %d API tokens and %d sessions deleted; listening on 127.0.0.1:%d\n",
-		off, secrets, tokens, sessions, port)
+	fmt.Fprintf(out, "neutralized: settings rewritten (%d unknown or non-canonical keys dropped), %d stored secrets, %d API tokens and %d sessions deleted; listening on 127.0.0.1:%d\n",
+		dropped, secrets, tokens, sessions, port)
 	return nil
 }
 
@@ -199,68 +204,141 @@ func deleteCount(ctx context.Context, tx *sql.Tx, q string) (int64, error) {
 	return r.RowsAffected()
 }
 
+// canonicalKeys is every JSON key settings.Editable writes.
+func canonicalKeys() map[string]bool {
+	keys := map[string]bool{}
+	t := reflect.TypeOf(settings.Editable{})
+	for i := 0; i < t.NumField(); i++ {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
+// everythingOn is a config file that turns on every source, scan, alert and
+// download, with addresses filled in and listening on every interface: the
+// worst file a copy might be opened with. Verification asks Tessera's own
+// settings code what the copy's stored settings make of it.
+func everythingOn() config.Config {
+	c := config.Default()
+	c.API.ListenAddr = "0.0.0.0:10404"
+	c.UniFi.Enabled, c.UniFi.DeviceList, c.UniFi.BaseURL = true, true, "https://192.0.2.1"
+	c.Proxmox.Enabled = true
+	c.Proxmox.Instances = []config.ProxmoxInstance{{BaseURL: "https://192.0.2.2:8006", AuthMode: "token"}}
+	c.Fingerbank.Enabled, c.Fingerbank.Mode = true, "api"
+	c.ActiveProbe.Enabled, c.ActiveProbe.ICMP = true, true
+	c.ActiveProbe.Subnets = []string{"192.0.2.0/24"}
+	c.ActiveProbe.SNMPCommunities = []string{"example"}
+	c.Sensor.Enabled = true
+	c.DHCP.Enabled, c.DHCP.LeaseFiles = true, []string{"/example/leases"}
+	c.DNS.Enabled, c.DNS.ServerType, c.DNS.ServerURL = true, "adguard", "http://192.0.2.53"
+	c.DNS.HostsFiles = []string{"/example/hosts"}
+	c.Alerts.Enabled, c.Alerts.Kind = true, "generic"
+	return c
+}
+
+// unsafe lists, by setting name, what the effective configuration would
+// still turn on or reach.
+func unsafe(c config.Config) []string {
+	var bad []string
+	add := func(cond bool, name string) {
+		if cond {
+			bad = append(bad, name)
+		}
+	}
+	add(c.UniFi.Enabled, "unifi_enabled")
+	add(c.UniFi.DeviceList, "unifi_device_list")
+	add(c.UniFi.BaseURL != "", "unifi_base_url")
+	add(c.Proxmox.Enabled, "proxmox_enabled")
+	add(len(c.Proxmox.Instances) > 0, "proxmox_instances")
+	add(c.Fingerbank.Enabled, "fingerbank_enabled")
+	add(c.Fingerbank.Mode != "off", "fingerbank_mode")
+	add(c.ActiveProbe.Enabled, "active_probe_enabled")
+	add(c.ActiveProbe.ICMP, "active_probe_icmp")
+	add(len(c.ActiveProbe.Subnets) > 0, "active_probe_subnets")
+	add(len(c.ActiveProbe.SNMPCommunities) > 0, "snmp_communities")
+	add(c.Sensor.Enabled, "sensor_enabled")
+	add(c.DHCP.Enabled, "dhcp_enabled")
+	add(len(c.DHCP.LeaseFiles) > 0, "dhcp_lease_files")
+	add(c.DNS.Enabled, "dns_enabled")
+	add(c.DNS.ServerURL != "", "dns_server_url")
+	add(len(c.DNS.HostsFiles) > 0, "dns_hosts_files")
+	add(c.Alerts.Enabled, "alerts_enabled")
+	host, port, err := net.SplitHostPort(c.API.ListenAddr)
+	ip := net.ParseIP(host)
+	add(err != nil || ip == nil || !ip.IsLoopback() || port == "10404", "api_listen_addr")
+	return bad
+}
+
 // verify checks the copy and prints what it found, key names and counts
 // only. Any finding is an error.
-func verify(ctx context.Context, db *sql.DB, out io.Writer) error {
-	var problems []string
+func verify(ctx context.Context, path string, out io.Writer) error {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	if !hasTable(ctx, db, "settings") {
 		return errors.New("no settings table to verify")
 	}
+	var problems []string
+
+	// The stored row must be exactly what Tessera reads: valid, every field
+	// the right type, every key canonical. Anything else is decoded by rules
+	// (case-insensitive keys, mistyped fields skipped) this check should not
+	// have to second-guess.
 	var raw string
-	cfg := map[string]any{}
 	if err := db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='config'`).Scan(&raw); err != nil {
 		problems = append(problems, "no stored config row (the config file would decide what runs)")
-	} else if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		problems = append(problems, "the stored config is not JSON")
-	}
-	var on []string
-	for k, v := range cfg {
-		if b, ok := v.(bool); ok && b && trafficBool(k) {
-			on = append(on, k)
+	} else {
+		var e settings.Editable
+		if err := json.Unmarshal([]byte(raw), &e); err != nil {
+			problems = append(problems, "the stored config does not decode cleanly: "+typeProblem(err))
+		}
+		// Belt and braces: no switch that could send traffic is on, even
+		// one that only matters while another is on (a scan technique with
+		// scanning off).
+		if on := switchesOn(e); len(on) > 0 {
+			problems = append(problems, "stored switches on: "+strings.Join(on, ", "))
+		}
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(raw), &m)
+		canon := canonicalKeys()
+		var odd []string
+		for k := range m {
+			if !canon[k] {
+				odd = append(odd, k)
+			}
+		}
+		sort.Strings(odd)
+		if len(odd) > 0 {
+			problems = append(problems, "unknown or non-canonical keys: "+strings.Join(odd, ", "))
 		}
 	}
-	for _, k := range alwaysOff {
-		if _, ok := cfg[k]; !ok && len(cfg) > 0 {
-			on = append(on, k+" (missing)")
-		}
+
+	// What Tessera would run with over the worst possible config file.
+	st, err := sqlite.OpenReadOnly(path)
+	if err != nil {
+		return err
 	}
-	sort.Strings(on)
+	defer st.Close()
+	cipher, _ := secret.New(secret.GenerateKey())
+	eff, err := settings.New(st, cipher).Effective(ctx, everythingOn())
+	if err != nil {
+		return err
+	}
+	on := unsafe(eff)
 	if len(on) > 0 {
-		problems = append(problems, "still on: "+strings.Join(on, ", "))
+		problems = append(problems, "over a config file with everything on, still on or set: "+strings.Join(on, ", "))
 	}
-	var set []string
-	for _, k := range append(append([]string{}, emptyLists...), emptyStrings...) {
-		switch v := cfg[k].(type) {
-		case string:
-			if v != "" {
-				set = append(set, k)
-			}
-		case []any:
-			if len(v) > 0 {
-				set = append(set, k)
-			}
-		}
-	}
-	if m, _ := cfg["fingerbank_mode"].(string); m != "" && m != "off" {
-		set = append(set, "fingerbank_mode")
-	}
-	sort.Strings(set)
-	if len(set) > 0 {
-		problems = append(problems, "still set: "+strings.Join(set, ", "))
-	}
-	addr, _ := cfg["api_listen_addr"].(string)
-	if host, port, err := net.SplitHostPort(addr); err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() || port == "10404" {
-		problems = append(problems, "api_listen_addr is not loopback on a port other than 10404")
-	}
+
 	count := func(q string) int {
 		var n int
 		_ = db.QueryRowContext(ctx, q).Scan(&n)
 		return n
 	}
 	secrets := count(`SELECT COUNT(*) FROM settings WHERE key LIKE 'secret.%' OR is_secret=1`)
-	if secrets > 0 {
-		problems = append(problems, fmt.Sprintf("%d stored secrets remain", secrets))
-	}
 	tokens, sessions := 0, 0
 	if hasTable(ctx, db, "api_tokens") {
 		tokens = count(`SELECT COUNT(*) FROM api_tokens`)
@@ -268,14 +346,16 @@ func verify(ctx context.Context, db *sql.DB, out io.Writer) error {
 	if hasTable(ctx, db, "sessions") {
 		sessions = count(`SELECT COUNT(*) FROM sessions`)
 	}
-	if tokens > 0 {
-		problems = append(problems, fmt.Sprintf("%d API tokens remain", tokens))
+	for _, c := range []struct {
+		n    int
+		what string
+	}{{secrets, "stored secrets"}, {tokens, "API tokens"}, {sessions, "sessions"}} {
+		if c.n > 0 {
+			problems = append(problems, fmt.Sprintf("%d %s remain", c.n, c.what))
+		}
 	}
-	if sessions > 0 {
-		problems = append(problems, fmt.Sprintf("%d sessions remain", sessions))
-	}
-	fmt.Fprintf(out, "verify: %d settings keys, %d traffic switches all off: %v, listen loopback: %v, secrets %d, API tokens %d, sessions %d\n",
-		len(cfg), len(alwaysOff), len(on) == 0, !strings.Contains(strings.Join(problems, ";"), "api_listen_addr"), secrets, tokens, sessions)
+	fmt.Fprintf(out, "verify: effective settings over an everything-on file: %d still on; secrets %d, API tokens %d, sessions %d\n",
+		len(on), secrets, tokens, sessions)
 	if len(problems) > 0 {
 		for _, p := range problems {
 			fmt.Fprintln(out, "  NOT SAFE: "+p)
@@ -284,4 +364,39 @@ func verify(ctx context.Context, db *sql.DB, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "verify: safe to open with a scratch -config (collectors off, scratch data directory)")
 	return nil
+}
+
+// trafficBool reports whether a boolean setting can turn on something that
+// sends traffic or calls out: every *_enabled switch, every scan technique,
+// every alert, ICMP and the device list download.
+func trafficBool(k string) bool {
+	return strings.HasSuffix(k, "_enabled") || strings.HasPrefix(k, "disc_") || strings.HasPrefix(k, "alert_") ||
+		k == "active_probe_icmp" || k == "unifi_device_list"
+}
+
+// switchesOn lists the traffic switches on in e, by JSON key.
+func switchesOn(e settings.Editable) []string {
+	var on []string
+	v, t := reflect.ValueOf(e), reflect.TypeOf(e)
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if !trafficBool(name) {
+			continue
+		}
+		f := v.Field(i)
+		if (f.Kind() == reflect.Bool && f.Bool()) || (f.Kind() == reflect.Pointer && !f.IsNil() && f.Elem().Kind() == reflect.Bool && f.Elem().Bool()) {
+			on = append(on, name)
+		}
+	}
+	sort.Strings(on)
+	return on
+}
+
+// typeProblem names the field of a type error, never its value.
+func typeProblem(err error) string {
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) {
+		return "field " + te.Field + " is not a " + te.Type.String()
+	}
+	return "not valid JSON"
 }

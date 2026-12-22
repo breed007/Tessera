@@ -52,6 +52,7 @@ left to right and top to bottom like the addresses themselves.
   not been seen lately; an outlined tile is reserved but empty; bare mortar with a
   pin-prick is free; a cut tile (a diagonal through it) is kept out of probing; a
   chipped corner in cinnabar means sources disagree; a white rim means new.
+  Stone, the family not yet identified, carries a dot at its center.
 - **Free space is visible.** The empty bed is as legible as the full one, which is
   what an IPAM is for.
 - **The network rail shows every subnet as a thumbnail mosaic**, so an operator
@@ -92,7 +93,8 @@ is not part of 2.0 (plan §8).
   bare bed, so the exclusion is visible where it takes effect before anything
   is there.
 - **Hidden devices** keep their address in use and show as unglazed cut
-  tiles named only "hidden device".
+  tiles named only "hidden device"; their dot sits in the upper-left glaze,
+  clear of the cut.
 - **The network and broadcast addresses** are empty sockets, without the
   free pin-prick.
 - **Keyboard:** the bed is one grid with one tab stop. Arrow keys move across
@@ -124,15 +126,18 @@ and findings and appears nowhere else.
 | Stone | `#666b67` | `#757f83` | Not yet identified (unglazed) |
 | Cinnabar | `#b4302a` | `#e0574e` | Conflicts and findings only |
 
-Families are distinguished by lightness as well as hue, so they survive
-color-vision deficiency. The glazes sit in four lightness bands, each band at
-least 1.4:1 from the next: lapis and porphyry darkest, then umber and stone,
-then verdigris and ochre, then olive. Within a band the two glazes differ
-by color (ΔE ≥ 10 under normal vision and protanopia, deuteranopia and
-tritanopia simulation) but not by lightness. The U8 audit enforces both bars
-on every pair and reports the three in-band pairs as open until one glaze of
-each carries a non-hue mark (docs/accessibility-2.0.md). Labels, the legend
-and each tile's tooltip name the family in words.
+Families are distinguished by more than hue, so they survive color-vision
+deficiency. The glazes sit in lightness bands, each at least 1.4:1 from the
+next: lapis and porphyry darkest, then umber and stone, then verdigris and
+ochre, then olive. Stone also carries a mark of its own, a small dot at its
+center (fresh on the full glaze, ink on the faded one, at 3:1 or more either
+way), so umber and stone never rest on hue. The other two pairs that share a
+band, lapis and porphyry and verdigris and ochre, differ by color only (ΔE 24
+or more under normal vision and protanopia, deuteranopia and tritanopia
+simulation). A tile not seen lately keeps 55% of its glaze, which holds every
+faded pair 10 or more apart in the same simulations; the dashed edge carries
+the state. The audit enforces all of this (docs/accessibility-2.0.md). Labels,
+the legend and each tile's tooltip name the family in words.
 
 ### Type
 

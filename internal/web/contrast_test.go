@@ -150,9 +150,9 @@ var glazes = []struct{ token, name string }{
 
 func TestTokenContrast(t *testing.T) {
 	light, _, dark := themeBlocks(t)
-	stale := 0.42 // --stale in tokens.css; checked below so the two cannot drift
-	if b, _ := assets.ReadFile("assets/tokens.css"); !strings.Contains(string(b), "--stale: 42%;") {
-		t.Fatal("tokens.css --stale is no longer 42%; update the value used here")
+	stale := 0.55 // --stale in tokens.css; checked below so the two cannot drift
+	if b, _ := assets.ReadFile("assets/tokens.css"); !strings.Contains(string(b), "--stale: 55%;") {
+		t.Fatal("tokens.css --stale is no longer 55%; update the value used here")
 	}
 
 	for _, theme := range []struct {
@@ -215,5 +215,10 @@ func TestTokenContrast(t *testing.T) {
 			chip := math.Max(ratio(mortar, glaze), ratio(col("--ink"), glaze))
 			check("mark", fmt.Sprintf("%s conflict chip vs glaze", g.name), chip, 3)
 		}
+		// Stone's dot (components.css): --fresh on the full glaze, --ink on
+		// the faded one.
+		stone := col("--t-unknown")
+		check("mark", "stone dot (--fresh) vs stone", ratio(fresh, stone), 3)
+		check("mark", "stone dot (--ink) vs faded stone", ratio(col("--ink"), mix(stone, stale, mortar)), 3)
 	}
 }

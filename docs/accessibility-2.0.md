@@ -110,15 +110,18 @@ Then, once per run:
 - **Tile labels**: on every network, each tile's label names its state, and a
   cut, chipped, new or glazed tile says so in words; the tooltip of every
   device in use has a line naming its family, whether or not it has a name.
-- **Tiles in pixels**: every legend tile and every kind of tile on the floor
-  is screenshotted at 4x in both themes; its edge must reach 3:1 against the
+- **Tiles in pixels**: every legend tile, every kind of tile on the floor, and
+  a probe row with every family not seen lately and stone with the cut, are
+  screenshotted at 4x in both themes. A tile's edge must reach 3:1 against the
   mortar beside it, and each mark (the chip, the cut, the rim, the decoy ring,
-  the pin-prick) must hold a 3:1 boundary of its own.
-- **Color vision**: the measured glaze of each family, under normal vision
-  and simulated protanopia, deuteranopia and tritanopia (Machado, Oliveira
-  and Fernandes, 2009), compared pair by pair. Every pair must differ by a
-  CIE76 ΔE of at least 10 and a lightness ratio of at least 1.4:1, in both
-  themes. The three pairs that share a lightness band by design are listed in
+  the pin-prick, stone's dot) must hold a 3:1 boundary of its own.
+- **Color vision**: the measured glaze of each family, full and faded, under
+  normal vision and simulated protanopia, deuteranopia and tritanopia
+  (Machado, Oliveira and Fernandes, 2009), compared pair by pair in both
+  themes. Every pair must differ by a CIE76 ΔE of at least 10; full glazes
+  must also differ by a lightness ratio of at least 1.4:1. A pair with stone
+  may fall short only where stone's dot was measured at 3:1 on that state of
+  the tile. The two pairs that share a lightness band by design are listed in
   `AWAITING_CUE` in `audit.mjs` and reported as open rather than failed (see
   Decisions); they still fail below ΔE 10, and an entry fails as stale once
   its pair passes on lightness.
@@ -157,6 +160,8 @@ fixed as it was built. By kind:
 | Pointer | Claim rows in the ledger showed the 1.x clickable-row cursor and hover. | Removed. |
 | Color | On the floor, families were told apart by hue alone. Under simulation the closest pairs fell to ΔE 6.5 (dark, deuteranopia, media and not yet identified) with lightness ratios near 1:1. | The glazes were re-stepped into four lightness bands (below); every pair now differs by ΔE 10 or more in every simulation, and every pair in different bands by 1.4:1 or more in lightness. The tooltip always names the family. |
 | Theme | An account set to dark, opened in a browser that had never seen it, painted the light page first: the account's choice arrived only with `/api/me`. (Found by reading the code; the audit case was added with the fix.) | The server puts the account's saved choice in a `tessera_prefs` cookie on the page response, and `appearance.js` reads it before the first paint. No inline script, so the CSP is unchanged. |
+| Color | After the re-step, umber and stone still shared a band, and faded tiles ("not seen lately", 42% of the glaze) fell to ΔE 6.1 for umber and stone under normal vision and 4.9 under deuteranopia in the light theme (QA's measurements). | Stone carries a dot at its center, fresh on the full glaze and ink on the faded one. A faded tile keeps 55% of its glaze, which holds every faded pair without stone 10 or more apart in every simulation; the dashed edge still carries the state. |
+| Theme | After sign-out, the sign-in page kept the last user's theme, text size and density from the browser's storage. | Sign-out clears them, so the sign-in page is in the defaults (System). |
 
 Nothing was found for overflow at 390, 320 or 200% zoom, overlapping text
 with large text or compact density, motion with reduced motion set, or focus
@@ -176,14 +181,14 @@ addresses (§3, as built in U2), and a 44 px tile would make a row 750 px
 wide. Tiles meet the AA minimum (2.5.8), the audit checks them against it,
 and the list view is the full-size alternative with every tile's words.
 
-**Families are carried by lightness in four bands, and three pairs need one
-more cue.** States are carried by shape (dashes, cut, chip, rim, ring), held
-to 3:1 without color. Families were carried only by hue. Seven glazes cannot
-each sit 1.4:1 from every other: that takes a 7.5:1 span from darkest to
-lightest, and both ends then fail the tile edge, the faded fill or the marks
-against the mortar (a search over every ordering found no seven-step palette
-inside those limits, and six steps forced near-black or near-white glazes).
-Four bands fit, with every glaze close to its old color:
+**Families are carried by lightness in four bands, plus a dot on stone.**
+States are carried by shape (dashes, cut, chip, rim, ring), held to 3:1
+without color. Families were carried only by hue. Seven glazes cannot each
+sit 1.4:1 from every other: that takes a 7.5:1 span from darkest to lightest,
+and both ends then fail the tile edge, the faded fill or the marks against
+the mortar (a search over every ordering found no seven-step palette inside
+those limits, and six steps forced near-black or near-white glazes). Four
+bands fit, with every glaze close to its old color:
 
 | Band | Light | Dark |
 |---|---|---|
@@ -192,14 +197,23 @@ Four bands fit, with every glaze close to its old color:
 | | verdigris, ochre | verdigris, ochre |
 | Lightest | olive | olive |
 
-Each band is at least 1.4:1 from the next in every simulation. Within a band
-the two glazes differ by ΔE 12 or more but not by lightness, so lapis and
-porphyry, verdigris and ochre, and umber and stone still rest on hue for some
-viewers. The words are always there (each tile's label and tooltip, the
-selection, the list's kind column and family filter, the legend). The
-smallest fix proposed is one non-hue mark on one glaze of each pair
-(porphyry, ochre and stone), such as a fine diagonal hatch at 3:1; it waits
-on a design decision.
+Each band is at least 1.4:1 from the next in every simulation. Stone, the
+family not yet identified, carries a dot at its center, which fits an
+unglazed tile and clears every other mark: the chip is in the upper right,
+the new rim on the inner edge, a reserved tile has no fill (and no dot), and
+on a cut stone tile (a hidden device) the dot moves to the upper-left glaze,
+off the cut. That settles umber and stone. Lapis and porphyry, and verdigris
+and ochre, still share a band and differ by color alone, by ΔE 24 or more in
+every simulation; the user chose not to mark them. The words are always there
+(each tile's label and tooltip, the selection, the list's kind column and
+family filter, the legend).
+
+**The faded state keeps 55% of its glaze.** At 42%, faded glazes crowded
+together under simulation. 55% is the smallest share that holds every faded
+pair without stone at ΔE 10 with margin (51% to 53% pass by less than the
+browser's rounding). A faded glaze is still at least ΔE 16 from its full
+color, and the dashed edge, which is what the design relies on, is
+unchanged.
 
 **The topology map scales to fit.** Its nodes shrink with the map on a
 phone; zooming in enlarges them, and every device on it is in All devices at

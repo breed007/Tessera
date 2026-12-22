@@ -138,8 +138,19 @@
     return null;
   }
 
+  // signOut drops this browser's copy, so the sign-in page that follows is in
+  // the defaults (System) rather than the last user's theme and text size.
+  function signOut() {
+    forgetChoice();
+    for (var f in KEYS) {
+      try { window.localStorage.removeItem(KEYS[f]); } catch (e) { /* best effort */ }
+    }
+    current = { appearance: DEFAULTS.appearance, text_size: DEFAULTS.text_size, density: DEFAULTS.density };
+    paint(current);
+  }
+
   window.TesseraAppearance = {
     get: get, apply: apply, renderSwitch: renderSwitch, defaults: DEFAULTS,
-    reconcile: reconcile, forgetChoice: forgetChoice,
+    reconcile: reconcile, forgetChoice: forgetChoice, signOut: signOut,
   };
 })();

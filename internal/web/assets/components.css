@@ -64,6 +64,24 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
   box-shadow: none;
 }
 
+/* Not yet identified: unglazed stone, marked with a dot at its center so the
+   family does not rest on hue (it shares a lightness band with umber). The
+   dot is the fresh color on the full glaze and ink on the faded one, which
+   keeps it at 3:1 or more in both themes (contrast_test.go). When the cut
+   runs through the center, the dot moves into the upper-left glaze, clear of
+   the cut, the chip (upper right) and the new rim (inner edge). A reserved
+   stone tile has no fill, so it has no dot. */
+.tile.f-unknown { --dot: var(--fresh); --dot-at: 50%; }
+.tile.f-unknown.stale { --dot: var(--ink); }
+.tile.f-unknown.excluded { --dot-at: 27%; }
+.tile.f-unknown:not(.reserved):not(.free)::after {
+  content: ""; position: absolute; left: var(--dot-at); top: var(--dot-at);
+  width: 26%; height: 26%; min-width: 5px; min-height: 5px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--dot);
+}
+
 /* Reserved but empty: an outline in the family's glaze, darkened by the edge. */
 .tile.reserved {
   background-color: transparent;

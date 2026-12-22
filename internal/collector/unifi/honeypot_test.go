@@ -278,3 +278,27 @@ func TestUnreadableControllerKeepsTheLastKnownSet(t *testing.T) {
 		t.Error("a failed first poll left the prober waiting")
 	}
 }
+
+// Odd field types in other sections, or in a field Tessera does not need,
+// do not cost the honeypot read.
+func TestOddSectionsDoNotSpoilTheRead(t *testing.T) {
+	body := `{"meta":{"rc":"ok"},"data":[
+	  {"key":"mgmt","enabled":"yes","decoys":"none","honeypot":{"a":1}},
+	  {"key":42},
+	  "not an object",
+	  {"key":"ips","honeypot_enabled":"on","honeypot":[{"ip_address":"192.0.2.81"}]},
+	  {"key":"device_guard","enabled":1,"network_ids":"x","decoys":[{"ip_address":"192.0.2.82","state":7}]}]}`
+	sections, err := decodeSettingSections([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hps, found := parseHoneypots(sections)
+	if !found || len(hps) != 2 {
+		t.Fatalf("found=%v hps=%+v, want both honeypots", found, hps)
+	}
+	for _, h := range hps {
+		if !h.Enabled {
+			t.Errorf("%s: an unreadable enabled flag must read as on (shown), got off", h.Addr)
+		}
+	}
+}

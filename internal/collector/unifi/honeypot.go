@@ -2,6 +2,8 @@ package unifi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/netip"
 	"strings"
 
@@ -45,12 +47,59 @@ func (c *Client) fetchHoneypots(ctx context.Context) (hps []Honeypot, found bool
 	if err != nil {
 		return nil, false, err
 	}
-	var sections []settingSectionDTO
-	if err := decodeData(body, &sections); err != nil {
+	sections, err := decodeSettingSections(body)
+	if err != nil {
 		return nil, false, err
 	}
 	hps, found = parseHoneypots(sections)
 	return hps, found, nil
+}
+
+// decodeSettingSections decodes rest/setting one section at a time. Only the
+// two sections that carry the honeypot are decoded in full; an odd field type
+// in any other section (an "enabled" that is not a bool, say) must not cost
+// the honeypot read. Within those two, a field of the wrong type is left
+// unset and the rest of the section still decodes.
+func decodeSettingSections(body []byte) ([]settingSectionDTO, error) {
+	var raw []json.RawMessage
+	if err := decodeData(body, &raw); err != nil {
+		return nil, err
+	}
+	var out []settingSectionDTO
+	for _, r := range raw {
+		var head struct {
+			Key json.RawMessage `json:"key"`
+		}
+		var key string
+		if json.Unmarshal(r, &head) != nil || json.Unmarshal(head.Key, &key) != nil {
+			continue
+		}
+		if key != sectionIPS && key != sectionDeviceGuard {
+			continue
+		}
+		var s settingSectionDTO
+		var typeErr *json.UnmarshalTypeError
+		if err := json.Unmarshal(r, &s); err != nil && !errors.As(err, &typeErr) {
+			continue
+		}
+		s.Key = key
+		// A flag that is not a bool is unknown (nil), which reads as on:
+		// the decoder would otherwise leave it allocated and false.
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(r, &fields)
+		s.HoneypotEnabled, s.Enabled = boolField(fields["honeypot_enabled"]), boolField(fields["enabled"])
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// boolField reads a JSON bool; anything else, or nothing, is nil.
+func boolField(raw json.RawMessage) *bool {
+	var b bool
+	if raw == nil || json.Unmarshal(raw, &b) != nil {
+		return nil
+	}
+	return &b
 }
 
 // Section keys of rest/setting that carry the honeypot (see settingSectionDTO).

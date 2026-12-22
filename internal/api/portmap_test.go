@@ -87,6 +87,18 @@ func TestPortmap(t *testing.T) {
 		t.Errorf("port 1 should be empty, got %+v", s.Ports[0])
 	}
 
+	// A count below the highest occupied port never drops the occupant.
+	small, err := devicelist.Parse(strings.NewReader(`{"devices":[{"shortnames":["EXSW5"],
+		"product":{"name":"Example Switch 5"},"unifi":{"network":{"numberOfPorts":2}}}]}`), devicelist.MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devicelist.Use(small)
+	d = getJSON[PortmapView](t, ts.URL+"/api/portmap")
+	if s := d.Switches[0]; s.Total != 3 || len(s.Ports) != 3 || s.Ports[2].Device != "pc" {
+		t.Errorf("a count of 2 dropped port 3: total=%d ports=%d", s.Total, len(s.Ports))
+	}
+
 	devicelist.Use(nil)
 	d = getJSON[PortmapView](t, ts.URL+"/api/portmap")
 	if s := d.Switches[0]; s.Total != 3 || s.PortsFrom != "" || len(s.Ports) != 3 {

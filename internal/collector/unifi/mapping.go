@@ -127,7 +127,7 @@ func mapDevices(devices []deviceDTO) []emit {
 		if model := deviceModel(d); model != "" {
 			out = append(out, emit{observation.SubjectMAC, mac, observation.AttrModel, model, confUniFiModel})
 		}
-		recordPorts(mac, len(d.PortTable))
+		recordPorts(mac, portTableCount(d))
 		if v := strings.TrimSpace(d.Version); v != "" {
 			out = append(out, emit{observation.SubjectMAC, mac, observation.AttrFirmware, v, confFirmware})
 		}

@@ -56,6 +56,19 @@ var (
 	controllerPorts = map[string]int{}
 )
 
+// portTableCount is a device's port count from its port_table: the highest
+// port_idx, or the number of entries if that is larger (measured equal on
+// the QA controller; either alone could undercount a gap or a missing index).
+func portTableCount(d deviceDTO) int {
+	n := len(d.PortTable)
+	for _, p := range d.PortTable {
+		if p.PortIdx.Set && p.PortIdx.Val > n && p.PortIdx.Val <= 1024 {
+			n = p.PortIdx.Val
+		}
+	}
+	return n
+}
+
 // recordPorts remembers a device's port count from its port_table.
 func recordPorts(mac string, n int) {
 	if n <= 0 {

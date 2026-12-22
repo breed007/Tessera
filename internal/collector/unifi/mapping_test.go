@@ -252,3 +252,18 @@ func TestMapNetworks(t *testing.T) {
 		t.Errorf("vlan = %v, want 10", hint.VLAN)
 	}
 }
+
+// A port table with a gap or an index past its length counts up to the
+// highest port_idx.
+func TestPortTableCountUsesTheHighestIndex(t *testing.T) {
+	var devices []deviceDTO
+	body := `{"data":[{"mac":"00:00:5e:00:53:21","type":"usw","model":"ZZ",
+	  "port_table":[{"port_idx":1},{"port_idx":2},{"port_idx":10}]}]}`
+	if err := decodeData([]byte(body), &devices); err != nil {
+		t.Fatal(err)
+	}
+	mapDevices(devices)
+	if n, _, ok := PortCount([]string{"00:00:5e:00:53:21"}, "ZZ"); !ok || n != 10 {
+		t.Errorf("count = %d,%v; want 10", n, ok)
+	}
+}

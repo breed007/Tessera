@@ -87,12 +87,12 @@ func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 	out := PortmapView{Switches: []SwitchPorts{}}
 	for id, ports := range occ {
 		h := hostByID[id]
-		total, from, ok := unifi.PortCount(macsByHost[id], h.Model)
-		if !ok {
-			for p := range ports { // fall back to the highest occupied port
-				if p > total {
-					total = p
-				}
+		total, from, _ := unifi.PortCount(macsByHost[id], h.Model)
+		// Never drop an occupied port: a count below the highest port in use
+		// (a stale count, or none at all) grows to include it.
+		for p := range ports {
+			if p > total {
+				total = p
 			}
 		}
 		_, icon := s.effectiveIcon(h.Icon, vendorByHost[id], h.OSGuess, h.DeviceClass, h.Model)

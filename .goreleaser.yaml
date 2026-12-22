@@ -42,6 +42,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
+      - NOTICE.md                     # third-party licenses for embedded data (AppleDB is MIT)
       - README.md
       - src: configs/tessera.example.yaml
         dst: tessera.example.yaml
@@ -71,6 +72,8 @@ nfpms:
         type: "config|noreplace"      # never clobber operator edits on upgrade
       - src: configs/tessera.example.yaml
         dst: /usr/share/doc/tessera/tessera.example.yaml   # full annotated reference
+      - src: NOTICE.md
+        dst: /usr/share/doc/tessera/NOTICE.md               # third-party licenses for embedded data
       - dst: /var/lib/tessera
         type: dir
         file_info:

@@ -9,7 +9,8 @@ services:
       - tessera-data:/var/lib/tessera
       # Optional: mount your own config. The default already binds all interfaces
       # (listen_addr: 0.0.0.0:10404), so the UI is reachable on the published port;
-      # create your admin account in the browser on first run.
+      # create your admin account in the browser on first run, with the one-time
+      # setup token from `docker logs tessera` or the volume's setup-token file.
       # - ./config.yaml:/etc/tessera/config.yaml:ro
     environment:
       # Most config is done in the UI. Optionally pre-seed secrets via env:

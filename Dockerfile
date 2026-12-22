@@ -10,7 +10,7 @@ ARG VERSION=docker
 RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" \
 		-o /out/usr/bin/tessera ./cmd/tessera \
  && mkdir -p /out/etc/tessera /out/var/lib/tessera \
- && cp configs/tessera.example.yaml /out/etc/tessera/config.yaml
+ && cp configs/tessera.minimal.yaml /out/etc/tessera/config.yaml
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build --chown=nonroot:nonroot /out /

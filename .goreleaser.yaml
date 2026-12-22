@@ -45,6 +45,8 @@ archives:
       - README.md
       - src: configs/tessera.example.yaml
         dst: tessera.example.yaml
+      - src: configs/tessera.minimal.yaml
+        dst: tessera.minimal.yaml
 
 nfpms:
   - id: packages

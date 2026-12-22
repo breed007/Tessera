@@ -156,10 +156,141 @@ func schemaObjects(ctx context.Context, db *sql.DB) (map[string]schemaObject, er
 		if err := rows.Scan(&o.kind, &o.name, &o.table, &o.sql); err != nil {
 			return nil, err
 		}
-		o.sql.String = strings.Join(strings.Fields(o.sql.String), " ")
+		o.sql.String = normalizeSQL(o.sql.String)
 		out[o.kind+" "+o.name] = o
 	}
 	return out, rows.Err()
+}
+
+// normalizeSQL removes SQL comments and collapses whitespace outside quoted
+// text and identifiers, so two definitions compare equal only when SQLite
+// reads them the same. Joining a "--" comment with the next line comments
+// that line out, which a plain whitespace collapse would hide.
+func normalizeSQL(q string) string {
+	var b strings.Builder
+	space := false
+	emit := func(c byte) {
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteByte(c)
+	}
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		switch {
+		case c == '-' && i+1 < len(q) && q[i+1] == '-':
+			for i < len(q) && q[i] != '\n' {
+				i++
+			}
+			space = true
+		case c == '/' && i+1 < len(q) && q[i+1] == '*':
+			end := strings.Index(q[i+2:], "*/")
+			if end < 0 {
+				i = len(q)
+			} else {
+				i += 2 + end + 1
+			}
+			space = true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
+			space = true
+		case c == '\'' || c == '"' || c == '`' || c == '[':
+			closer := c
+			if c == '[' {
+				closer = ']'
+			}
+			emit(c)
+			for i++; i < len(q); i++ {
+				b.WriteByte(q[i])
+				if q[i] == closer {
+					// A doubled quote is an escaped quote, not the end.
+					if closer != ']' && i+1 < len(q) && q[i+1] == closer {
+						i++
+						b.WriteByte(q[i])
+						continue
+					}
+					break
+				}
+			}
+		default:
+			emit(c)
+		}
+	}
+	return b.String()
+}
+
+// tableShape describes a table as SQLite understands it: every column
+// (name, declared type, not-null, default, primary key, hidden or
+// generated), every foreign key with its actions, and every index with its
+// columns, order, collation and uniqueness. It is compared besides the
+// definition text, so no rewriting of the text can drop or change a column
+// unnoticed.
+func tableShape(ctx context.Context, db *sql.DB, table string) (string, error) {
+	var b strings.Builder
+	dump := func(q string, args ...any) error {
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		cols, err := rows.Columns()
+		if err != nil {
+			return err
+		}
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		for rows.Next() {
+			if err := rows.Scan(ptrs...); err != nil {
+				return err
+			}
+			for _, v := range vals {
+				if bs, ok := v.([]byte); ok {
+					v = string(bs)
+				}
+				fmt.Fprintf(&b, "%#v|", v)
+			}
+			b.WriteByte('\n')
+		}
+		return rows.Err()
+	}
+	if err := dump(`SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid`, table); err != nil {
+		return "", err
+	}
+	b.WriteString("fk\n")
+	if err := dump(`SELECT id, seq, "table", "from", "to", on_update, on_delete, match FROM pragma_foreign_key_list(?) ORDER BY id, seq`, table); err != nil {
+		return "", err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_index_list(?) ORDER BY name`, table)
+	if err != nil {
+		return "", err
+	}
+	var idx []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return "", err
+		}
+		idx = append(idx, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	b.WriteString("idx\n")
+	if err := dump(`SELECT name, "unique", origin, partial FROM pragma_index_list(?) ORDER BY name`, table); err != nil {
+		return "", err
+	}
+	for _, n := range idx {
+		fmt.Fprintf(&b, "idx %s\n", n)
+		if err := dump(`SELECT seqno, cid, name, "desc", coll, key FROM pragma_index_xinfo(?) ORDER BY seqno`, n); err != nil {
+			return "", err
+		}
+	}
+	return b.String(), nil
 }
 
 // sqliteStatTables are the tables ANALYZE creates. They hold planner
@@ -244,6 +375,25 @@ func (s *Store) checkSchemaObjects(ctx context.Context) error {
 	for k := range want {
 		if _, ok := got[k]; !ok {
 			diffs = append(diffs, "missing "+k)
+		}
+	}
+	// Same objects and text; now the structure SQLite actually built.
+	if len(diffs) == 0 {
+		for k, o := range want {
+			if o.kind != "table" {
+				continue
+			}
+			ws, err := tableShape(ctx, refDB, o.name)
+			if err != nil {
+				return err
+			}
+			gs, err := tableShape(ctx, s.db, o.name)
+			if err != nil {
+				return fmt.Errorf("%w (%s: %v)", ErrForeignSchema, k, err)
+			}
+			if ws != gs {
+				diffs = append(diffs, "changed columns, keys or indexes of "+k)
+			}
 		}
 	}
 	if len(diffs) > 0 {

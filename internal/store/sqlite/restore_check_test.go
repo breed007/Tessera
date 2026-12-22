@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -154,5 +155,99 @@ func TestCheckRestoreRefusesDamage(t *testing.T) {
 	}
 	if err := CheckRestore(ctx, p); err == nil {
 		t.Error("a file with overwritten pages was accepted")
+	}
+}
+
+// rewriteSchema edits a table's stored definition directly, as a hostile
+// file can (writable_schema), so the table SQLite builds differs from the
+// one Tessera created.
+func rewriteSchema(t *testing.T, path, table string, edit func(string) string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var def string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	next := edit(def)
+	if next == def {
+		t.Fatalf("edit left the %s definition unchanged", table)
+	}
+	for _, q := range []string{`PRAGMA writable_schema = ON`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = ?`, next, table); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Wes's cases: joining a "--" comment with the next line comments a column
+// out of the table while the text, with whitespace collapsed, still reads
+// the same.
+func TestCheckRestoreRefusesACommentedOutColumn(t *testing.T) {
+	for _, c := range []struct{ table, column string }{
+		{"users", "role"}, {"addresses", "subnet_id"}, {"hosts", "display_name"},
+		{"observations", "written_at"}, {"rule_coverage", "hosts"},
+	} {
+		t.Run(c.table+"."+c.column, func(t *testing.T) {
+			p := migratedFile(t)
+			rewriteSchema(t, p, c.table, func(def string) string {
+				i := strings.Index(def, "\n")
+				for i >= 0 {
+					rest := strings.TrimLeft(def[i+1:], " \t")
+					if strings.HasPrefix(rest, c.column+" ") || strings.HasPrefix(rest, c.column+"\t") {
+						return def[:i] + " " + def[i+1:]
+					}
+					j := strings.Index(def[i+1:], "\n")
+					if j < 0 {
+						break
+					}
+					i += j + 1
+				}
+				return def
+			})
+			if err := CheckRestore(context.Background(), p); !errors.Is(err, ErrForeignSchema) {
+				t.Errorf("→ %v, want ErrForeignSchema", err)
+			}
+		})
+	}
+}
+
+func TestCheckRestoreRefusesChangedColumns(t *testing.T) {
+	for name, c := range map[string]struct{ table, from, to string }{
+		"removed foreign key": {"addresses", "REFERENCES subnets(id) ON DELETE SET NULL", ""},
+		"changed type":        {"users", "role          TEXT", "role          INTEGER"},
+		"changed collation":   {"users", "UNIQUE COLLATE NOCASE", "UNIQUE"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := migratedFile(t)
+			rewriteSchema(t, p, c.table, func(def string) string { return strings.Replace(def, c.from, c.to, 1) })
+			if err := CheckRestore(context.Background(), p); !errors.Is(err, ErrForeignSchema) {
+				t.Errorf("→ %v, want ErrForeignSchema", err)
+			}
+		})
+	}
+}
+
+// Comments and whitespace are dropped only outside quotes: a "--" inside a
+// default string is text.
+func TestNormalizeSQL(t *testing.T) {
+	for in, want := range map[string]string{
+		"a  INT, -- note\n  b INT":        "a INT, b INT",
+		"a INT, -- note b INT":            "a INT,",
+		"a /* x */ INT":                   "a INT",
+		"d TEXT DEFAULT '-- not a  note'": "d TEXT DEFAULT '-- not a  note'",
+		"d TEXT DEFAULT 'it''s  x'":       "d TEXT DEFAULT 'it''s  x'",
+		`"col  name" [other  one]`:        `"col  name" [other  one]`,
+	} {
+		if got := normalizeSQL(in); got != want {
+			t.Errorf("normalizeSQL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

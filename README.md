@@ -280,6 +280,18 @@ The honeypot itself appears as a device of class `decoy`. If the controller is
 unreachable when Tessera starts, the first sweep waits up to 90 seconds and then
 runs with the honeypot exclusions it already had.
 
+**UniFi names and port counts.** Tessera ships no Ubiquiti data. It names
+UniFi gear and counts switch ports from what your controller reports: a
+device's display name, short name or model code, its port table, and a
+client's fingerprint name. For product names the controller does not give, you
+can turn on **Download Ubiquiti's device list** under Settings → Sources (or
+`unifi.device_list: true`). It is off by default. When on, Tessera downloads
+Ubiquiti's public device list from static.ui.com to its data directory, at most
+once a week, keeps the last good copy, and uses it for names and port counts;
+using the list is subject to Ubiquiti's terms. Turning it off removes the copy.
+Without a port count from either, the patch-panel view shows only the ports in
+use and says so.
+
 Tessera also looks for decoys no controller reports: a device with at least
 three open ports where both SSH and a web port accept a connection and then send
 nothing at all. This needs service banners on (`discovery.active_banners`), and

@@ -357,6 +357,21 @@ directly.
 Credentials come from the environment or the encrypted settings store. Local
 authentication methods only.
 
+**UniFi names and port counts (2.0 R1).** Tessera bundles no Ubiquiti data;
+the three lookup tables 1.x shipped had no terms allowing redistribution and
+were removed. The poller names gear by the controller's `model_display`, then
+the opted-in device list, then `shortname`, then the `model` code, and takes a
+switch's port count from the length of its `port_table` (measured on the QA
+controller: it always equals the highest `port_idx`). A client's model is the
+controller's `device_name`, its own fingerprint result; a bare `dev_id` names
+nothing without Ubiquiti's fingerprint database, which Tessera does not have.
+The device list (`internal/devicelist`, `unifi.device_list`, off by default) is
+Ubiquiti's public product list, downloaded on the operator's opt-in to the data
+directory at most weekly, size-capped, validated and kept as the last good
+copy; turning it off deletes it. Its format is unpublished, so the parser reads
+only `devices[].shortnames`, `sysids`, `product.name`/`abbrev` and
+`unifi.network.numberOfPorts`, and rejects a document with none of them.
+
 **Honeypots (2.0 E3).** A UniFi gateway can place a honeypot at an
 operator-chosen address, and it logs any connection to that address as a
 security detection against the connecting client. The address is not in the

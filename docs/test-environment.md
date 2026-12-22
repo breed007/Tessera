@@ -140,6 +140,33 @@ honeypot.
 A baseline 1.1.2 install runs first, so each milestone's build has something to
 be diffed against and upgraded from.
 
+### Working on a copy of the database
+
+A copy carries the instance's stored settings, and stored settings override
+the config file: opened as it is, a copy scans the same ranges, polls the same
+controller and calls the same webhook as the live instance, on the live port.
+So every copy is neutralized first, before any Tessera binary opens it, with
+no exceptions:
+
+```bash
+sudo sqlite3 /var/lib/tessera/tessera.db ".backup /root/scratch/copy.db"
+sudo ./neutralize-db -db /root/scratch/copy.db        # go build ./tools/qa/neutralize-db
+```
+
+`neutralize-db` sets the listen address to 127.0.0.1 on a port other than
+10404, turns off every collector, scan technique, alert and the UniFi device
+list download, empties the scan ranges and the controller, Proxmox and DNS
+addresses, and deletes every stored credential, the webhook URL, every API
+token and every session. It then prints a verification summary (key names and
+counts, never values) and exits non-zero if anything that could send traffic
+is still on; `-check` verifies a copy without changing it. It refuses a path in
+`/var/lib/tessera`.
+
+Then open the copy only with a scratch `-config`: a scratch data directory
+holding the copy, `127.0.0.1` on a port other than 10404, and every source
+off (`configs/demo.yaml` with `dsn` and `listen_addr` changed is a good start).
+Delete copies when done.
+
 ### What only this tier can verify
 
 | Milestone | Check |

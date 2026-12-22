@@ -328,7 +328,7 @@
     const act = canEdit
       ? `<div class="actions"><button type="button" class="button" data-acc="withdraw" data-id="${esc(a.stable_id)}" data-proto="${esc(a.proto || "")}" data-port="${a.port || 0}" aria-label="Withdraw the acceptance of ${esc(title)} on ${esc(a.host || a.stable_id)}">Withdraw acceptance</button></div>`
       : "";
-    return `<li class="ko" data-key="${esc(key)}" tabindex="-1"><h3>${esc(title)} ${sev}</h3>${reason}${now_}${meta}${act}</li>`;
+    return `<li class="ko" data-key="${esc(key)}" tabindex="-1"><h2 class="ko-h">${esc(title)} ${sev}</h2>${reason}${now_}${meta}${act}</li>`;
   }
 
   function acceptedHTML(rows, canEdit, now) {

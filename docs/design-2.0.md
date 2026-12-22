@@ -115,17 +115,24 @@ and findings and appears nowhere else.
 | Mortar | `#d5d9d3` | `#1b2125` | Page ground; the bed between tiles |
 | Bed | `#eef0ec` | `#252c31` | Panels |
 | Ink | `#1d2a31` | `#e3e7e2` | Text |
-| Lapis | `#2c4a86` | `#4f72bd` | Network infrastructure |
-| Verdigris | `#2b7a6f` | `#3aa392` | Servers, VMs, containers, storage |
-| Ochre | `#c08a26` | `#d9a540` | Computers, phones, tablets |
-| Porphyry | `#7a3a5a` | `#a9557f` | Media, speakers, displays |
-| Olive | `#77863a` | `#9aad50` | IoT and VoIP |
-| Umber | `#6b5440` | `#9a7a5c` | Printers and cameras |
-| Stone | `#a3a8a4` | `#5f686c` | Not yet identified (unglazed) |
+| Lapis | `#2c4985` | `#395ba3` | Network infrastructure |
+| Verdigris | `#4b988c` | `#4cb2a1` | Servers, VMs, containers, storage |
+| Ochre | `#b78117` | `#cc9931` | Computers, phones, tablets |
+| Porphyry | `#753555` | `#93416b` | Media, speakers, displays |
+| Olive | `#a8b96c` | `#c1d678` | IoT and VoIP |
+| Umber | `#7d6550` | `#97785a` | Printers and cameras |
+| Stone | `#666b67` | `#757f83` | Not yet identified (unglazed) |
 | Cinnabar | `#b4302a` | `#e0574e` | Conflicts and findings only |
 
-Families are distinguished by state marks and labels as well as hue; color is
-never the only carrier (U8 checks this under color-vision simulation).
+Families are distinguished by lightness as well as hue, so they survive
+color-vision deficiency. The glazes sit in four lightness bands, each band at
+least 1.4:1 from the next: lapis and porphyry darkest, then umber and stone,
+then verdigris and ochre, then olive. Within a band the two glazes differ
+by color (ΔE ≥ 10 under normal vision and protanopia, deuteranopia and
+tritanopia simulation) but not by lightness. The U8 audit enforces both bars
+on every pair and reports the three in-band pairs as open until one glaze of
+each carries a non-hue mark (docs/accessibility-2.0.md). Labels, the legend
+and each tile's tooltip name the family in words.
 
 ### Type
 

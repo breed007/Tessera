@@ -131,11 +131,18 @@
 @media (max-width: 760px) {
   .set-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .set-nav ul { position: static; display: flex; flex-wrap: wrap; gap: 4px; }
-  .set-nav a { padding: 6px 10px; border: 1px solid var(--rule); min-height: 24px; }
+  .set-nav a { padding: 6px 10px; border: 1px solid var(--rule); min-height: 44px; }
   .set-nav a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--ink); }
   .set-roles div, .set-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .set-head .button { margin-left: 0; }
   /* The audit table fits the screen: fixed columns, and every cell wraps. */
   .set-audit { width: 100%; table-layout: fixed; }
   .set-audit td:first-child { white-space: normal; }
+}
+
+/* Touch targets (U8; the rest are in shell.css): the compact buttons above
+   and the guided start's links grow to 44 px where the pointer is a finger. */
+@media (max-width: 720px), (pointer: coarse) {
+  .set-suggest .button.quiet, .secret .button.quiet { min-height: 44px; }
+  .welcome li > a { display: inline-flex; align-items: center; min-height: 44px; }
 }

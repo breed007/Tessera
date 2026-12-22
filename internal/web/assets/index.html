@@ -16,6 +16,7 @@
   <script src="appearance.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <header class="top">
     <p class="mark"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><rect class="m-infra" x="1" y="1" width="11" height="11" rx="2"/><rect class="m-compute" x="14" y="1" width="11" height="11" rx="2"/><rect class="m-personal" x="1" y="14" width="11" height="11" rx="2"/><rect class="m-empty" x="15" y="15" width="9" height="9" rx="1"/></svg>Tessera</p>
     <button type="button" id="nav-search" class="top-search" aria-keyshortcuts="Meta+K Control+K /"></button>
@@ -80,7 +81,7 @@
     </section>
   </nav>
 
-  <main>
+  <main id="main" tabindex="-1">
     <div id="view-network" class="view hidden">
       <div class="network">
         <section class="floor" aria-labelledby="net-title">
@@ -175,13 +176,13 @@
 
       <section class="panel">
         <h2>Inventory</h2>
-        <input type="search" id="host-search" class="search" placeholder="Search name, IP, MAC, vendor, model, tag…" autocomplete="off">
+        <input type="search" id="host-search" class="search" aria-label="Search devices" placeholder="Search name, IP, MAC, vendor, model, tag…" autocomplete="off">
         <div id="inv-filterbar" class="filterbar"></div>
         <div id="bulk-bar" class="bulk-bar hidden"></div>
         <table id="hosts">
           <thead>
             <tr>
-              <th id="sel-th" class="sel-col"></th>
+              <th id="sel-th" class="sel-col"><span class="sr-only">Select</span></th>
               <th data-sort="status">Status</th>
               <th data-sort="name">Name</th>
               <th data-sort="device">Device / Hardware</th>
@@ -202,9 +203,9 @@
       <section class="panel">
         <h2>Observations <span id="obs-total" class="badge"></span></h2>
         <div class="obs-filters">
-          <input type="search" id="obs-q" class="search" placeholder="Search subject or value…" autocomplete="off">
-          <select id="obs-source"><option value="">All sources</option></select>
-          <select id="obs-attr"><option value="">All attributes</option></select>
+          <input type="search" id="obs-q" class="search" aria-label="Search observations" placeholder="Search subject or value…" autocomplete="off">
+          <select id="obs-source" aria-label="Source"><option value="">All sources</option></select>
+          <select id="obs-attr" aria-label="Attribute"><option value="">All attributes</option></select>
         </div>
         <table class="obs full">
           <thead><tr><th>Time</th><th>Source</th><th>Subject</th><th>Attribute</th><th>Value</th><th>Conf</th></tr></thead>
@@ -267,22 +268,23 @@
   <div id="tip" class="tip hidden" aria-hidden="true"></div>
 
   <div id="palette" class="palette hidden">
-    <div class="palette-box">
-      <input type="text" id="palette-input" placeholder="Search devices, subnets, services…  (Esc to close)" autocomplete="off" spellcheck="false">
-      <div id="palette-results" class="palette-results"></div>
+    <div class="palette-box" role="dialog" aria-modal="true" aria-label="Find">
+      <input type="text" id="palette-input" role="combobox" aria-label="Find a device, network or service" aria-expanded="true" aria-controls="palette-results" aria-autocomplete="list" placeholder="Search devices, subnets, services…  (Esc to close)" autocomplete="off" spellcheck="false">
+      <div id="palette-results" class="palette-results" role="listbox" aria-label="Matches"></div>
+      <p id="palette-live" class="sr-only" role="status" aria-live="polite"></p>
     </div>
   </div>
 
-  <div id="login" class="login-overlay hidden">
+  <div id="login" class="login-overlay hidden" role="main">
     <div id="login-appearance" class="login-appearance"></div>
     <form id="login-form" class="login-card hidden">
       <img class="logo-lg" src="icons/tessera-icon.svg" alt="">
-      <h2>Tessera</h2>
-      <label>Username</label>
+      <h1>Sign in to Tessera</h1>
+      <label for="login-user">Username</label>
       <input type="text" id="login-user" autocomplete="username">
-      <label>Password</label>
+      <label for="login-pass">Password</label>
       <input type="password" id="login-pass" autocomplete="current-password">
-      <div id="login-error" class="login-error"></div>
+      <div id="login-error" class="login-error" role="alert"></div>
       <button type="submit" class="primary">Sign in</button>
     </form>
 

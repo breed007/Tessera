@@ -31,6 +31,16 @@
         if (valid(f, v)) out[f] = v;
       } catch (e) { /* storage unavailable: keep the default */ }
     }
+    // A signed-in account's saved choice wins over this browser's copy, as in
+    // reconcile below. The server puts it in the tessera_prefs cookie on the
+    // page response ("dark.large.compact"), so it is here before the first
+    // paint even in a browser that has never seen the account.
+    var m = /(?:^|;\s*)tessera_prefs=([a-z]+)\.([a-z]+)\.([a-z]+)/.exec(document.cookie || "");
+    if (m) {
+      if (valid("appearance", m[1])) out.appearance = m[1];
+      if (valid("text_size", m[2])) out.text_size = m[2];
+      if (valid("density", m[3])) out.density = m[3];
+    }
     return out;
   }
 

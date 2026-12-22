@@ -13,11 +13,16 @@ async function mutate(fn) {
   try { await fn(); } finally { mutating = false; }
 }
 
+// drain reads and discards a response body nobody needs. An unread body
+// (most often a 401 or an error) leaves the request open in the browser,
+// which holds a connection and never reports the load as finished.
+function drain(r) { r.arrayBuffer().catch(() => {}); return r; }
+
 async function api(method, path, body) {
   const opts = { method, headers: {} };
   if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   const r = await fetch(path, opts);
-  if (r.status === 401) { showLogin(); throw new Error("unauthorized"); }
+  if (r.status === 401) { drain(r); showLogin(); throw new Error("unauthorized"); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r.json().catch(() => null);
 }
@@ -48,10 +53,10 @@ async function loadIcons(force) { if (force || !iconCache) iconCache = await get
 async function savePrefs(prefs) {
   if (!me) return;
   try {
-    await fetch("/api/me/preferences", {
+    drain(await fetch("/api/me/preferences", {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ appearance: prefs.appearance, text_size: prefs.text_size, density: prefs.density }),
-    });
+    }));
   } catch { /* offline: the local copy still applies */ }
 }
 
@@ -89,7 +94,7 @@ $("login-form").onsubmit = async (e) => {
     await fetch("/api/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: $("login-user").value, password: $("login-pass").value }),
-    }).then((r) => { if (!r.ok) throw 0; });
+    }).then((r) => { drain(r); if (!r.ok) throw 0; });
     location.reload();
   } catch { $("login-error").textContent = "Invalid username or password"; }
 };
@@ -114,6 +119,7 @@ $("setup-form").onsubmit = async (e) => {
       body: JSON.stringify({ token, username: user, password: pass }),
     });
   } catch { return stop("Tessera did not answer. Check that the service is running, then try again.", "su-user"); }
+  if (r.status === 401 || r.status === 410) drain(r);
   if (r.status === 401) return stop("That setup token is not the one this server printed. Copy it again from the log or the setup-token file; it changes each time the service restarts before setup.", "su-token");
   if (r.status === 410) { location.reload(); return; } // someone finished setup already: sign in
   if (!r.ok) return stop(`Not set up: ${(await r.json().catch(() => ({}))).error || r.statusText}.`, "su-user");
@@ -1751,7 +1757,7 @@ async function restartTessera(btn) {
   if (btn) btn.textContent = "Restarting…";
   await sleepMs(1500);
   for (let i = 0; i < 40; i++) {
-    try { const r = await fetch("/api/version", { cache: "no-store" }); if (r.ok) break; } catch { /* still down */ }
+    try { const r = drain(await fetch("/api/version", { cache: "no-store" })); if (r.ok) break; } catch { /* still down */ }
     await sleepMs(1000);
   }
   location.reload();
@@ -2158,6 +2164,7 @@ const SECTION_RENDER = {
         try {
           const r = await fetch("/api/restore", { method: "POST", body: f, credentials: "same-origin" });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+          drain(r);
         } catch (e) {
           confirmBox.innerHTML = "";
           err.textContent = `Not restored: ${errText(e)}. The current data is untouched.`;
@@ -2166,7 +2173,7 @@ const SECTION_RENDER = {
         confirmBox.innerHTML = `<p class="set-sentence" role="status">Restoring. Tessera is restarting; this page reloads when it is back, and you sign in with an account from the backup.</p>`;
         await sleepMs(2000);
         for (let i = 0; i < 60; i++) {
-          try { const r = await fetch("/api/version", { cache: "no-store" }); if (r.ok) break; } catch { /* still down */ }
+          try { const r = drain(await fetch("/api/version", { cache: "no-store" })); if (r.ok) break; } catch { /* still down */ }
           await sleepMs(1000);
         }
         location.reload();
@@ -3361,7 +3368,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 async function init() {
-  try { me = await fetch("/api/me").then((r) => (r.ok ? r.json() : Promise.reject())); }
+  try { me = await fetch("/api/me").then((r) => (r.ok ? r.json() : Promise.reject(drain(r)))); }
   catch { showLogin(); return; }
   hideLogin(); syncPrefs(); renderUserbar(); setupSortHeaders(); setupObservations(); renderFooter();
   $("palette-input").oninput = (e) => { paletteSel = 0; renderPaletteResults(e.target.value); };

@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"testing/fstest"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
@@ -95,11 +97,21 @@ var ErrNewerSchema = errors.New("written by a newer version of Tessera")
 // with an older understanding of its tables, and migrating it cannot go
 // backward, so it is refused before anything is replaced.
 func CheckRestore(ctx context.Context, path string) error {
-	st, err := Open(path)
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	// An uploaded file is hostile until proven otherwise: nothing in its
+	// schema may run unsafe functions, and checking it writes nothing.
+	for _, p := range []string{"PRAGMA trusted_schema = OFF", "PRAGMA query_only = ON"} {
+		if _, err := db.ExecContext(ctx, p); err != nil {
+			return fmt.Errorf("sqlite: %s: %w", p, err)
+		}
+	}
+	st := &Store{db: db}
 	_, unknown, err := st.InspectSchema(ctx)
 	if err != nil {
 		return err
@@ -107,7 +119,317 @@ func CheckRestore(ctx context.Context, path string) error {
 	if len(unknown) > 0 {
 		return fmt.Errorf("%w (it records migrations this version does not know: %s)", ErrNewerSchema, strings.Join(unknown, ", "))
 	}
+	// The schema is compared before anything reads the tables, so a check
+	// constraint or other expression in a foreign definition never runs.
+	if err := st.checkSchemaObjects(ctx); err != nil {
+		return err
+	}
+	return st.checkIntegrity(ctx)
+}
+
+// ErrForeignSchema means a file's schema is not exactly the one Tessera's
+// migrations create: an extra trigger, view, table, index or column, or a
+// definition that differs. A trigger in a restored backup would outlive
+// every check made on the rows (one could plant a session each time
+// sessions are cleared), so anything Tessera did not create is refused.
+var ErrForeignSchema = errors.New("its schema has objects or definitions Tessera did not create")
+
+// ErrDamaged means a file failed SQLite's integrity or foreign key check.
+var ErrDamaged = errors.New("it is damaged")
+
+// schemaObject is one row of sqlite_master, compared on everything but the
+// root page. sql is NULL for an index SQLite creates for a constraint.
+type schemaObject struct {
+	kind, name, table string
+	sql               sql.NullString
+}
+
+func schemaObjects(ctx context.Context, db *sql.DB) (map[string]schemaObject, error) {
+	rows, err := db.QueryContext(ctx, `SELECT type, name, tbl_name, sql FROM sqlite_master`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]schemaObject{}
+	for rows.Next() {
+		var o schemaObject
+		if err := rows.Scan(&o.kind, &o.name, &o.table, &o.sql); err != nil {
+			return nil, err
+		}
+		o.sql.String = normalizeSQL(o.sql.String)
+		out[o.kind+" "+o.name] = o
+	}
+	return out, rows.Err()
+}
+
+// normalizeSQL removes SQL comments and collapses whitespace outside quoted
+// text and identifiers, so two definitions compare equal only when SQLite
+// reads them the same. Joining a "--" comment with the next line comments
+// that line out, which a plain whitespace collapse would hide.
+func normalizeSQL(q string) string {
+	var b strings.Builder
+	space := false
+	emit := func(c byte) {
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteByte(c)
+	}
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		switch {
+		case c == '-' && i+1 < len(q) && q[i+1] == '-':
+			for i < len(q) && q[i] != '\n' {
+				i++
+			}
+			space = true
+		case c == '/' && i+1 < len(q) && q[i+1] == '*':
+			end := strings.Index(q[i+2:], "*/")
+			if end < 0 {
+				i = len(q)
+			} else {
+				i += 2 + end + 1
+			}
+			space = true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
+			space = true
+		case c == '\'' || c == '"' || c == '`' || c == '[':
+			closer := c
+			if c == '[' {
+				closer = ']'
+			}
+			emit(c)
+			for i++; i < len(q); i++ {
+				b.WriteByte(q[i])
+				if q[i] == closer {
+					// A doubled quote is an escaped quote, not the end.
+					if closer != ']' && i+1 < len(q) && q[i+1] == closer {
+						i++
+						b.WriteByte(q[i])
+						continue
+					}
+					break
+				}
+			}
+		default:
+			emit(c)
+		}
+	}
+	return b.String()
+}
+
+// tableShape describes a table as SQLite understands it: every column
+// (name, declared type, not-null, default, primary key, hidden or
+// generated), every foreign key with its actions, and every index with its
+// columns, order, collation and uniqueness. It is compared besides the
+// definition text, so no rewriting of the text can drop or change a column
+// unnoticed.
+func tableShape(ctx context.Context, db *sql.DB, table string) (string, error) {
+	var b strings.Builder
+	dump := func(q string, args ...any) error {
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		cols, err := rows.Columns()
+		if err != nil {
+			return err
+		}
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		for rows.Next() {
+			if err := rows.Scan(ptrs...); err != nil {
+				return err
+			}
+			for _, v := range vals {
+				if bs, ok := v.([]byte); ok {
+					v = string(bs)
+				}
+				fmt.Fprintf(&b, "%#v|", v)
+			}
+			b.WriteByte('\n')
+		}
+		return rows.Err()
+	}
+	if err := dump(`SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid`, table); err != nil {
+		return "", err
+	}
+	b.WriteString("fk\n")
+	if err := dump(`SELECT id, seq, "table", "from", "to", on_update, on_delete, match FROM pragma_foreign_key_list(?) ORDER BY id, seq`, table); err != nil {
+		return "", err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_index_list(?) ORDER BY name`, table)
+	if err != nil {
+		return "", err
+	}
+	var idx []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return "", err
+		}
+		idx = append(idx, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	b.WriteString("idx\n")
+	if err := dump(`SELECT name, "unique", origin, partial FROM pragma_index_list(?) ORDER BY name`, table); err != nil {
+		return "", err
+	}
+	for _, n := range idx {
+		fmt.Fprintf(&b, "idx %s\n", n)
+		if err := dump(`SELECT seqno, cid, name, "desc", coll, key FROM pragma_index_xinfo(?) ORDER BY seqno`, n); err != nil {
+			return "", err
+		}
+	}
+	return b.String(), nil
+}
+
+// sqliteStatTables are the tables ANALYZE creates. They hold planner
+// statistics only, so a file may carry them, but only in SQLite's own form.
+var sqliteStatTables = map[string]string{
+	"sqlite_stat1": "CREATE TABLE sqlite_stat1(tbl,idx,stat)",
+	"sqlite_stat4": "CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)",
+}
+
+// checkSchemaObjects compares the file's schema with the one this build's
+// migrations create for the migrations the file records. The history must
+// be a prefix of this build's migrations, in order, as every Tessera
+// database's is.
+func (s *Store) checkSchemaObjects(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return err
+	}
+	var applied []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return err
+		}
+		applied = append(applied, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	names, err := fs.Glob(migrationsFS, "migrations/*.up.sql")
+	if err != nil {
+		return err
+	}
+	sort.Strings(names)
+	if len(applied) > len(names) {
+		return fmt.Errorf("%w (more migrations than this build has)", ErrForeignSchema)
+	}
+	ref := fstest.MapFS{}
+	for i, v := range applied {
+		n := names[i]
+		if strings.TrimSuffix(strings.TrimPrefix(n, "migrations/"), ".up.sql") != v {
+			return fmt.Errorf("%w (its migration history skips or reorders migrations at %s)", ErrForeignSchema, v)
+		}
+		b, err := fs.ReadFile(migrationsFS, n)
+		if err != nil {
+			return err
+		}
+		ref[strings.TrimPrefix(n, "migrations/")] = &fstest.MapFile{Data: b}
+	}
+	refDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return err
+	}
+	defer refDB.Close()
+	refDB.SetMaxOpenConns(1)
+	refDB.SetMaxIdleConns(1)
+	if err := store.RunMigrations(ctx, refDB, ref); err != nil {
+		return fmt.Errorf("sqlite: build the reference schema: %w", err)
+	}
+	want, err := schemaObjects(ctx, refDB)
+	if err != nil {
+		return err
+	}
+	got, err := schemaObjects(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	var diffs []string
+	for k, o := range got {
+		w, ok := want[k]
+		switch {
+		case !ok && o.kind == "table" && sqliteStatTables[o.name] != "" && o.sql.String == sqliteStatTables[o.name]:
+			// planner statistics from ANALYZE
+		case !ok:
+			diffs = append(diffs, "unexpected "+k)
+		case w != o:
+			diffs = append(diffs, "changed "+k)
+		}
+	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			diffs = append(diffs, "missing "+k)
+		}
+	}
+	// Same objects and text; now the structure SQLite actually built.
+	if len(diffs) == 0 {
+		for k, o := range want {
+			if o.kind != "table" {
+				continue
+			}
+			ws, err := tableShape(ctx, refDB, o.name)
+			if err != nil {
+				return err
+			}
+			gs, err := tableShape(ctx, s.db, o.name)
+			if err != nil {
+				return fmt.Errorf("%w (%s: %v)", ErrForeignSchema, k, err)
+			}
+			if ws != gs {
+				diffs = append(diffs, "changed columns, keys or indexes of "+k)
+			}
+		}
+	}
+	if len(diffs) > 0 {
+		sort.Strings(diffs)
+		if len(diffs) > 5 {
+			diffs = append(diffs[:5], fmt.Sprintf("and %d more", len(diffs)-5))
+		}
+		return fmt.Errorf("%w: %s", ErrForeignSchema, strings.Join(diffs, "; "))
+	}
 	return nil
+}
+
+// checkIntegrity runs SQLite's integrity and foreign key checks. Run only
+// after checkSchemaObjects: integrity_check evaluates CHECK constraints.
+func (s *Store) checkIntegrity(ctx context.Context) error {
+	var res string
+	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&res); err != nil {
+		return fmt.Errorf("%w (%v)", ErrDamaged, err)
+	}
+	if res != "ok" {
+		return fmt.Errorf("%w (integrity check: %s)", ErrDamaged, res)
+	}
+	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("%w (%v)", ErrDamaged, err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var table string
+		var rowid sql.NullInt64
+		var parent string
+		var fkid int
+		_ = rows.Scan(&table, &rowid, &parent, &fkid)
+		return fmt.Errorf("%w (a row in %s points at a missing %s row)", ErrDamaged, table, parent)
+	}
+	return rows.Err()
 }
 
 // InspectSchema reports how many migrations this database records and which of
@@ -1194,11 +1516,54 @@ func (s *Store) AvailabilityForHost(ctx context.Context, stableID string) ([]ent
 
 // Backup writes a consistent snapshot of the database to destPath using
 // SQLite's VACUUM INTO (safe to run on a live DB; destPath must not exist).
+// Sign-in sessions are left out: the copy is emptied of them and vacuumed
+// again, so not even their freed pages remain in the file.
 func (s *Store) Backup(ctx context.Context, destPath string) error {
 	if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath)
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {
+		return err
+	}
+	if err := dropSessions(ctx, destPath); err != nil {
+		_ = os.Remove(destPath)
+		return fmt.Errorf("sqlite: strip sessions from backup: %w", err)
+	}
+	return nil
+}
+
+// dropSessions deletes every sign-in session from the database file at path
+// and vacuums it, so the rows leave no trace in free pages. Used on a backup
+// copy, which must never carry a sign-in.
+func dropSessions(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='sessions'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `VACUUM`)
+	return err
+}
+
+// ClearSessions ends every sign-in session in this database and vacuums the
+// file. A restore calls it on the staged copy before swapping it in, so a
+// restore never signs anyone in, including the admin who ran it.
+func (s *Store) ClearSessions(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `VACUUM`)
 	return err
 }
 

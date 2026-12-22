@@ -3,6 +3,7 @@ package api
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -110,7 +111,10 @@ func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	if err := s.accounts.DeleteAPIToken(r.Context(), who.username, id); err != nil {
+	if err := s.accounts.DeleteAPIToken(r.Context(), who.username, id); errors.Is(err, account.ErrTokenNotFound) {
+		writeErr(w, http.StatusNotFound, "no such API token")
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}

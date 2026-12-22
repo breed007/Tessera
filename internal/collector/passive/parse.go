@@ -10,6 +10,7 @@
 package passive
 
 import (
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -172,7 +173,7 @@ func handleDHCPv4(payload []byte, ts time.Time) []emit {
 		return nil
 	}
 	var d layers.DHCPv4
-	if err := d.DecodeFromBytes(payload, gopacket.NilDecodeFeedback); err != nil {
+	if err := decodeLayer(&d, payload); err != nil {
 		return nil
 	}
 	if len(d.ClientHWAddr) != 6 {
@@ -214,7 +215,7 @@ func handleDHCPv4(payload []byte, ts time.Time) []emit {
 // device is keyed by its source MAC (DHCPv6 has no chaddr).
 func handleDHCPv6(payload []byte, srcMAC string, ts time.Time) []emit {
 	var d layers.DHCPv6
-	if err := d.DecodeFromBytes(payload, gopacket.NilDecodeFeedback); err != nil || srcMAC == "" {
+	if err := decodeLayer(&d, payload); err != nil || srcMAC == "" {
 		return nil
 	}
 	for _, opt := range d.Options {
@@ -236,7 +237,7 @@ func handleDHCPv6(payload []byte, srcMAC string, ts time.Time) []emit {
 // scanned.
 func handleMDNS(payload []byte, srcMAC, srcIP string, ts time.Time) []emit {
 	var dns layers.DNS
-	if err := dns.DecodeFromBytes(payload, gopacket.NilDecodeFeedback); err != nil || srcMAC == "" {
+	if err := decodeLayer(&dns, payload); err != nil || srcMAC == "" {
 		return nil
 	}
 	var out []emit
@@ -449,6 +450,20 @@ func handleNBNS(payload []byte, srcMAC, srcIP string, ts time.Time) []emit {
 }
 
 // ── parsing helpers ──────────────────────────────────────────────────────────
+
+// decodeLayer runs a gopacket decoder on an untrusted payload and turns a
+// panic inside it into an error. Decoding a layer directly bypasses the
+// recovery gopacket.NewPacket does, and gopacket has slicing bugs on crafted
+// input: the DNS SVCB/HTTPS record decoder reads past a short value (found
+// by FuzzUDPPayloads), and the DHCPv4 hlen wrap guarded in handleDHCPv4.
+func decodeLayer(l gopacket.DecodingLayer, payload []byte) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("passive: decoder panicked: %v", r)
+		}
+	}()
+	return l.DecodeFromBytes(payload, gopacket.NilDecodeFeedback)
+}
 
 // joinBytes renders a byte slice as comma-joined decimal numbers (the DHCP
 // fingerprint encoding).

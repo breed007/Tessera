@@ -48,6 +48,10 @@ archives:
         dst: tessera.example.yaml
       - src: configs/tessera.minimal.yaml
         dst: tessera.minimal.yaml
+      # For scripts/install.sh on hosts with no package manager: the unit and
+      # setup script come inside the checksummed archive.
+      - deploy/tessera.service
+      - deploy/scripts/postinstall.sh
 
 nfpms:
   - id: packages
@@ -91,12 +95,14 @@ nfpms:
 checksum:
   name_template: "checksums.txt"
 
+# The release body is the hand-written notes, not the raw git log: they
+# carry the upgrade notes an operator needs before installing.
 changelog:
-  use: git
-  sort: asc
+  disable: true
 
 release:
   github:
     owner: breed007
     name: Tessera
   draft: true
+  header: '{{ readFile "docs/release-notes-2.0.md" }}'

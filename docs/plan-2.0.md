@@ -155,7 +155,8 @@ not on the list.
 
 **Release gate (R2):** the release candidate runs on the QA instance for seven
 days. Wes runs the full regression — fuzzing, the API abuse sweep, the race
-suite three times, the four standing CI claims, an upgrade from a 1.1.2 database,
+suite three times, the three CI checks (build, vet and test; the
+capture-enabled build; the goreleaser config check), an upgrade from a 1.1.2 database,
 and a pass through every screen at desktop and phone width in both themes.
 
 **Clean room.** Every detection, identifier and naming rule in 2.0 is written from

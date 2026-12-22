@@ -72,15 +72,10 @@ func TestUpgradeEndsSessionsOfARenamedAccount(t *testing.T) {
 		('orphan', 'nobody', 'viewer', '2026-11-10T10:00:00.000Z')`)
 	db.Close()
 
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := st.db.QueryContext(ctx, `SELECT token, user_id FROM sessions ORDER BY token`)
+	// Up to 0031 only: 0032 drops every session (see the test below).
+	db = dbUpTo(t, path, 31)
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT token, user_id FROM sessions ORDER BY token`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,5 +97,41 @@ func TestUpgradeEndsSessionsOfARenamedAccount(t *testing.T) {
 		if got[tok] != id {
 			t.Errorf("session %s → account %d, want %d (all: %v)", tok, got[tok], id, got)
 		}
+	}
+}
+
+// 0032 drops every plain-text session and rekeys the table on the token's
+// hash: everyone signs in again once after the upgrade.
+func TestUpgradeDropsPlainTextSessions(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v0031.db")
+	db := dbUpTo(t, path, 31)
+	if _, err := db.Exec(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at)
+		VALUES (1, 'ada', 'x', 'admin', '2026-11-01T08:00:00.000Z', '2026-11-01T08:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO sessions (token, user_id, username, role, expires_at)
+		VALUES ('plain-token', 1, 'ada', 'admin', '2099-01-01T00:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sessions`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("%d sessions survived the upgrade, want 0", n)
+	}
+	if _, err := st.db.ExecContext(ctx, `SELECT token FROM sessions`); err == nil {
+		t.Error("sessions still has a plain token column")
 	}
 }

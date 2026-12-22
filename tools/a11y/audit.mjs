@@ -70,7 +70,9 @@ ws.addEventListener("message", (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); return; }
   if (d.method === "Network.requestWillBeSent") { inflight.add(d.params.requestId); lastNet = Date.now(); }
-  if (d.method === "Network.loadingFinished" || d.method === "Network.loadingFailed") { inflight.delete(d.params.requestId); lastNet = Date.now(); }
+  // A response counts as done once it arrives: a page may leave a body it
+  // does not need unread, and then Chrome never reports loadingFinished.
+  if (d.method === "Network.responseReceived" || d.method === "Network.loadingFinished" || d.method === "Network.loadingFailed") { inflight.delete(d.params.requestId); lastNet = Date.now(); }
   const fn = listeners.get(d.method);
   if (fn) fn(d.params);
 });

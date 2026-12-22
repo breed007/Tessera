@@ -63,6 +63,10 @@ type Blind struct {
 	Detail  string `json:"detail,omitempty"`  // the underlying error, when there is one
 	// Since is when an ongoing problem began, for the entries that have one.
 	Since *time.Time `json:"since,omitempty"`
+	// Kept is, on an unreadable honeypot list, how many controller
+	// exclusions are still in effect. Absent when no count is stated (a
+	// viewer), so a zero here always means none.
+	Kept *int `json:"kept,omitempty"`
 }
 
 // Blind ids.
@@ -223,7 +227,11 @@ func HoneypotUnread(name string, since time.Time, detail string, kept int) Blind
 	default:
 		r += "Tessera has no honeypot exclusions from it to keep, so a honeypot set up on the controller is not excluded from probing until the list can be read."
 	}
-	return Blind{ID: BlindHoneypotUnread, Subject: name, Reason: r, Detail: detail, Since: &since}
+	b := Blind{ID: BlindHoneypotUnread, Subject: name, Reason: r, Detail: detail, Since: &since}
+	if kept >= 0 {
+		b.Kept = &kept
+	}
+	return b
 }
 
 // ControllerExclusions counts the controller-declared exclusions in effect.

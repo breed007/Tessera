@@ -271,7 +271,7 @@ test("with no raw error from the server, a source shows none", () => {
 const honeypotBlind = (over) => ({
   id: "honeypot_list_unread", subject: "unifi", since: iso(30),
   reason: `The UniFi controller's honeypot list has not been readable since ${iso(30)}. Tessera is keeping the 2 honeypot exclusions it last read, so those addresses are still not probed, but a honeypot added on the controller since then is not excluded until the list can be read again.`,
-  detail: "zz-detail: device_guard.decoys was a string", ...over,
+  detail: "zz-detail: device_guard.decoys was a string", kept: 2, ...over,
 });
 
 test("a controller whose honeypot list cannot be read says so, since when, and what to check", () => {
@@ -303,13 +303,23 @@ test("a viewer's honeypot warning is the plain sentence only", () => {
   // The API strips the detail for a viewer and states no count of kept
   // exclusions; the screen then shows neither.
   const viewerReason = `The UniFi controller's honeypot list has not been readable since ${iso(30)}. Any honeypot exclusions Tessera last read from it stay in place, but a honeypot added on the controller since then is not excluded until the list can be read again.`;
-  const c = cov({ running: ["unifi"], collectors: [health()], cannot_see: [honeypotBlind({ detail: undefined, reason: viewerReason })] });
+  const c = cov({ running: ["unifi"], collectors: [health()], cannot_see: [honeypotBlind({ detail: undefined, kept: undefined, reason: viewerReason })] });
   const html = S.sourcesHTML(c, [], { now: NOW, when, isAdmin: false });
+  assert.ok(text(html).includes("The UniFi controller is read, but its honeypot list is not. Any honeypot exclusions Tessera last read from it stay in place; a honeypot added on the controller since then is not excluded."), text(html));
   assert.ok(text(html).includes(`has not been readable since [${iso(30)}]. Any honeypot exclusions Tessera last read from it stay in place`), text(html));
   assert.ok(!/keeping the \d|no honeypot exclusions/.test(text(html)), "a viewer is told no count");
   assert.ok(!html.includes("What the source said"));
   assert.ok(!html.includes("zz-detail"));
   assert.ok(text(html).includes("Settings are open to administrators."));
+});
+
+test("with no honeypot exclusion ever read, the top sentence does not claim any are kept", () => {
+  const reason = `The UniFi controller's honeypot list has not been readable since ${iso(30)}. Tessera has no honeypot exclusions from it to keep, so a honeypot set up on the controller is not excluded from probing until the list can be read.`;
+  const c = cov({ running: ["unifi"], collectors: [health()], cannot_see: [honeypotBlind({ kept: 0, reason })] });
+  const page = text(S.sourcesHTML(c, [], { now: NOW, when, isAdmin: true }));
+  assert.ok(page.includes("The UniFi controller is read, but its honeypot list is not. Tessera has no honeypot exclusions from it to keep, so no honeypot on the controller is excluded from probing."), page);
+  assert.ok(!page.includes("keeping the honeypot exclusions"), page);
+  assert.ok(!page.includes("stay in place"), page);
 });
 
 test("the honeypot warning clears when the list reads again", () => {

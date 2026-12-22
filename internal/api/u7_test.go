@@ -27,6 +27,13 @@ import (
 // Settings, users, tokens and setup tests (2.0 U7). Data is synthetic.
 func u7Server(t *testing.T) (*httptest.Server, *sqlite.Store, *account.Manager) {
 	t.Helper()
+	ts, st, accounts, _ := u7ServerAt(t)
+	return ts, st, accounts
+}
+
+// u7ServerAt is u7Server that also returns the database file's path.
+func u7ServerAt(t *testing.T) (*httptest.Server, *sqlite.Store, *account.Manager, string) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := sqlite.Open(filepath.Join(dir, "u7.db"))
@@ -46,7 +53,7 @@ func u7Server(t *testing.T) (*httptest.Server, *sqlite.Store, *account.Manager) 
 	})
 	ts := httptest.NewServer(srv.routes())
 	t.Cleanup(ts.Close)
-	return ts, st, accounts
+	return ts, st, accounts, filepath.Join(dir, "u7.db")
 }
 
 // u7Do sends one request with a bearer token or a session cookie and returns

@@ -7,17 +7,25 @@
 // keeps the last good copy. With it off, nothing is fetched, any earlier copy
 // is removed, and names and port counts come from the controller alone.
 //
-// The list's format is Ubiquiti's and unpublished. The parser reads only the
-// fields below, tolerates everything else, and rejects a document that has
-// none of them, so a changed format degrades to "no list", never to wrong
-// names:
+// The list's format is Ubiquiti's and unpublished. Read from outside, it is
+// {"devices": [...]} with about two thousand product records; the parser
+// reads only the fields below, all optional, tolerates everything else, and
+// rejects a document that yields no product at all, so a changed format
+// degrades to "no list", never to wrong names:
 //
 //	{ "devices": [ {
-//	    "shortnames": [ "<model code>", ... ],
-//	    "sysids":     [ "0x<hex>" or a number, ... ],
+//	    "sku":        "<product sku>",
+//	    "shortnames": [ "<short code>", ... ],
+//	    "sysid":      "<id>",  "sysids": [ "<id>", ... ]   (hex string or number)
 //	    "product":    { "name": "<product name>", "abbrev": "<short name>" },
-//	    "unifi":      { "network": { "numberOfPorts": <n> } }
+//	    "unifi":      { "network": { "model": "<the controller's model code>",
+//	                                 "numberOfPorts": <n> } }
 //	} ] }
+//
+// A controller's model code is matched on unifi.network.model first (it is
+// the code stat/device reports, not the sku), then on sku and shortnames.
+// numberOfPorts is on some records only; many products have no port count,
+// and some have no "unifi" object at all.
 package devicelist
 
 import (
@@ -47,31 +55,36 @@ type Entry struct {
 
 // List is a parsed device list, indexed for lookup.
 type List struct {
-	byCode  map[string]Entry // normalized shortname → entry
-	bySysID map[int]Entry
-	byName  map[string]Entry // product name or abbreviation → entry
+	byModel  map[string]Entry // normalized unifi.network.model → entry
+	byAlt    map[string]Entry // normalized sku or shortname → entry
+	bySysID  map[int]Entry
+	byName   map[string]Entry // product name or abbreviation → entry
+	products int
 }
 
-// Len is the number of model codes the list knows.
+// Len is the number of products the list holds.
 func (l *List) Len() int {
 	if l == nil {
 		return 0
 	}
-	return len(l.byCode)
+	return l.products
 }
 
 // ErrNotAList means a document parsed as JSON but carried no usable product.
 var ErrNotAList = errors.New("devicelist: the document has no products in the expected format")
 
 type deviceJSON struct {
+	SKU        string            `json:"sku"`
 	Shortnames []string          `json:"shortnames"`
+	SysID      json.RawMessage   `json:"sysid"`
 	SysIDs     []json.RawMessage `json:"sysids"`
 	Product    struct {
 		Name   string `json:"name"`
 		Abbrev string `json:"abbrev"`
 	} `json:"product"`
-	UniFi struct {
-		Network struct {
+	UniFi *struct {
+		Network *struct {
+			Model         string          `json:"model"`
 			NumberOfPorts json.RawMessage `json:"numberOfPorts"`
 		} `json:"network"`
 	} `json:"unifi"`
@@ -93,10 +106,20 @@ func Parse(r io.Reader, max int64) (*List, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("devicelist: not JSON in the expected shape: %w", err)
 	}
-	l := &List{byCode: map[string]Entry{}, bySysID: map[int]Entry{}, byName: map[string]Entry{}}
+	l := &List{byModel: map[string]Entry{}, byAlt: map[string]Entry{}, bySysID: map[int]Entry{}, byName: map[string]Entry{}}
+	indexed := false
+	put := func(m map[string]Entry, k string, e Entry) {
+		if k = normCode(k); k != "" {
+			indexed = true
+			if _, dup := m[k]; !dup {
+				m[k] = e
+			}
+		}
+	}
 	for _, rd := range doc.Devices {
 		var d deviceJSON
-		if json.Unmarshal(rd, &d) != nil {
+		var typeErr *json.UnmarshalTypeError
+		if err := json.Unmarshal(rd, &d); err != nil && !errors.As(err, &typeErr) {
 			continue // one odd product does not spoil the list
 		}
 		name := strings.TrimSpace(d.Product.Name)
@@ -106,20 +129,26 @@ func Parse(r io.Reader, max int64) (*List, error) {
 		if name == "" {
 			continue
 		}
-		e := Entry{Name: name, Ports: positiveInt(d.UniFi.Network.NumberOfPorts)}
-		for _, c := range d.Shortnames {
-			if k := normCode(c); k != "" {
-				if _, dup := l.byCode[k]; !dup {
-					l.byCode[k] = e
-				}
-			}
+		e := Entry{Name: name}
+		indexed = false
+		if d.UniFi != nil && d.UniFi.Network != nil {
+			e.Ports = positiveInt(d.UniFi.Network.NumberOfPorts)
+			put(l.byModel, d.UniFi.Network.Model, e)
 		}
-		for _, s := range d.SysIDs {
+		put(l.byAlt, d.SKU, e)
+		for _, c := range d.Shortnames {
+			put(l.byAlt, c, e)
+		}
+		for _, s := range append([]json.RawMessage{d.SysID}, d.SysIDs...) {
 			if id, ok := sysID(s); ok {
+				indexed = true
 				if _, dup := l.bySysID[id]; !dup {
 					l.bySysID[id] = e
 				}
 			}
+		}
+		if !indexed {
+			continue // nothing a controller reports could find it
 		}
 		for _, n := range []string{name, d.Product.Abbrev} {
 			if n = strings.TrimSpace(n); n != "" {
@@ -128,22 +157,28 @@ func Parse(r io.Reader, max int64) (*List, error) {
 				}
 			}
 		}
+		l.products++
 	}
-	if len(l.byCode) == 0 && len(l.bySysID) == 0 {
+	if l.products == 0 {
 		return nil, ErrNotAList
 	}
 	return l, nil
 }
 
-// Lookup finds the product for a controller's device record: its model code,
-// its shortname, then its sysid. Codes compare without case or punctuation.
+// Lookup finds the product for a controller's device record: its model code
+// or shortname against unifi.network.model, then against sku and shortnames,
+// then its sysid. Codes compare without case or punctuation.
 func (l *List) Lookup(model, shortname string, sysid int) (Entry, bool) {
 	if l == nil {
 		return Entry{}, false
 	}
-	for _, c := range []string{model, shortname} {
-		if e, ok := l.byCode[normCode(c)]; ok && normCode(c) != "" {
-			return e, true
+	for _, m := range []map[string]Entry{l.byModel, l.byAlt} {
+		for _, c := range []string{model, shortname} {
+			if k := normCode(c); k != "" {
+				if e, ok := m[k]; ok {
+					return e, true
+				}
+			}
 		}
 	}
 	if sysid > 0 {

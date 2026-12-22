@@ -12,18 +12,22 @@ import (
 	"time"
 )
 
-// A synthetic list in the shape the parser reads. The product names and
-// codes are invented; nothing here comes from Ubiquiti's list.
-const fixture = `{"version":"example","devices":[
-  {"id":"a","shortnames":["EXAP1","EX-AP-1"],"sysids":["0xa001"],
-   "product":{"name":"Example Access Point One","abbrev":"EX-AP-1"},
-   "unifi":{"network":{"numberOfPorts":1}}},
-  {"id":"b","shortnames":["EXSW8"],"sysids":[40962],
+// A synthetic list in the shape of Ubiquiti's (see the package comment). The
+// products, codes and ids are invented; nothing here comes from the real list.
+const fixture = `{"devices":[
+  {"id":"a","sku":"EX-AP-1-US","shortnames":["EXAP1"],"sysid":"0xa001","sysids":["0xa001"],
+   "product":{"name":"Example Access Point One","abbrev":"EX-AP-1"},"line":{"id":"unifi","name":"UniFi"},
+   "deviceType":"accessPoint","icon":{"id":"x"},"triplets":[{"k":"v"}],"uisp":{"x":1},
+   "unifi":{"adoptability":"adoptable","network":{"model":"ZXAP1","type":"uap","numberOfPorts":1,
+     "chipset":"example","deviceCapabilities":["x"],"features":{},"radios":{}}}},
+  {"id":"b","sku":"EX-SW-8","shortnames":["EXSW8"],"sysid":40962,
    "product":{"name":"Example Switch 8","abbrev":"EX-SW-8"},
-   "unifi":{"network":{"numberOfPorts":8,"radios":{}}}},
-  {"id":"c","shortnames":["EXGW"],"product":{"abbrev":"EX-GW"}},
-  {"id":"d","shortnames":["NONAME"],"product":{}},
-  {"id":"e","shortnames":"not-a-list"}
+   "unifi":{"network":{"model":"ZXSW8","type":"usw","numberOfPorts":8,"ports":{"standard":8}}}},
+  {"id":"c","sku":"EX-SW-24","shortnames":["EXSW24"],"product":{"name":"Example Switch 24"},
+   "unifi":{"network":{"model":"ZXSW24","type":"usw"}}},
+  {"id":"d","sku":"EX-CAM","product":{"name":"Example Camera"}},
+  {"id":"e","shortnames":["NONAME"],"product":{}},
+  {"id":"f","shortnames":"not-a-list","product":{"name":7}}
 ]}`
 
 func TestParseFixture(t *testing.T) {
@@ -31,18 +35,23 @@ func TestParseFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if l.Len() != 4 {
+		t.Errorf("products = %d, want 4", l.Len())
+	}
 	cases := []struct {
 		model, short string
 		sysid        int
 		want         string
 		ports        int
 	}{
-		{"EXAP1", "", 0, "Example Access Point One", 1},
-		{"ex-ap-1", "", 0, "Example Access Point One", 1}, // case and punctuation
-		{"UNKNOWN", "EXSW8", 0, "Example Switch 8", 8},    // shortname
-		{"UNKNOWN", "", 0xa002, "Example Switch 8", 8},    // numeric sysid
-		{"UNKNOWN", "", 0xa001, "Example Access Point One", 1},
-		{"EXGW", "", 0, "EX-GW", 0}, // abbreviation when there is no name
+		{"ZXAP1", "", 0, "Example Access Point One", 1},        // unifi.network.model
+		{"zx-ap-1", "", 0, "Example Access Point One", 1},      // case and punctuation
+		{"UNKNOWN", "EXAP1", 0, "Example Access Point One", 1}, // shortname
+		{"EX-SW-8", "", 0, "Example Switch 8", 8},              // sku
+		{"UNKNOWN", "", 0xa002, "Example Switch 8", 8},         // numeric sysid
+		{"UNKNOWN", "", 0xa001, "Example Access Point One", 1}, // hex sysid
+		{"ZXSW24", "", 0, "Example Switch 24", 0},              // no port count
+		{"EX-CAM", "", 0, "Example Camera", 0},                 // no unifi object
 	}
 	for _, c := range cases {
 		e, ok := l.Lookup(c.model, c.short, c.sysid)
@@ -59,11 +68,11 @@ func TestParseFixture(t *testing.T) {
 	if n, ok := l.Ports("EX-SW-8"); !ok || n != 8 {
 		t.Errorf("Ports by abbreviation = %d,%v", n, ok)
 	}
-	if _, ok := l.Ports("EX-GW"); ok {
+	if _, ok := l.Ports("Example Switch 24"); ok {
 		t.Error("a product without a port count reported one")
 	}
 	var nilList *List
-	if _, ok := nilList.Lookup("EXAP1", "", 0); ok {
+	if _, ok := nilList.Lookup("ZXAP1", "", 0); ok {
 		t.Error("a nil list found something")
 	}
 }
@@ -73,7 +82,7 @@ func TestParseRejects(t *testing.T) {
 		"not JSON":         `{"devices":[`,
 		"wrong shape":      `["devices"]`,
 		"no devices":       `{"version":"x"}`,
-		"no usable entry":  `{"devices":[{"product":{"name":"Nameless code"}}]}`,
+		"no usable entry":  `{"devices":[{"product":{"name":"Codeless"}},{"sku":"X"}]}`,
 		"devices not list": `{"devices":{"a":1}}`,
 	} {
 		if _, err := Parse(strings.NewReader(body), MaxBytes); err == nil {
@@ -115,13 +124,13 @@ func TestRefreshKeepsTheLastGoodCopy(t *testing.T) {
 	status, body := http.StatusOK, fixture
 	srv, hits := listServer(t, &status, &body)
 	s := testSource(t, srv.URL)
-	now := time.Now()
+	now := time.Now().Add(time.Minute) // just after the copy is written
 	s.Now = func() time.Time { return now }
 
 	if fetched, err := s.Refresh(context.Background()); err != nil || !fetched {
 		t.Fatalf("first refresh: fetched=%v err=%v", fetched, err)
 	}
-	if Active().Len() != 3 {
+	if Active().Len() != 4 {
 		t.Fatalf("list in use has %d codes", Active().Len())
 	}
 	if fi, err := os.Stat(s.Path); err != nil || fi.Mode().Perm() != 0o640 {
@@ -143,7 +152,7 @@ func TestRefreshKeepsTheLastGoodCopy(t *testing.T) {
 		if _, err := s.Refresh(context.Background()); err == nil {
 			t.Errorf("%s: refresh succeeded", name)
 		}
-		if Active().Len() != 3 {
+		if Active().Len() != 4 {
 			t.Errorf("%s: the list in use was dropped", name)
 		}
 		if raw, _ := os.ReadFile(s.Path); string(raw) != fixture {
@@ -153,7 +162,7 @@ func TestRefreshKeepsTheLastGoodCopy(t *testing.T) {
 
 	// A new process starts from the cached copy without a download.
 	Use(nil)
-	if err := s.LoadCached(); err != nil || Active().Len() != 3 {
+	if err := s.LoadCached(); err != nil || Active().Len() != 4 {
 		t.Fatalf("LoadCached: %v, %d codes", err, Active().Len())
 	}
 	status, body = http.StatusOK, strings.Replace(fixture, "Example Switch 8", "Example Switch Eight", 1)
@@ -161,7 +170,7 @@ func TestRefreshKeepsTheLastGoodCopy(t *testing.T) {
 	if fetched, err := s.Refresh(context.Background()); err != nil || !fetched {
 		t.Fatalf("stale refresh: fetched=%v err=%v", fetched, err)
 	}
-	if e, _ := Active().Lookup("EXSW8", "", 0); e.Name != "Example Switch Eight" {
+	if e, _ := Active().Lookup("ZXSW8", "", 0); e.Name != "Example Switch Eight" {
 		t.Errorf("the refreshed list was not put in use: %+v", e)
 	}
 }
@@ -230,5 +239,76 @@ func TestNewSourceUsesTheDataDirectory(t *testing.T) {
 	s := NewSource("/var/lib/tessera", nil)
 	if s.URL != URL || s.Path != filepath.Join("/var/lib/tessera", FileName) {
 		t.Errorf("%+v", s)
+	}
+}
+
+// A redirect is followed only to the same scheme and host.
+func TestRedirectsStayOnTheHost(t *testing.T) {
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/moved" {
+			http.Redirect(w, r, "/list.json", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(fixture))
+	}))
+	t.Cleanup(good.Close)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(fixture)) }))
+	t.Cleanup(other.Close)
+	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Same address, other port: another host as far as a URL goes.
+		http.Redirect(w, r, other.URL+"/list.json", http.StatusFound)
+	}))
+	t.Cleanup(away.Close)
+
+	s := testSource(t, good.URL+"/moved")
+	if _, err := s.Refresh(context.Background()); err != nil {
+		t.Errorf("a same-host redirect was refused: %v", err)
+	}
+	s = testSource(t, away.URL+"/list.json")
+	if _, err := s.Refresh(context.Background()); err == nil || Active() != nil {
+		t.Errorf("a redirect to another host was followed: %v", err)
+	}
+}
+
+// A cached copy dated in the future is stale, not fresh for ever.
+func TestFutureCopyIsStale(t *testing.T) {
+	status, body := http.StatusOK, fixture
+	srv, hits := listServer(t, &status, &body)
+	s := testSource(t, srv.URL)
+	if _, err := s.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(30 * 24 * time.Hour)
+	if err := os.Chtimes(s.Path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if fetched, err := s.Refresh(context.Background()); err != nil || !fetched || hits.Load() != 2 {
+		t.Errorf("a future-dated copy was trusted: fetched=%v err=%v requests=%d", fetched, err, hits.Load())
+	}
+}
+
+// The production dialer reaches public addresses only.
+func TestPublicOnly(t *testing.T) {
+	for addr, ok := range map[string]bool{
+		"192.0.2.10:443":       true, // documentation range: public as far as the rule goes
+		"203.0.113.5:443":      true,
+		"127.0.0.1:443":        false,
+		"10.1.2.3:443":         false,
+		"192.168.1.1:443":      false,
+		"172.16.0.1:443":       false,
+		"169.254.169.254:80":   false,
+		"0.0.0.0:443":          false,
+		"[::1]:443":            false,
+		"[fe80::1]:443":        false,
+		"[fd00::1]:443":        false,
+		"[::ffff:10.0.0.1]:80": false,
+		"[2001:db8::1]:443":    true,
+	} {
+		if err := publicOnly("tcp", addr, nil); (err == nil) != ok {
+			t.Errorf("%s: err=%v, want allowed=%v", addr, err, ok)
+		}
+	}
+	if NewSource(t.TempDir(), nil).Client == nil {
+		t.Error("the production source has no guarded client")
 	}
 }

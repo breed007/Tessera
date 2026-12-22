@@ -9,8 +9,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/breed007/Tessera/internal/redact"
@@ -41,7 +45,7 @@ type Source struct {
 
 // NewSource is the production source: Ubiquiti's URL, cached in dataDir.
 func NewSource(dataDir string, log *slog.Logger) *Source {
-	return &Source{URL: URL, Path: filepath.Join(dataDir, FileName), Log: log}
+	return &Source{URL: URL, Path: filepath.Join(dataDir, FileName), Client: publicClient(), Log: log}
 }
 
 func (s *Source) max() int64 {
@@ -58,13 +62,56 @@ func (s *Source) now() time.Time {
 	return time.Now()
 }
 
+// client is the HTTP client for one download. Whatever the base client, a
+// redirect is followed only to the same scheme and host as the URL, so the
+// list cannot be steered to plain HTTP or to another server.
 func (s *Source) client() *http.Client {
-	if s.Client != nil {
-		return s.Client
+	base := s.Client
+	if base == nil {
+		base = &http.Client{Timeout: fetchLimit}
 	}
-	// The default transport verifies TLS; the list is public and has no
-	// reason to come from a host with a bad certificate.
-	return &http.Client{Timeout: fetchLimit}
+	c := *base
+	orig, _ := url.Parse(s.URL)
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("devicelist: too many redirects")
+		}
+		if orig == nil || req.URL.Scheme != orig.Scheme || !strings.EqualFold(req.URL.Host, orig.Host) {
+			return errors.New("devicelist: refused a redirect to another scheme or host")
+		}
+		return nil
+	}
+	return &c
+}
+
+// publicClient is the production client: TLS verified (the default), a
+// timeout, no proxy, and a dialer that refuses loopback, private, link-local,
+// multicast and unspecified addresses, so the download can only reach a
+// public server whatever the name resolves to.
+func publicClient() *http.Client {
+	d := &net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}
+	return &http.Client{Timeout: fetchLimit, Transport: &http.Transport{
+		Proxy: nil, DialContext: d.DialContext, TLSHandshakeTimeout: 15 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second, ForceAttemptHTTP2: true,
+	}}
+}
+
+// publicOnly is a net.Dialer Control that refuses any non-public address.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("devicelist: refusing to dial a non-address")
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
+		return errors.New("devicelist: refusing to download from a non-public address")
+	}
+	return nil
 }
 
 // LoadCached reads the cached copy, if any, and makes it the list in use.
@@ -93,7 +140,10 @@ func (s *Source) stale() bool {
 	if err != nil {
 		return true
 	}
-	return s.now().Sub(fi.ModTime()) >= MaxAge
+	age := s.now().Sub(fi.ModTime())
+	// A copy dated in the future (a clock that jumped back, a restored
+	// file) is treated as stale rather than trusted for ever.
+	return age < 0 || age >= MaxAge
 }
 
 // Refresh downloads the list when the cached copy is stale. A download that

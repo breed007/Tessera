@@ -132,9 +132,13 @@ const modelDevicesJSON = `{"meta":{"rc":"ok"},"data":[
    "port_table":[{"port_idx":1},{"port_idx":2},{"port_idx":3},{"port_idx":4},{"port_idx":5}]}
 ]}`
 
+// A synthetic device list in the shape of Ubiquiti's: the controller's code
+// is unifi.network.model, not the sku.
 const syntheticList = `{"devices":[
-  {"shortnames":["EXAP1"],"sysids":["0xa001"],"product":{"name":"Example Access Point One"},"unifi":{"network":{"numberOfPorts":1}}},
-  {"shortnames":["EXSW8"],"sysids":["0xa002"],"product":{"name":"Example Switch 8"},"unifi":{"network":{"numberOfPorts":8}}}
+  {"sku":"EX-AP-1","shortnames":["EXAP1"],"sysid":"0xa001","product":{"name":"Example Access Point One"},
+   "unifi":{"network":{"model":"EXAP1","numberOfPorts":1}}},
+  {"sku":"EX-SW-8","shortnames":["EXSW8"],"sysids":["0xa002"],"product":{"name":"Example Switch 8"},
+   "unifi":{"network":{"model":"ZXSW8","numberOfPorts":8}}}
 ]}`
 
 func useList(t *testing.T, body string) {

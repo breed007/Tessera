@@ -25,8 +25,8 @@ import (
 // controller's port table, only the ports in use are drawn, and the view says
 // the count is unknown.
 func TestPortmap(t *testing.T) {
-	l, err := devicelist.Parse(strings.NewReader(`{"devices":[{"shortnames":["EXSW5"],
-		"product":{"name":"Example Switch 5"},"unifi":{"network":{"numberOfPorts":5}}}]}`), devicelist.MaxBytes)
+	l, err := devicelist.Parse(strings.NewReader(`{"devices":[{"sku":"EX-SW-5",
+		"product":{"name":"Example Switch 5"},"unifi":{"network":{"model":"ZXSW5","numberOfPorts":5}}}]}`), devicelist.MaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +88,8 @@ func TestPortmap(t *testing.T) {
 	}
 
 	// A count below the highest occupied port never drops the occupant.
-	small, err := devicelist.Parse(strings.NewReader(`{"devices":[{"shortnames":["EXSW5"],
-		"product":{"name":"Example Switch 5"},"unifi":{"network":{"numberOfPorts":2}}}]}`), devicelist.MaxBytes)
+	small, err := devicelist.Parse(strings.NewReader(`{"devices":[{"sku":"EX-SW-5",
+		"product":{"name":"Example Switch 5"},"unifi":{"network":{"model":"ZXSW5","numberOfPorts":2}}}]}`), devicelist.MaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

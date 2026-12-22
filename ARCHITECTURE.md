@@ -368,9 +368,13 @@ nothing without Ubiquiti's fingerprint database, which Tessera does not have.
 The device list (`internal/devicelist`, `unifi.device_list`, off by default) is
 Ubiquiti's public product list, downloaded on the operator's opt-in to the data
 directory at most weekly, size-capped, validated and kept as the last good
-copy; turning it off deletes it. Its format is unpublished, so the parser reads
-only `devices[].shortnames`, `sysids`, `product.name`/`abbrev` and
-`unifi.network.numberOfPorts`, and rejects a document with none of them.
+copy; turning it off deletes it. Downloads follow redirects only on the same
+scheme and host, and dial public addresses only. Its format is unpublished, so
+the parser reads only `devices[]` fields `unifi.network.model` (the
+controller's code, matched first), `sku`, `shortnames`, `sysid`/`sysids`,
+`product.name`/`abbrev` and `unifi.network.numberOfPorts`, all optional, and
+rejects a document with no product it could match. Many products carry no port
+count, so the controller's port table remains the main source of one.
 
 **Honeypots (2.0 E3).** A UniFi gateway can place a honeypot at an
 operator-chosen address, and it logs any connection to that address as a

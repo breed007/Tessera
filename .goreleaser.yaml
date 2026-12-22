@@ -74,6 +74,11 @@ nfpms:
         dst: /usr/share/doc/tessera/tessera.example.yaml   # full annotated reference
       - src: NOTICE.md
         dst: /usr/share/doc/tessera/NOTICE.md               # third-party licenses for embedded data
+      - src: LICENSE
+        dst: /usr/share/doc/tessera/LICENSE
+      - src: deploy/debian/copyright
+        dst: /usr/share/doc/tessera/copyright               # Debian's machine-readable copyright file
+        packager: deb
       - dst: /var/lib/tessera
         type: dir
         file_info:

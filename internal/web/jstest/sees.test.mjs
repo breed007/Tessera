@@ -267,3 +267,60 @@ test("with no raw error from the server, a source shows none", () => {
   assert.ok(!html.includes("What the source said"));
   assert.ok(text(html).includes("Cannot be read"));
 });
+
+const honeypotBlind = (over) => ({
+  id: "honeypot_list_unread", subject: "unifi", since: iso(30),
+  reason: `The UniFi controller's honeypot list has not been readable since ${iso(30)}. Tessera is keeping the 2 honeypot exclusions it last read, so those addresses are still not probed, but a honeypot added on the controller since then is not excluded until the list can be read again.`,
+  detail: "zz-detail: device_guard.decoys was a string", ...over,
+});
+
+test("a controller whose honeypot list cannot be read says so, since when, and what to check", () => {
+  const b = honeypotBlind();
+  assert.equal(S.sourceState("unifi", health(), null, null, [b]), "honeypots");
+  assert.equal(S.sourceState("unifi", health({ state: "learning" }), null, null, [b]), "honeypots");
+  // A controller that cannot be read at all says that first.
+  assert.equal(S.sourceState("unifi", health({ state: "unreachable" }), null, null, [b]), "unreachable");
+  // Another source's entry does not touch this one.
+  assert.equal(S.sourceState("unifi", health(), null, null, [{ ...b, subject: "other" }]), "ok");
+
+  const c = cov({ running: ["unifi"], collectors: [health()], cannot_see: [b] });
+  const m = S.sourceModel("unifi", c, [], NOW, when);
+  assert.equal(m.stateText, "Honeypot list unreadable");
+  assert.ok(m.trouble);
+  assert.ok(m.lines.includes(`The UniFi controller's honeypot list has not been readable since [${iso(30)}]. Tessera is keeping the 2 honeypot exclusions it last read, so those addresses are still not probed, but a honeypot added on the controller since then is not excluded until the list can be read again.`), m.lines.join("\n"));
+  assert.match(m.fix, /^Check that the account Tessera signs in with can still read the controller's settings, and whether a controller update moved or changed the honeypot list\./);
+  assert.equal(m.error, "zz-detail: device_guard.decoys was a string");
+
+  const page = text(S.sourcesHTML(c, [], { now: NOW, when, isAdmin: true }));
+  assert.ok(page.includes("The UniFi controller is read, but its honeypot list is not. Tessera is keeping the honeypot exclusions it last read; a honeypot added on the controller since then is not excluded."), page);
+  assert.ok(page.includes("Honeypot list unreadable"));
+  assert.ok(page.includes("What to do: Check that the account"));
+  assert.ok(page.includes("zz-detail"), "an operator sees what the source said");
+  assert.ok(!page.includes("Every source is being read."));
+});
+
+test("a viewer's honeypot warning is the plain sentence only", () => {
+  // The API strips the detail for a viewer; the screen then shows none.
+  const c = cov({ running: ["unifi"], collectors: [health()], cannot_see: [honeypotBlind({ detail: undefined })] });
+  const html = S.sourcesHTML(c, [], { now: NOW, when, isAdmin: false });
+  assert.ok(text(html).includes("honeypot list has not been readable since"));
+  assert.ok(!html.includes("What the source said"));
+  assert.ok(!html.includes("zz-detail"));
+  assert.ok(text(html).includes("Settings are open to administrators."));
+});
+
+test("the honeypot warning clears when the list reads again", () => {
+  const c = cov({ running: ["unifi"], collectors: [health()], cannot_see: [] });
+  const m = S.sourceModel("unifi", c, [], NOW, when);
+  assert.equal(m.state, "ok");
+  assert.ok(!m.lines.some((l) => l.includes("honeypot")));
+  assert.ok(text(S.sourcesHTML(c, [], { now: NOW, when })).includes("Every source is being read."));
+});
+
+test("the coverage screen lists the unreadable honeypot list and points to sources", () => {
+  const html = S.cannotSeeHTML(cov({ cannot_see: [honeypotBlind()] }), when);
+  const t = text(html);
+  assert.ok(t.includes(`has not been readable since [${iso(30)}]`), t);
+  assert.ok(t.includes("What would change it: The sources screen says what to do. Open sources"), t);
+  assert.ok(html.includes('href="#sources"'));
+});

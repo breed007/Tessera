@@ -102,3 +102,47 @@ func TestCannotSee(t *testing.T) {
 		t.Errorf("icmp_mode = %q", rep.ICMPMode)
 	}
 }
+
+// A controller whose honeypot list cannot be read is listed with when it
+// began and how many controller exclusions are being kept; none is listed
+// without the warning.
+func TestHoneypotListUnread(t *testing.T) {
+	since := now.Add(-3 * time.Hour)
+	xs := []entity.Exclusion{
+		{Target: "192.0.2.77", Kind: entity.TargetIP, Reach: entity.ReachNoProbe, Origin: entity.OriginController},
+		{Target: "192.0.2.78", Kind: entity.TargetIP, Reach: entity.ReachNoProbe, Origin: entity.OriginController},
+		{Target: "192.0.2.79", Kind: entity.TargetIP, Reach: entity.ReachNoProbe, Origin: entity.OriginOperator},
+	}
+	find := func(rep Report) *Blind {
+		for i, b := range rep.CannotSee {
+			if b.ID == BlindHoneypotUnread {
+				return &rep.CannotSee[i]
+			}
+		}
+		return nil
+	}
+	ok := collector.Status{Name: "unifi", State: "ok"}
+	if b := find(Build(now, nil, nil, Visibility{CaptureBuilt: true, SensorEnabled: true, Statuses: []collector.Status{ok}, Exclusions: xs})); b != nil {
+		t.Fatalf("listed without a warning: %+v", b)
+	}
+	ok.Warning = &collector.Warning{ID: collector.WarnHoneypotUnread, Since: since, Detail: "neither list was readable"}
+	b := find(Build(now, nil, nil, Visibility{CaptureBuilt: true, SensorEnabled: true, Statuses: []collector.Status{ok}, Exclusions: xs}))
+	if b == nil {
+		t.Fatal("an unreadable honeypot list is not listed")
+	}
+	for _, want := range []string{"UniFi controller's honeypot list has not been readable since " + since.Format(time.RFC3339),
+		"keeping the 2 honeypot exclusions it last read", "not excluded until the list can be read again"} {
+		if !strings.Contains(b.Reason, want) {
+			t.Errorf("reason %q lacks %q", b.Reason, want)
+		}
+	}
+	if b.Subject != "unifi" || b.Detail != "neither list was readable" || b.Since == nil || !b.Since.Equal(since) {
+		t.Errorf("entry = %+v", b)
+	}
+	if r := HoneypotUnread("unifi", since, "", 0).Reason; !strings.Contains(r, "no honeypot exclusions from it to keep") {
+		t.Errorf("with nothing kept: %q", r)
+	}
+	if r := HoneypotUnread("unifi", since, "", 1).Reason; !strings.Contains(r, "keeping the 1 honeypot exclusion it") {
+		t.Errorf("with one kept: %q", r)
+	}
+}

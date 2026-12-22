@@ -35,7 +35,22 @@ type Status struct {
 	LastRun time.Time `json:"last_run,omitempty"`
 	Detail  string    `json:"detail,omitempty"`
 	Err     string    `json:"err,omitempty"`
+	// Warning is set while the collector cannot do something it must even
+	// though its cycles otherwise work, such as reading the controller's
+	// honeypot list. It outlives Success and Failure until cleared.
+	Warning *Warning `json:"warning,omitempty"`
 }
+
+// Warning is one ongoing problem a healthy cycle does not show.
+type Warning struct {
+	ID     string    `json:"id"`
+	Since  time.Time `json:"since"`            // when the problem was first seen
+	Detail string    `json:"detail,omitempty"` // what went wrong, for operators; credentials removed
+}
+
+// WarnHoneypotUnread: the UniFi controller's honeypot list could not be
+// read, so the last-known honeypot exclusions are being kept.
+const WarnHoneypotUnread = "honeypot_list_unread"
 
 // Reporter is implemented by collectors that publish a Status (UniFi, Fingerbank).
 type Reporter interface{ Status() Status }
@@ -70,6 +85,7 @@ type Health struct {
 	name  string
 	mu    sync.Mutex
 	st    Status
+	warn  *Warning
 	cycle CycleObserver
 }
 
@@ -123,6 +139,25 @@ func (h *Health) Success(detail string) {
 	h.st = Status{Name: h.name, State: "ok", LastRun: time.Now(), Detail: redact.Text(detail)}
 }
 
+// SetWarning records an ongoing problem. Since stays at the first time it
+// was set while the same problem continues.
+func (h *Health) SetWarning(id, detail string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w := Warning{ID: id, Since: time.Now(), Detail: redact.Text(detail)}
+	if h.warn != nil && h.warn.ID == id {
+		w.Since = h.warn.Since
+	}
+	h.warn = &w
+}
+
+// ClearWarning ends the ongoing problem, if there is one.
+func (h *Health) ClearWarning() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.warn = nil
+}
+
 // Failure records a failed cycle. The error is stored without the
 // credentials a URL in it may carry (2.0 U6).
 func (h *Health) Failure(err error) {
@@ -136,5 +171,10 @@ func (h *Health) Failure(err error) {
 func (h *Health) Status() Status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.st
+	st := h.st
+	if h.warn != nil {
+		w := *h.warn
+		st.Warning = &w
+	}
+	return st
 }

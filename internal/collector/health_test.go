@@ -31,3 +31,27 @@ func TestHealthTransitions(t *testing.T) {
 		t.Errorf("failure should clear detail, got %q", st.Detail)
 	}
 }
+
+// A warning outlives successful and failed cycles, keeps the time it began
+// while the same problem continues, and goes when cleared.
+func TestHealthWarning(t *testing.T) {
+	h := NewHealth("unifi", "")
+	h.SetWarning(WarnHoneypotUnread, "first")
+	since := h.Status().Warning.Since
+	h.Success("polled")
+	h.SetWarning(WarnHoneypotUnread, "second")
+	h.Failure(errors.New("dial tcp: connection refused"))
+	st := h.Status()
+	if st.Warning == nil || st.Warning.ID != WarnHoneypotUnread || st.Warning.Detail != "second" || !st.Warning.Since.Equal(since) {
+		t.Fatalf("warning after cycles = %+v, want the first time and the latest detail", st.Warning)
+	}
+	st.Warning.Detail = "changed by a caller"
+	if h.Status().Warning.Detail != "second" {
+		t.Error("Status shares its warning with the caller")
+	}
+	h.ClearWarning()
+	h.Success("polled")
+	if w := h.Status().Warning; w != nil {
+		t.Errorf("warning after clear = %+v", w)
+	}
+}

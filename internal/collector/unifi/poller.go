@@ -53,6 +53,10 @@ func (p *Poller) SetHoneypotSync(s HoneypotSync) { p.honeypots = s }
 // controller-declared honeypot is excluded before the first sweep starts.
 func (p *Poller) FirstPoll() <-chan struct{} { return p.firstPoll }
 
+// noHoneypotList is the operator detail when the settings were read but held
+// no honeypot list Tessera could use.
+const noHoneypotList = "The controller's settings were read, but neither ips.honeypot nor device_guard.decoys was a list of addresses: each was missing, null, or held an entry without a readable address."
+
 // Name identifies the collector (basis of its collector_id).
 func (p *Poller) Name() string { return "unifi" }
 
@@ -98,9 +102,12 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	if hps, found, err := p.client.fetchHoneypots(ctx); err != nil {
 		firstErr = errOnce(firstErr, err)
 		p.log.Warn("unifi: could not read the honeypot configuration; keeping the last-known honeypot exclusions", "err", redact.Error(err))
+		p.SetWarning(collector.WarnHoneypotUnread, "The controller's settings could not be read: "+redact.Error(err).Error())
 	} else if !found {
 		p.log.Warn("unifi: the controller declared no readable honeypot list (ips.honeypot or device_guard.decoys missing, null or malformed); keeping the last-known honeypot exclusions")
+		p.SetWarning(collector.WarnHoneypotUnread, noHoneypotList)
 	} else {
+		p.ClearWarning()
 		if p.honeypots != nil {
 			if err := p.honeypots.SyncHoneypots(ctx, hps); err != nil {
 				firstErr = errOnce(firstErr, err)

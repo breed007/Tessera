@@ -37,6 +37,11 @@ func viewerStatuses(r *http.Request, sts []collector.Status) []collector.Status 
 	out := make([]collector.Status, len(sts))
 	for i, st := range sts {
 		st.Err = ""
+		if st.Warning != nil {
+			w := *st.Warning
+			w.Detail = ""
+			st.Warning = &w
+		}
 		out[i] = st
 	}
 	return out

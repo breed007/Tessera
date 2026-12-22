@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/observation"
 )
@@ -364,5 +365,57 @@ func TestMalformedListKeepsTheHeldExclusions(t *testing.T) {
 	_ = p.pollOnce(context.Background(), observation.NewSink("unifi", &countingAppender{sync: rs}))
 	if len(rs.calls) != 0 {
 		t.Errorf("a malformed list reached the sync and could lift exclusions: %+v", rs.calls)
+	}
+}
+
+// A poll that cannot read the honeypot list says so in the collector's
+// status, from the first such poll, and the warning clears when a readable
+// list comes back. The poll itself still reports its devices as read.
+func TestUnreadableHoneypotListIsShown(t *testing.T) {
+	var mu sync.Mutex
+	body := `{"meta":{"rc":"ok"},"data":[{"key":"device_guard","enabled":true,"decoys":"192.0.2.9"}]}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/s/default/rest/setting", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = w.Write([]byte(body))
+	})
+	empty := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"meta":{"rc":"ok"},"data":[]}`)) }
+	mux.HandleFunc("/api/s/default/stat/sta", empty)
+	mux.HandleFunc("/api/s/default/stat/device", empty)
+	mux.HandleFunc("/api/s/default/rest/networkconf", empty)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p, err := NewPoller(Config{BaseURL: srv.URL, Auth: Auth{APIKey: "test"}}, time.Hour, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := &recordingSync{}
+	p.SetHoneypotSync(rs)
+	poll := func() {
+		t.Helper()
+		if err := p.pollOnce(context.Background(), observation.NewSink("unifi", &countingAppender{sync: rs})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll()
+	st := p.Status()
+	if st.State != "ok" || st.Warning == nil || st.Warning.ID != collector.WarnHoneypotUnread || st.Warning.Detail == "" {
+		t.Fatalf("after an unreadable list: %+v (warning %+v)", st, st.Warning)
+	}
+	since := st.Warning.Since
+	poll()
+	if w := p.Status().Warning; w == nil || !w.Since.Equal(since) {
+		t.Errorf("a second unreadable poll moved the start: %+v", w)
+	}
+	mu.Lock()
+	body = settingsDeviceGuardJSON
+	mu.Unlock()
+	poll()
+	if w := p.Status().Warning; w != nil {
+		t.Errorf("a readable list did not clear the warning: %+v", w)
+	}
+	if len(rs.calls) != 1 {
+		t.Errorf("sync calls = %d, want 1 (only the readable list)", len(rs.calls))
 	}
 }

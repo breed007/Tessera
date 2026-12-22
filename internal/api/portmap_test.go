@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/account"
+	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
@@ -19,6 +20,9 @@ import (
 // TestPortmap builds a switch with a known model (so the full faceplate renders)
 // and one client patched into port 3, then checks the port map fills every slot.
 func TestPortmap(t *testing.T) {
+	if _, ok := unifi.PortCount("USW Flex 2.5G 5"); !ok {
+		t.Skip("unifi data/unifi_ports.json is not bundled in this build")
+	}
 	ctx := context.Background()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ports.db"))
 	if err != nil {

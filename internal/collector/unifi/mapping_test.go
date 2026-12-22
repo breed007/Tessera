@@ -82,6 +82,7 @@ const fingerprintClientsJSON = `{"meta":{"rc":"ok"},"data":[
 ]}`
 
 func TestMapClientsFingerprint(t *testing.T) {
+	needTable(t, len(fingerprintDevices), "fingerprint_devices.json")
 	var clients []clientDTO
 	if err := decodeData([]byte(fingerprintClientsJSON), &clients); err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func TestMapClientsFingerprint(t *testing.T) {
 }
 
 func TestResolveDeviceModel(t *testing.T) {
+	needTable(t, len(fingerprintDevices), "fingerprint_devices.json")
 	// Bundled DB sanity: a known id resolves, override precedence holds, unset is a miss.
 	if name, ok := resolveDeviceModel(flexInt{Set: true, Val: 13}, flexInt{}); !ok || name != "Apple iMac" {
 		t.Errorf("dev_id 13 = %q,%v want Apple iMac,true", name, ok)
@@ -134,7 +136,7 @@ func TestMapDevices(t *testing.T) {
 	if e := findEmit(es, observation.AttrDeviceClass, "f0:9f:c2:aa:bb:cc"); e == nil || e.value != "UniFi Switch" {
 		t.Errorf("device_class wrong: %+v", e)
 	}
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:aa:bb:cc"); e == nil || e.value != "USW 24 PoE" {
+	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:aa:bb:cc"); len(unifiModels) > 0 && (e == nil || e.value != "USW 24 PoE") {
 		t.Errorf("model wrong: %+v", e)
 	}
 	if e := findEmit(es, observation.AttrHostname, "f0:9f:c2:aa:bb:cc"); e == nil || e.value != "office-sw" {
@@ -153,6 +155,7 @@ const modelDevicesJSON = `{"meta":{"rc":"ok"},"data":[
 ]}`
 
 func TestMapDevicesModel(t *testing.T) {
+	needTable(t, len(unifiModels), "unifi_models.json")
 	var devices []deviceDTO
 	if err := decodeData([]byte(modelDevicesJSON), &devices); err != nil {
 		t.Fatal(err)
@@ -199,6 +202,7 @@ func TestMapDevicesModelDisplay(t *testing.T) {
 }
 
 func TestResolveUniFiModel(t *testing.T) {
+	needTable(t, len(unifiModels), "unifi_models.json")
 	if name, ok := resolveUniFiModel("udmpro"); !ok || name != "UDM Pro" { // case-insensitive
 		t.Errorf("udmpro = %q,%v want UDM Pro,true", name, ok)
 	}

@@ -126,6 +126,14 @@ func TestParseMDNSServices(t *testing.T) {
 
 	// The exact model name from the TXT record lands in model; the service type
 	// still classifies the device.
+	if len(appleModels) == 0 {
+		// Without data/apple_models.json the model is not named; the
+		// service type still classifies the device.
+		if e := findEmit(es, observation.AttrDeviceClass); e == nil || e.value != "media / TV device" {
+			t.Errorf("mdns service device_class wrong: %+v", e)
+		}
+		return
+	}
 	if e := findEmit(es, observation.AttrModel); e == nil || e.value != "Apple TV 4K (1st generation)" {
 		t.Errorf("mdns exact model wrong: %+v", e)
 	}
@@ -138,6 +146,9 @@ func TestParseMDNSServices(t *testing.T) {
 }
 
 func TestParseMDNSAppleModelPrecise(t *testing.T) {
+	if len(appleModels) == 0 {
+		t.Skip("data/apple_models.json is not bundled in this build")
+	}
 	// An M4 16" MacBook reports model=Mac16,7 via _device-info.
 	dns := &layers.DNS{
 		QR: true,
@@ -173,7 +184,7 @@ func TestMDNSServiceHelpers(t *testing.T) {
 	if dev, _ := classifyMDNSService("_printer"); dev != "printer" {
 		t.Errorf("_printer → %q, want printer", dev)
 	}
-	if dev, os, precise := classifyMDNSModel("Macmini8,1"); dev != "Mac mini (Late 2018)" || os != "macOS" || !precise {
+	if dev, os, precise := classifyMDNSModel("Macmini8,1"); len(appleModels) > 0 && (dev != "Mac mini (Late 2018)" || os != "macOS" || !precise) {
 		t.Errorf("Macmini8,1 → %q/%q/%v, want exact Mac mini (Late 2018)/macOS/true", dev, os, precise)
 	}
 	if dev, _, precise := classifyMDNSModel("Mac99,9"); dev != "computer" || precise {

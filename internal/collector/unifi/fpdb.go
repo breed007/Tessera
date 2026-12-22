@@ -1,11 +1,33 @@
 package unifi
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
+	"io/fs"
 	"strconv"
 	"strings"
 )
+
+// The lookup tables below live in data/, and each is optional: a file removed
+// from that directory leaves its table empty, with no code change, and every
+// lookup in it then misses. data/README.md says what each one costs; NOTICE.md
+// says where each comes from.
+//
+//go:embed data
+var dataFS embed.FS
+
+// loadTable reads one bundled JSON table from fsys. A missing file is an
+// empty table, by design (see dataFS); a malformed one is a build or release
+// problem, not a runtime one, and is also empty, so the poller still works.
+func loadTable[V any](fsys fs.FS, name string) map[string]V {
+	m := map[string]V{}
+	raw, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return m
+	}
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
 
 // UniFi fingerprints every client against its own device database and reports the
 // match as a numeric `dev_id` (with `dev_id_override` taking precedence when an
@@ -18,11 +40,8 @@ import (
 // https://github.com/CANTI-BOT/UniFi-Icon-Browser (chrome-extension/data).
 // Refresh it by replacing the file; nothing else changes.
 
-//go:embed fingerprint_devices.json
-var fingerprintDevicesJSON []byte
-
 // fingerprintDevices maps a UniFi dev_id to its human-readable model name.
-var fingerprintDevices = mustLoadFingerprints(fingerprintDevicesJSON)
+var fingerprintDevices = loadTable[string](dataFS, "data/fingerprint_devices.json")
 
 // unifi_models.json maps a UniFi gear MODEL CODE (the `model` field on a
 // stat/device record, e.g. "U7PG2", "UDMPRO", "USL16P") to a recognizable model
@@ -32,39 +51,19 @@ var fingerprintDevices = mustLoadFingerprints(fingerprintDevicesJSON)
 // (github.com gist sgrodzicki/265273ff0ede952d6fcd1a1eedb6aa60, reduced to
 // code→name). Refresh by replacing the file.
 
-//go:embed unifi_models.json
-var unifiModelsJSON []byte
-
 // unifiModels maps a UniFi gear model code to its product name.
-var unifiModels = mustLoadFingerprints(unifiModelsJSON)
+var unifiModels = loadTable[string](dataFS, "data/unifi_models.json")
 
 // unifi_ports.json maps a product NAME (the resolved model, e.g. "USW Flex 2.5G
 // 5") to its physical port count — so the port-map can draw empty ports too.
 // Source: public.json unifi.network.numberOfPorts.
 
-//go:embed unifi_ports.json
-var unifiPortsJSON []byte
-
-var unifiPorts = mustLoadPorts()
-
-func mustLoadPorts() map[string]int {
-	m := map[string]int{}
-	_ = json.Unmarshal(unifiPortsJSON, &m)
-	return m
-}
+var unifiPorts = loadTable[int](dataFS, "data/unifi_ports.json")
 
 // PortCount returns the physical port count for a resolved UniFi model name.
 func PortCount(modelName string) (int, bool) {
 	n, ok := unifiPorts[strings.TrimSpace(modelName)]
 	return n, ok && n > 0
-}
-
-func mustLoadFingerprints(raw []byte) map[string]string {
-	m := map[string]string{}
-	// A malformed bundled file is a build/release problem, not a runtime one; an
-	// empty map simply means no resolution (the poller still works).
-	_ = json.Unmarshal(raw, &m)
-	return m
 }
 
 // resolveUniFiModel turns a stat/device model code into its product name. Codes

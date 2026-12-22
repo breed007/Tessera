@@ -19,14 +19,17 @@ redistributing Tessera, packaging it, or vendoring these files should resolve
 the marked entries first. Contributions that replace an `UNVERIFIED` marker with
 a confirmed license (and a link to where it is stated) are welcome.
 
-The files are separable: each is loaded by one collector and can be replaced or
-removed without touching the identification engine.
+The files are separable: each is loaded by one collector, and each can be
+deleted from its `data/` directory with no code change. The table it held is
+then empty: the collector keeps working, and the names the file supplied come
+from other evidence or stay generic. Each `data/README.md` says what a removed
+file costs, and the test suite passes with any of them removed.
 
 ---
 
 ## Bundled data files
 
-### `internal/collector/passive/apple_models.json`
+### `internal/collector/passive/data/apple_models.json`
 
 - **Contents:** 1,239 Apple model identifiers and board IDs → marketing names
   (`Mac16,7` → "MacBook Pro (16-inch, M4 Pro, Nov 2024)").
@@ -36,7 +39,7 @@ removed without touching the identification engine.
   Check the upstream repository's LICENSE file and any terms stated on appledb.dev. -->
 - **Used by:** `internal/collector/passive/apple_models.go`
 
-### `internal/collector/unifi/fingerprint_devices.json`
+### `internal/collector/unifi/data/fingerprint_devices.json`
 
 - **Contents:** ~5,572 UniFi `dev_id` → device model names.
 - **Source:** UniFi-Icon-Browser — <https://github.com/CANTI-BOT/UniFi-Icon-Browser>
@@ -46,7 +49,7 @@ removed without touching the identification engine.
   apply: the intermediate project's, and Ubiquiti's. Confirm both. -->
 - **Used by:** `internal/collector/unifi/fpdb.go`
 
-### `internal/collector/unifi/unifi_models.json`
+### `internal/collector/unifi/data/unifi_models.json`
 
 - **Contents:** UniFi model codes → product names (`U7PG2` → "UAP AC Pro").
 - **Source:** public gist `sgrodzicki/265273ff0ede952d6fcd1a1eedb6aa60`
@@ -55,7 +58,7 @@ removed without touching the identification engine.
   from a clearly-licensed source. -->
 - **Used by:** `internal/collector/unifi/fpdb.go`
 
-### `internal/collector/unifi/unifi_ports.json`
+### `internal/collector/unifi/data/unifi_ports.json`
 
 - **Contents:** 171 UniFi models → physical port counts, for the patch-panel view.
 - **Source:** Ubiquiti `public.json`

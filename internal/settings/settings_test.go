@@ -167,3 +167,41 @@ func TestMistypedSettingKeepsTheRest(t *testing.T) {
 		t.Errorf("the overlay was dropped: unifi=%v probe=%v listen=%q", cfg.UniFi.Enabled, cfg.ActiveProbe.Enabled, cfg.API.ListenAddr)
 	}
 }
+
+// A mistyped certificate switch never turns verification off: the
+// controller keeps the file's value, a Proxmox instance verifies.
+func TestMistypedVerifyTLSStaysSafe(t *testing.T) {
+	ctx := context.Background()
+	st := memStore{}
+	_ = st.SettingSet(ctx, keyConfig, `{"unifi_verify_tls":"no","proxmox_enabled":true,
+	  "proxmox_instances":[{"base_url":"https://192.0.2.2:8006","verify_tls":"false"},{"base_url":"https://192.0.2.3:8006","verify_tls":false}]}`, false)
+	base := config.Default()
+	base.UniFi.VerifyTLS = true
+	cfg, err := New(st, nil).Effective(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.UniFi.VerifyTLS {
+		t.Error("a mistyped unifi_verify_tls turned verification off")
+	}
+	if len(cfg.Proxmox.Instances) != 2 || !cfg.Proxmox.Instances[0].VerifyTLS || cfg.Proxmox.Instances[1].VerifyTLS {
+		t.Errorf("proxmox instances: %+v; want the mistyped one verifying, the explicit false honored", cfg.Proxmox.Instances)
+	}
+}
+
+// Mistyped or empty list entries are dropped, not kept as "" or 0.
+func TestInvalidListEntriesAreDropped(t *testing.T) {
+	ctx := context.Background()
+	st := memStore{}
+	_ = st.SettingSet(ctx, keyConfig, `{"active_probe_subnets":["192.0.2.0/24",""," "],"active_probe_tcp_ports":[22,"x",0,70000,443],"snmp_communities":["example",7]}`, false)
+	cfg, err := New(st, nil).Effective(ctx, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.ActiveProbe.Subnets) != 1 || len(cfg.ActiveProbe.SNMPCommunities) != 1 {
+		t.Errorf("subnets %q, communities %d", cfg.ActiveProbe.Subnets, len(cfg.ActiveProbe.SNMPCommunities))
+	}
+	if got := cfg.ActiveProbe.TCPPorts; len(got) != 2 || got[0] != 22 || got[1] != 443 {
+		t.Errorf("ports %v, want [22 443]", got)
+	}
+}

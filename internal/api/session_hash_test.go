@@ -136,3 +136,52 @@ func TestBackupCarriesNoSession(t *testing.T) {
 		t.Errorf("live session after a backup → %d, want 200", code)
 	}
 }
+
+// Wes's repro through the API: a real backup with a trigger that re-plants
+// an admin session is refused at upload, and nothing is staged.
+func TestRestoreRefusesABackupWithATrigger(t *testing.T) {
+	ts, _, _, path := u7ServerAt(t)
+	req, _ := http.NewRequest("GET", ts.URL+"/api/backup", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	file := filepath.Join(t.TempDir(), "hostile.db")
+	if err := os.WriteFile(file, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("synthetic-evil-token"))
+	for _, q := range []string{
+		`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (1, 'bob', 'x', 'viewer', '2026-11-01T08:00:00.000Z', '2026-11-01T08:00:00.000Z')`,
+		`CREATE TRIGGER t AFTER DELETE ON sessions BEGIN INSERT OR IGNORE INTO sessions VALUES ('` + hex.EncodeToString(sum[:]) + `', 1, 'bob', 'admin', '2099-01-01T00:00:00.000Z'); END`,
+		`INSERT INTO sessions VALUES ('synthetic-hash', 1, 'bob', 'viewer', '2099-01-01T00:00:00.000Z')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	hostile, _ := os.ReadFile(file)
+
+	up, _ := http.NewRequest("POST", ts.URL+"/api/restore", bytes.NewReader(hostile))
+	up.Header.Set("Authorization", "Bearer "+testToken)
+	r, err := http.DefaultClient.Do(up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != 400 || !bytes.Contains(msg, []byte("Tessera does not create")) {
+		t.Errorf("hostile restore → %d %s, want 400 naming the foreign schema", r.StatusCode, msg)
+	}
+	if _, err := os.Stat(path + ".restore"); !os.IsNotExist(err) {
+		t.Error("a hostile backup was staged")
+	}
+}

@@ -1,0 +1,158 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// migratedFile is a fully migrated database with one account and one
+// session, closed, as a backup would be.
+func migratedFile(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "backup.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at)
+		VALUES (1, 'bob', 'x', 'viewer', '2026-11-01T08:00:00.000Z', '2026-11-01T08:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO sessions VALUES ('synthetic-hash', 1, 'bob', 'viewer', '2099-01-01T00:00:00.000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	return path
+}
+
+// tamper runs statements on the file outside Tessera, as someone preparing a
+// hostile backup would.
+func tamper(t *testing.T, path string, stmts ...string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+func TestCheckRestoreAcceptsGenuineDatabases(t *testing.T) {
+	ctx := context.Background()
+	if err := CheckRestore(ctx, migratedFile(t)); err != nil {
+		t.Errorf("a migrated database: %v", err)
+	}
+	// An older Tessera's database, part way through the migrations.
+	old := filepath.Join(t.TempDir(), "v0029.db")
+	dbUpTo(t, old, 29).Close()
+	if err := CheckRestore(ctx, old); err != nil {
+		t.Errorf("a database at 0029: %v", err)
+	}
+	// Planner statistics, and a backup written by Backup itself.
+	p := migratedFile(t)
+	tamper(t, p, `ANALYZE`)
+	if err := CheckRestore(ctx, p); err != nil {
+		t.Errorf("after ANALYZE: %v", err)
+	}
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := filepath.Join(t.TempDir(), "copy.db")
+	if err := st.Backup(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if err := CheckRestore(ctx, b); err != nil {
+		t.Errorf("a Backup copy: %v", err)
+	}
+}
+
+// Wes's repro: a trigger that re-plants an admin session whenever sessions
+// are deleted, which the restore's own session wipe would fire.
+func TestCheckRestoreRefusesASessionTrigger(t *testing.T) {
+	p := migratedFile(t)
+	sum := sha256.Sum256([]byte("synthetic-evil-token"))
+	tamper(t, p, `CREATE TRIGGER t AFTER DELETE ON sessions BEGIN
+		INSERT OR IGNORE INTO sessions VALUES ('`+hex.EncodeToString(sum[:])+`', 1, 'bob', 'admin', '2099-01-01T00:00:00.000Z'); END`)
+	err := CheckRestore(context.Background(), p)
+	if !errors.Is(err, ErrForeignSchema) {
+		t.Fatalf("trigger → %v, want ErrForeignSchema", err)
+	}
+	// Refusing must not have fired it.
+	db, _ := sql.Open("sqlite", p)
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(1) FROM sessions`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("sessions after the check = %d (%v), want the one row untouched", n, err)
+	}
+}
+
+func TestCheckRestoreRefusesForeignSchema(t *testing.T) {
+	for name, stmts := range map[string][]string{
+		"view":             {`CREATE VIEW v AS SELECT * FROM users`},
+		"extra table":      {`CREATE TABLE extra (x)`},
+		"extra index":      {`CREATE INDEX extra_idx ON users (role)`},
+		"extra column":     {`ALTER TABLE users ADD COLUMN extra TEXT DEFAULT 'x'`},
+		"generated column": {`ALTER TABLE users ADD COLUMN g TEXT GENERATED ALWAYS AS (upper(username)) VIRTUAL`},
+		"changed default": {
+			`DROP TABLE audit`,
+			`CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, username TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT 'planted')`,
+			`CREATE INDEX idx_audit_at ON audit (at)`,
+		},
+		"check constraint": {
+			`DROP TABLE audit`,
+			`CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, username TEXT NOT NULL, action TEXT NOT NULL CHECK (length(action) > 0), detail TEXT NOT NULL DEFAULT '')`,
+			`CREATE INDEX idx_audit_at ON audit (at)`,
+		},
+		"missing index":     {`DROP INDEX idx_sessions_user`},
+		"skipped migration": {`DELETE FROM schema_migrations WHERE version = '0017_api_tokens'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := migratedFile(t)
+			tamper(t, p, stmts...)
+			if err := CheckRestore(context.Background(), p); !errors.Is(err, ErrForeignSchema) {
+				t.Errorf("→ %v, want ErrForeignSchema", err)
+			}
+		})
+	}
+}
+
+func TestCheckRestoreRefusesDamage(t *testing.T) {
+	ctx := context.Background()
+	// A row pointing at a parent that is not there.
+	p := migratedFile(t)
+	tamper(t, p, `PRAGMA foreign_keys = OFF`, `INSERT INTO user_preferences VALUES (999, 'system', 'default', 'comfortable', '2026-11-01T08:00:00.000Z')`)
+	if err := CheckRestore(ctx, p); !errors.Is(err, ErrDamaged) {
+		t.Errorf("foreign key violation → %v, want ErrDamaged", err)
+	}
+	// Overwritten pages.
+	p = migratedFile(t)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 8192; i < len(b) && i < 8192+4096; i++ {
+		b[i] = 0xA5
+	}
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRestore(ctx, p); err == nil {
+		t.Error("a file with overwritten pages was accepted")
+	}
+}

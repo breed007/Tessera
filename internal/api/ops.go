@@ -113,6 +113,15 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "this backup was made by a newer version of Tessera; restore it with that version or a later one. Nothing was changed")
 		cleanSidecars(tmp)
 		return
+	case errors.Is(err, sqlite.ErrForeignSchema):
+		s.log.Warn("restore refused: the uploaded database has a schema Tessera did not create", "err", err)
+		writeErr(w, http.StatusBadRequest, "this backup's database contains tables, triggers or definitions Tessera does not create, so it was refused. Nothing was changed")
+		cleanSidecars(tmp)
+		return
+	case errors.Is(err, sqlite.ErrDamaged):
+		writeErr(w, http.StatusBadRequest, "this backup is damaged (it fails SQLite's integrity check). Nothing was changed")
+		cleanSidecars(tmp)
+		return
 	case err != nil:
 		writeErr(w, http.StatusBadRequest, "this file is not a Tessera backup. Nothing was changed")
 		cleanSidecars(tmp)

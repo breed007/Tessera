@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"testing/fstest"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
@@ -95,11 +97,21 @@ var ErrNewerSchema = errors.New("written by a newer version of Tessera")
 // with an older understanding of its tables, and migrating it cannot go
 // backward, so it is refused before anything is replaced.
 func CheckRestore(ctx context.Context, path string) error {
-	st, err := Open(path)
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	// An uploaded file is hostile until proven otherwise: nothing in its
+	// schema may run unsafe functions, and checking it writes nothing.
+	for _, p := range []string{"PRAGMA trusted_schema = OFF", "PRAGMA query_only = ON"} {
+		if _, err := db.ExecContext(ctx, p); err != nil {
+			return fmt.Errorf("sqlite: %s: %w", p, err)
+		}
+	}
+	st := &Store{db: db}
 	_, unknown, err := st.InspectSchema(ctx)
 	if err != nil {
 		return err
@@ -107,7 +119,167 @@ func CheckRestore(ctx context.Context, path string) error {
 	if len(unknown) > 0 {
 		return fmt.Errorf("%w (it records migrations this version does not know: %s)", ErrNewerSchema, strings.Join(unknown, ", "))
 	}
+	// The schema is compared before anything reads the tables, so a check
+	// constraint or other expression in a foreign definition never runs.
+	if err := st.checkSchemaObjects(ctx); err != nil {
+		return err
+	}
+	return st.checkIntegrity(ctx)
+}
+
+// ErrForeignSchema means a file's schema is not exactly the one Tessera's
+// migrations create: an extra trigger, view, table, index or column, or a
+// definition that differs. A trigger in a restored backup would outlive
+// every check made on the rows (one could plant a session each time
+// sessions are cleared), so anything Tessera did not create is refused.
+var ErrForeignSchema = errors.New("its schema has objects or definitions Tessera did not create")
+
+// ErrDamaged means a file failed SQLite's integrity or foreign key check.
+var ErrDamaged = errors.New("it is damaged")
+
+// schemaObject is one row of sqlite_master, compared on everything but the
+// root page. sql is NULL for an index SQLite creates for a constraint.
+type schemaObject struct {
+	kind, name, table string
+	sql               sql.NullString
+}
+
+func schemaObjects(ctx context.Context, db *sql.DB) (map[string]schemaObject, error) {
+	rows, err := db.QueryContext(ctx, `SELECT type, name, tbl_name, sql FROM sqlite_master`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]schemaObject{}
+	for rows.Next() {
+		var o schemaObject
+		if err := rows.Scan(&o.kind, &o.name, &o.table, &o.sql); err != nil {
+			return nil, err
+		}
+		o.sql.String = strings.Join(strings.Fields(o.sql.String), " ")
+		out[o.kind+" "+o.name] = o
+	}
+	return out, rows.Err()
+}
+
+// sqliteStatTables are the tables ANALYZE creates. They hold planner
+// statistics only, so a file may carry them, but only in SQLite's own form.
+var sqliteStatTables = map[string]string{
+	"sqlite_stat1": "CREATE TABLE sqlite_stat1(tbl,idx,stat)",
+	"sqlite_stat4": "CREATE TABLE sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)",
+}
+
+// checkSchemaObjects compares the file's schema with the one this build's
+// migrations create for the migrations the file records. The history must
+// be a prefix of this build's migrations, in order, as every Tessera
+// database's is.
+func (s *Store) checkSchemaObjects(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return err
+	}
+	var applied []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return err
+		}
+		applied = append(applied, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	names, err := fs.Glob(migrationsFS, "migrations/*.up.sql")
+	if err != nil {
+		return err
+	}
+	sort.Strings(names)
+	if len(applied) > len(names) {
+		return fmt.Errorf("%w (more migrations than this build has)", ErrForeignSchema)
+	}
+	ref := fstest.MapFS{}
+	for i, v := range applied {
+		n := names[i]
+		if strings.TrimSuffix(strings.TrimPrefix(n, "migrations/"), ".up.sql") != v {
+			return fmt.Errorf("%w (its migration history skips or reorders migrations at %s)", ErrForeignSchema, v)
+		}
+		b, err := fs.ReadFile(migrationsFS, n)
+		if err != nil {
+			return err
+		}
+		ref[strings.TrimPrefix(n, "migrations/")] = &fstest.MapFile{Data: b}
+	}
+	refDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return err
+	}
+	defer refDB.Close()
+	refDB.SetMaxOpenConns(1)
+	refDB.SetMaxIdleConns(1)
+	if err := store.RunMigrations(ctx, refDB, ref); err != nil {
+		return fmt.Errorf("sqlite: build the reference schema: %w", err)
+	}
+	want, err := schemaObjects(ctx, refDB)
+	if err != nil {
+		return err
+	}
+	got, err := schemaObjects(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	var diffs []string
+	for k, o := range got {
+		w, ok := want[k]
+		switch {
+		case !ok && o.kind == "table" && sqliteStatTables[o.name] != "" && o.sql.String == sqliteStatTables[o.name]:
+			// planner statistics from ANALYZE
+		case !ok:
+			diffs = append(diffs, "unexpected "+k)
+		case w != o:
+			diffs = append(diffs, "changed "+k)
+		}
+	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			diffs = append(diffs, "missing "+k)
+		}
+	}
+	if len(diffs) > 0 {
+		sort.Strings(diffs)
+		if len(diffs) > 5 {
+			diffs = append(diffs[:5], fmt.Sprintf("and %d more", len(diffs)-5))
+		}
+		return fmt.Errorf("%w: %s", ErrForeignSchema, strings.Join(diffs, "; "))
+	}
 	return nil
+}
+
+// checkIntegrity runs SQLite's integrity and foreign key checks. Run only
+// after checkSchemaObjects: integrity_check evaluates CHECK constraints.
+func (s *Store) checkIntegrity(ctx context.Context) error {
+	var res string
+	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&res); err != nil {
+		return fmt.Errorf("%w (%v)", ErrDamaged, err)
+	}
+	if res != "ok" {
+		return fmt.Errorf("%w (integrity check: %s)", ErrDamaged, res)
+	}
+	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("%w (%v)", ErrDamaged, err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var table string
+		var rowid sql.NullInt64
+		var parent string
+		var fkid int
+		_ = rows.Scan(&table, &rowid, &parent, &fkid)
+		return fmt.Errorf("%w (a row in %s points at a missing %s row)", ErrDamaged, table, parent)
+	}
+	return rows.Err()
 }
 
 // InspectSchema reports how many migrations this database records and which of

@@ -1,6 +1,6 @@
 services:
   tessera:
-    build: .                       # or: image: ghcr.io/tessera/tessera:latest
+    build: .
     container_name: tessera
     restart: unless-stopped
     ports:

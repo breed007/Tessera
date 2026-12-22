@@ -48,6 +48,10 @@ archives:
         dst: tessera.example.yaml
       - src: configs/tessera.minimal.yaml
         dst: tessera.minimal.yaml
+      # For scripts/install.sh on hosts with no package manager: the unit and
+      # setup script come inside the checksummed archive.
+      - deploy/tessera.service
+      - deploy/scripts/postinstall.sh
 
 nfpms:
   - id: packages

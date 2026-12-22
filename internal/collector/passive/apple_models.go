@@ -1,8 +1,9 @@
 package passive
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
+	"io/fs"
 	"strings"
 )
 
@@ -16,15 +17,25 @@ import (
 // apple_models.json is a flat {identifier-or-board: marketing-name} map built
 // from AppleDB (https://appledb.dev, api.appledb.dev/device/main.json). Refresh
 // by replacing the file.
+//
+// The file lives in data/ and is optional: removed, the table is empty with no
+// code change, every lookup misses, and an Apple device is named from other
+// evidence (data/README.md, NOTICE.md).
+//
+//go:embed data
+var dataFS embed.FS
 
-//go:embed apple_models.json
-var appleModelsJSON []byte
+var appleModels = loadAppleModels(dataFS)
 
-var appleModels = mustLoadAppleModels()
-
-func mustLoadAppleModels() map[string]string {
+// loadAppleModels reads the table from fsys; a missing or malformed file is
+// an empty table.
+func loadAppleModels(fsys fs.FS) map[string]string {
 	m := map[string]string{}
-	_ = json.Unmarshal(appleModelsJSON, &m)
+	raw, err := fs.ReadFile(fsys, "data/apple_models.json")
+	if err != nil {
+		return m
+	}
+	_ = json.Unmarshal(raw, &m)
 	return m
 }
 

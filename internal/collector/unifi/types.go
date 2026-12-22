@@ -58,23 +58,29 @@ type clientDTO struct {
 	SwPort     flexInt `json:"sw_port"`
 	APMac      string  `json:"ap_mac"` // wireless clients: the AP they're associated with
 	VLAN       flexInt `json:"vlan"`
-	// Fingerprint: UniFi's own client identification. dev_id indexes the bundled
-	// device database (→ a model name); dev_id_override is the operator-corrected
-	// value and wins when present. See fpdb.go.
-	DevID         flexInt `json:"dev_id"`
-	DevIDOverride flexInt `json:"dev_id_override"`
+	// Fingerprint: UniFi's own client identification. device_name is the
+	// controller's name for what it matched (see fpdb.go); the numeric dev_id
+	// names nothing without Ubiquiti's database, which Tessera does not ship.
+	DeviceName string `json:"device_name"`
 }
 
 // deviceDTO is a subset of a UniFi device record (stat/device) — the UniFi gear
 // itself (APs, switches, gateways).
 type deviceDTO struct {
-	MAC          string `json:"mac"`
-	IP           string `json:"ip"`
-	Name         string `json:"name"`
-	Model        string `json:"model"`         // short code, e.g. "USPXG10P"
-	ModelDisplay string `json:"model_display"` // friendly name when the controller provides it, e.g. "USW Pro XG 10 PoE"
-	Type         string `json:"type"`          // usw | uap | ugw | udm | uxg ...
-	Version      string `json:"version"`       // running firmware, e.g. "8.7.5"
+	MAC          string  `json:"mac"`
+	IP           string  `json:"ip"`
+	Name         string  `json:"name"`
+	Model        string  `json:"model"`         // short code, e.g. "USPXG10P"
+	ModelDisplay string  `json:"model_display"` // friendly name when the controller provides it, e.g. "USW Pro XG 10 PoE"
+	Shortname    string  `json:"shortname"`     // the controller's short product code
+	SysID        flexInt `json:"sysid"`         // the product's numeric system id
+	Type         string  `json:"type"`          // usw | uap | ugw | udm | uxg ...
+	// PortTable lists every physical port of port-bearing gear; its length is
+	// the port count (measured: it always equals the highest port_idx).
+	PortTable []struct {
+		PortIdx flexInt `json:"port_idx"`
+	} `json:"port_table"`
+	Version string `json:"version"` // running firmware, e.g. "8.7.5"
 	// Uplink: how this gear connects to its parent (→ the backbone topology).
 	Uplink uplinkDTO `json:"uplink"`
 }
@@ -86,25 +92,50 @@ type uplinkDTO struct {
 	Speed      flexInt `json:"speed"`              // negotiated link speed, Mbps
 }
 
-// settingIPSDTO is the "ips" section of rest/setting: the gateway's threat
-// management settings, which hold the honeypot configuration (2.0 E3).
+// settingSectionDTO is one section of rest/setting, holding the fields of the
+// two sections that have carried the gateway's honeypot (2.0 E3). Every
+// section has a key; the other fields are empty on sections that lack them.
 //
-// Measured on the QA controller (Network application 11.1.65 on UniFi OS
-// 6.1.7), read-only, structure only:
+// The older shape, measured on the QA controller (Network application 11.1.65
+// on UniFi OS 6.1.7), read-only, structure only:
 //
 //	GET <prefix>/api/s/<site>/rest/setting
 //	data[] where key == "ips":
 //	  honeypot_enabled: bool
 //	  honeypot[]: { ip_address: string (an address), network_id: string, version: "v4" }
 //
+// The newer shape, measured on the same controller after a Network
+// application update on 2026-12-15: the "ips" section no longer carries
+// honeypot or honeypot_enabled, and a "device_guard" section holds the decoy:
+//
+//	data[] where key == "device_guard":
+//	  enabled: bool
+//	  decoys[]: { ip_address: string, network_id: string, state: string, version: string }
+//	  (also auto_release_hours, enabled_at, learning_until: number;
+//	   network_ids: []string; network_mode, response: string)
+//
+// The one decoy measured there is the address the older shape declared as the
+// honeypot. Its state field is not read: what its values mean is unmeasured,
+// and every declared address is excluded whatever its state.
+//
 // network_id is the _id of a rest/networkconf object, and the address lies
 // inside that network's ip_subnet. The honeypot address is not in stat/sta.
-type settingIPSDTO struct {
-	Key             string `json:"key"`
-	HoneypotEnabled *bool  `json:"honeypot_enabled"`
+type settingSectionDTO struct {
+	Key string `json:"key"`
+
+	// The "ips" section (older shape).
+	HoneypotEnabled *bool `json:"honeypot_enabled"`
 	// A pointer so a missing or null key (unknown) is told apart from an
-	// explicit empty list (no honeypots).
+	// explicit empty list (no honeypots). Likewise Decoys.
 	Honeypot *[]honeypotDTO `json:"honeypot"`
+
+	// The "device_guard" section (newer shape).
+	Enabled *bool          `json:"enabled"`
+	Decoys  *[]honeypotDTO `json:"decoys"`
+
+	// Malformed: the section's list was present but not a well-formed array
+	// of addresses, so the whole response is no answer (decodeSettingSections).
+	Malformed bool `json:"-"`
 }
 
 type honeypotDTO struct {

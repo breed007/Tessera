@@ -306,3 +306,38 @@ func TestValidateCollapseWindowAgainstStaleAfter(t *testing.T) {
 		t.Errorf("a 26h window with a 12h stale_after: %v", err)
 	}
 }
+
+// Every config Tessera ships (the packaged minimal one, the annotated example
+// the container image uses, and the demo) leaves the 2.0 defaults in place:
+// first-run setup asks for the token, and suspected decoys wait for approval.
+func TestShippedConfigsKeepTheDefaults(t *testing.T) {
+	for _, name := range []string{"tessera.minimal.yaml", "tessera.example.yaml", "demo.yaml"} {
+		c, err := Load(filepath.Join("..", "..", "configs", name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !c.API.RequireSetupToken {
+			t.Errorf("%s turns the first-run setup token off", name)
+		}
+		if c.ActiveProbe.AutoExcludeSuspectedDecoys {
+			t.Errorf("%s auto-approves suspected decoys", name)
+		}
+	}
+}
+
+// Downloading Ubiquiti's device list is opt-in: off unless a config or the
+// settings turn it on.
+func TestDeviceListDownloadIsOptIn(t *testing.T) {
+	if Default().UniFi.DeviceList {
+		t.Error("unifi.device_list defaults to on")
+	}
+	for _, name := range []string{"tessera.minimal.yaml", "tessera.example.yaml", "demo.yaml"} {
+		c, err := Load(filepath.Join("..", "..", "configs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.UniFi.DeviceList {
+			t.Errorf("%s turns the device list download on", name)
+		}
+	}
+}

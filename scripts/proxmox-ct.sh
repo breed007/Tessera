@@ -4,7 +4,8 @@
 #
 # Run this ON THE PROXMOX HOST (the PVE shell), as root. It creates a small,
 # unprivileged Debian container, installs Tessera from a .deb you supply, and
-# starts it. Then browse to the container's IP:10404 and create the admin account.
+# starts it. Then browse to the container's IP:10404 and create the admin account
+# with the one-time setup token the script prints.
 #
 #   # from a URL you can reach:
 #   DEB_URL="https://your-host/tessera_amd64.deb" bash -c "$(cat proxmox-ct.sh)"
@@ -103,7 +104,8 @@ cat <<EOF
  Tessera is installed in CT $CTID ($HOSTNAME).
 
    Open:   http://${IP:-<container-ip>}:10404
-   Then:   create the admin account (open first-run — first visitor is admin).
+   Then:   create the admin account. The setup page asks for a one-time token:
+             pct exec $CTID -- cat /var/lib/tessera/setup-token
 
  Enable collectors under Settings once you're in:
    • Proxmox VE  — point it at this host's API (read-only token) to name your VMs/CTs

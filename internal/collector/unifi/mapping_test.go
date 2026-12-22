@@ -1,8 +1,10 @@
 package unifi
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/breed007/Tessera/internal/devicelist"
 	"github.com/breed007/Tessera/internal/observation"
 )
 
@@ -76,51 +78,30 @@ func TestMapClientsDHCP(t *testing.T) {
 }
 
 const fingerprintClientsJSON = `{"meta":{"rc":"ok"},"data":[
-  {"mac":"aa:bb:cc:00:00:14","ip":"10.0.0.121","name":"Apple TV 4K Den","oui":"Apple","dev_id":14},
-  {"mac":"11:22:33:44:55:66","ip":"192.168.10.50","dev_id":4,"dev_id_override":7},
-  {"mac":"99:88:77:66:55:44","ip":"192.168.10.51","dev_id":0}
+  {"mac":"00:00:5e:00:53:14","ip":"192.0.2.121","name":"Den screen","dev_id":14,"device_name":"Example Streaming TV Box"},
+  {"mac":"00:00:5e:00:53:15","ip":"192.0.2.50","dev_id":4,"dev_id_override":"7","device_name":"Example iPhone Mini"},
+  {"mac":"00:00:5e:00:53:16","ip":"192.0.2.51","dev_id":9}
 ]}`
 
+// A client's model is the controller's own fingerprint name (device_name);
+// a bare dev_id names nothing, since Tessera ships no fingerprint database.
 func TestMapClientsFingerprint(t *testing.T) {
 	var clients []clientDTO
 	if err := decodeData([]byte(fingerprintClientsJSON), &clients); err != nil {
 		t.Fatal(err)
 	}
 	es := mapClients(clients)
-
-	// dev_id 14 → "Apple TV HD" → model, and tvOS derived from the model.
-	if e := findEmit(es, observation.AttrModel, "aa:bb:cc:00:00:14"); e == nil || e.value != "Apple TV HD" {
+	if e := findEmit(es, observation.AttrModel, "00:00:5e:00:53:14"); e == nil || e.value != "Example Streaming TV Box" {
 		t.Errorf("fingerprint model wrong: %+v", e)
 	}
-	if e := findEmit(es, observation.AttrOSGuess, "aa:bb:cc:00:00:14"); e == nil || e.value != "tvOS" {
-		t.Errorf("fingerprint os_guess wrong: %+v", e)
+	if e := findEmit(es, observation.AttrModel, "00:00:5e:00:53:15"); e == nil || e.value != "Example iPhone Mini" {
+		t.Errorf("fingerprint model wrong: %+v", e)
 	}
-	// dev_id_override (7 → "Apple iPhone SE") wins over dev_id (4 → iPhone 7).
-	if e := findEmit(es, observation.AttrModel, "11:22:33:44:55:66"); e == nil || e.value != "Apple iPhone SE" {
-		t.Errorf("override should win: %+v", e)
+	if e := findEmit(es, observation.AttrOSGuess, "00:00:5e:00:53:15"); e == nil || e.value != "iOS" {
+		t.Errorf("os_guess from the fingerprint name wrong: %+v", e)
 	}
-	if e := findEmit(es, observation.AttrOSGuess, "11:22:33:44:55:66"); e == nil || e.value != "iOS" {
-		t.Errorf("iphone os_guess wrong: %+v", e)
-	}
-	// dev_id 0 (unset) → no fingerprint observation.
-	if e := findEmit(es, observation.AttrModel, "99:88:77:66:55:44"); e != nil {
-		t.Errorf("dev_id 0 should not emit a model: %+v", e)
-	}
-}
-
-func TestResolveDeviceModel(t *testing.T) {
-	// Bundled DB sanity: a known id resolves, override precedence holds, unset is a miss.
-	if name, ok := resolveDeviceModel(flexInt{Set: true, Val: 13}, flexInt{}); !ok || name != "Apple iMac" {
-		t.Errorf("dev_id 13 = %q,%v want Apple iMac,true", name, ok)
-	}
-	if name, ok := resolveDeviceModel(flexInt{Set: true, Val: 13}, flexInt{Set: true, Val: 14}); !ok || name != "Apple TV HD" {
-		t.Errorf("override 14 = %q,%v want Apple TV HD,true", name, ok)
-	}
-	if _, ok := resolveDeviceModel(flexInt{}, flexInt{}); ok {
-		t.Error("unset dev_id should miss")
-	}
-	if _, ok := resolveDeviceModel(flexInt{Set: true, Val: 99999999}, flexInt{}); ok {
-		t.Error("unknown dev_id should miss")
+	if e := findEmit(es, observation.AttrModel, "00:00:5e:00:53:16"); e != nil {
+		t.Errorf("a dev_id without a device_name should not emit a model: %+v", e)
 	}
 }
 
@@ -134,9 +115,6 @@ func TestMapDevices(t *testing.T) {
 	if e := findEmit(es, observation.AttrDeviceClass, "f0:9f:c2:aa:bb:cc"); e == nil || e.value != "UniFi Switch" {
 		t.Errorf("device_class wrong: %+v", e)
 	}
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:aa:bb:cc"); e == nil || e.value != "USW 24 PoE" {
-		t.Errorf("model wrong: %+v", e)
-	}
 	if e := findEmit(es, observation.AttrHostname, "f0:9f:c2:aa:bb:cc"); e == nil || e.value != "office-sw" {
 		t.Errorf("device hostname wrong: %+v", e)
 	}
@@ -145,77 +123,103 @@ func TestMapDevices(t *testing.T) {
 	}
 }
 
+// Invented model codes and names; the list below is synthetic.
 const modelDevicesJSON = `{"meta":{"rc":"ok"},"data":[
-  {"mac":"f0:9f:c2:00:00:01","ip":"10.0.10.3","name":"oasis","type":"uap","model":"U7PG2"},
-  {"mac":"f0:9f:c2:00:00:02","ip":"10.0.10.1","name":"gateway","type":"udm","model":"UDMPRO"},
-  {"mac":"f0:9f:c2:00:00:03","ip":"10.0.10.4","name":"mystery","type":"usw","model":"ZZ-UNKNOWN-99"},
-  {"mac":"f0:9f:c2:00:00:04","ip":"10.0.10.22","name":"symphony","type":"uap","model":"U7PROXG"}
+  {"mac":"00:00:5e:00:53:01","ip":"192.0.2.3","name":"ap","type":"uap","model":"EXAP1","shortname":"EX-AP-1","sysid":40961},
+  {"mac":"00:00:5e:00:53:02","ip":"192.0.2.1","name":"gw","type":"udm","model":"ZZGW","shortname":"EX-GW-PRO"},
+  {"mac":"00:00:5e:00:53:03","ip":"192.0.2.4","name":"mystery","type":"usw","model":"ZZ-UNKNOWN-99"},
+  {"mac":"00:00:5e:00:53:04","ip":"192.0.2.5","name":"sw","type":"usw","model":"ZZSW","sysid":40962,
+   "port_table":[{"port_idx":1},{"port_idx":2},{"port_idx":3},{"port_idx":4},{"port_idx":5}]}
 ]}`
 
-func TestMapDevicesModel(t *testing.T) {
+// A synthetic device list in the shape of Ubiquiti's: the controller's code
+// is unifi.network.model, not the sku.
+const syntheticList = `{"devices":[
+  {"sku":"EX-AP-1","shortnames":["EXAP1"],"sysid":"0xa001","product":{"name":"Example Access Point One"},
+   "unifi":{"network":{"model":"EXAP1","numberOfPorts":1}}},
+  {"sku":"EX-SW-8","shortnames":["EXSW8"],"sysids":["0xa002"],"product":{"name":"Example Switch 8"},
+   "unifi":{"network":{"model":"ZXSW8","numberOfPorts":8}}}
+]}`
+
+func useList(t *testing.T, body string) {
+	t.Helper()
+	l, err := devicelist.Parse(strings.NewReader(body), devicelist.MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devicelist.Use(l)
+	t.Cleanup(func() { devicelist.Use(nil) })
+}
+
+// With the download off (the default), gear is named from the controller:
+// its shortname, else its model code. The coarse class comes from the type.
+func TestMapDevicesModelWithoutTheList(t *testing.T) {
+	devicelist.Use(nil)
 	var devices []deviceDTO
 	if err := decodeData([]byte(modelDevicesJSON), &devices); err != nil {
 		t.Fatal(err)
 	}
 	es := mapDevices(devices)
-	// Known model codes resolve to the specific product name (the model field).
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:00:00:01"); e == nil || e.value != "AC Pro" {
-		t.Errorf("AP model wrong: %+v", e)
-	}
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:00:00:02"); e == nil || e.value != "UDM Pro" {
-		t.Errorf("gateway model wrong: %+v", e)
-	}
-	// The coarse class always comes from the device type.
-	if e := findEmit(es, observation.AttrDeviceClass, "f0:9f:c2:00:00:01"); e == nil || e.value != "UniFi Access Point" {
-		t.Errorf("AP class wrong: %+v", e)
-	}
-	// Unknown model code → coarse class from type, and the RAW code surfaced as the
-	// model (so a table gap is visible/reportable rather than silently dropped).
-	if e := findEmit(es, observation.AttrDeviceClass, "f0:9f:c2:00:00:03"); e == nil || e.value != "UniFi Switch" {
-		t.Errorf("unknown model class wrong: %+v", e)
-	}
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:00:00:03"); e == nil || e.value != "ZZ-UNKNOWN-99" {
-		t.Errorf("unknown model should surface the raw code: %+v", e)
-	}
-	// WiFi-7 gear resolves from the current official DB (was missing from the old table).
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:00:00:04"); e == nil || e.value != "U7 Pro XG" {
-		t.Errorf("WiFi-7 model wrong: %+v", e)
-	}
-}
-
-func TestMapDevicesModelDisplay(t *testing.T) {
-	// When the controller provides a friendly model_display, it wins over the code.
-	const j = `{"meta":{"rc":"ok"},"data":[
-	  {"mac":"f0:9f:c2:00:00:09","ip":"10.0.10.9","name":"sw","type":"usw","model":"ZZUNKNOWN","model_display":"USW Flex 2.5G 5"}
-	]}`
-	var devices []deviceDTO
-	if err := decodeData([]byte(j), &devices); err != nil {
-		t.Fatal(err)
-	}
-	es := mapDevices(devices)
-	if e := findEmit(es, observation.AttrModel, "f0:9f:c2:00:00:09"); e == nil || e.value != "USW Flex 2.5G 5" {
-		t.Errorf("model_display should win: %+v", e)
-	}
-}
-
-func TestResolveUniFiModel(t *testing.T) {
-	if name, ok := resolveUniFiModel("udmpro"); !ok || name != "UDM Pro" { // case-insensitive
-		t.Errorf("udmpro = %q,%v want UDM Pro,true", name, ok)
-	}
-	// The ACTUAL stat/device model codes (unifi.network.model, e.g. "USWED77")
-	// must resolve — not just the marketing shortnames.
-	for code, want := range map[string]string{
-		"USWED77": "USW Pro XG 10 PoE", "USWED35": "USW Flex 2.5G 5", "USWED37": "USW Flex 2.5G 8 PoE",
+	for mac, want := range map[string]string{
+		"00:00:5e:00:53:01": "EX-AP-1", "00:00:5e:00:53:02": "EX-GW-PRO", "00:00:5e:00:53:03": "ZZ-UNKNOWN-99", "00:00:5e:00:53:04": "ZZSW",
 	} {
-		if name, ok := resolveUniFiModel(code); !ok || name != want {
-			t.Errorf("%s = %q,%v want %q", code, name, ok, want)
+		if e := findEmit(es, observation.AttrModel, mac); e == nil || e.value != want {
+			t.Errorf("%s model = %+v, want %q", mac, e, want)
 		}
 	}
-	if _, ok := resolveUniFiModel("NOPE"); ok {
-		t.Error("unknown code should miss")
+	if e := findEmit(es, observation.AttrDeviceClass, "00:00:5e:00:53:01"); e == nil || e.value != "UniFi Access Point" {
+		t.Errorf("AP class wrong: %+v", e)
 	}
-	if _, ok := resolveUniFiModel(""); ok {
-		t.Error("empty code should miss")
+}
+
+// With the download on, the list names gear by model code or sysid, and the
+// controller's model_display still wins.
+func TestMapDevicesModelWithTheList(t *testing.T) {
+	useList(t, syntheticList)
+	const j = `{"data":[
+	  {"mac":"00:00:5e:00:53:09","type":"usw","model":"EXSW8","model_display":"Example Display Name"}]}`
+	var devices, shown []deviceDTO
+	if err := decodeData([]byte(modelDevicesJSON), &devices); err != nil {
+		t.Fatal(err)
+	}
+	if err := decodeData([]byte(j), &shown); err != nil {
+		t.Fatal(err)
+	}
+	es := mapDevices(append(devices, shown...))
+	for mac, want := range map[string]string{
+		"00:00:5e:00:53:01": "Example Access Point One", // by model code
+		"00:00:5e:00:53:04": "Example Switch 8",         // by sysid
+		"00:00:5e:00:53:03": "ZZ-UNKNOWN-99",            // not in the list
+		"00:00:5e:00:53:09": "Example Display Name",     // model_display wins
+	} {
+		if e := findEmit(es, observation.AttrModel, mac); e == nil || e.value != want {
+			t.Errorf("%s model = %+v, want %q", mac, e, want)
+		}
+	}
+}
+
+// The controller's port table gives the port count, by MAC, and outranks the
+// list; the list's count by model name covers gear without one; with neither
+// the count is unknown, and the patch panel draws only the ports in use.
+func TestPortCount(t *testing.T) {
+	devicelist.Use(nil)
+	var devices []deviceDTO
+	if err := decodeData([]byte(modelDevicesJSON), &devices); err != nil {
+		t.Fatal(err)
+	}
+	mapDevices(devices)
+	if n, from, ok := PortCount([]string{"00:00:5E:00:53:04"}, "ZZSW"); !ok || n != 5 || from != PortsFromController {
+		t.Errorf("controller count = %d,%q,%v; want 5 from the controller", n, from, ok)
+	}
+	if _, _, ok := PortCount([]string{"00:00:5e:00:53:03"}, "Example Switch 8"); ok {
+		t.Error("a count was found with no port table and no list")
+	}
+	useList(t, syntheticList)
+	if n, from, ok := PortCount([]string{"00:00:5e:00:53:03"}, "Example Switch 8"); !ok || n != 8 || from != PortsFromDeviceList {
+		t.Errorf("list count = %d,%q,%v; want 8 from the device list", n, from, ok)
+	}
+	if n, from, _ := PortCount([]string{"00:00:5e:00:53:04"}, "Example Switch 8"); n != 5 || from != PortsFromController {
+		t.Errorf("the list outranked the controller: %d from %q", n, from)
 	}
 }
 
@@ -250,5 +254,20 @@ func TestMapNetworks(t *testing.T) {
 	}
 	if hint.VLAN == nil || *hint.VLAN != 10 {
 		t.Errorf("vlan = %v, want 10", hint.VLAN)
+	}
+}
+
+// A port table with a gap or an index past its length counts up to the
+// highest port_idx.
+func TestPortTableCountUsesTheHighestIndex(t *testing.T) {
+	var devices []deviceDTO
+	body := `{"data":[{"mac":"00:00:5e:00:53:21","type":"usw","model":"ZZ",
+	  "port_table":[{"port_idx":1},{"port_idx":2},{"port_idx":10}]}]}`
+	if err := decodeData([]byte(body), &devices); err != nil {
+		t.Fatal(err)
+	}
+	mapDevices(devices)
+	if n, _, ok := PortCount([]string{"00:00:5e:00:53:21"}, "ZZ"); !ok || n != 10 {
+		t.Errorf("count = %d,%v; want 10", n, ok)
 	}
 }

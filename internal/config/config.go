@@ -160,6 +160,11 @@ type UniFi struct {
 	Site         string        `yaml:"site"`        // controller site name (default "default")
 	VerifyTLS    bool          `yaml:"verify_tls"`  // self-signed controllers: false
 	PollInterval time.Duration `yaml:"poll_interval"`
+	// DeviceList downloads Ubiquiti's public device list (devicelist.URL) to
+	// the data directory, at most weekly, for UniFi product names and port
+	// counts. Off by default: with it off, names and port counts come from
+	// the controller alone, and nothing is fetched from Ubiquiti.
+	DeviceList bool `yaml:"device_list"`
 }
 
 // Fingerbank configures device-classification enrichment (§7). Disabled by

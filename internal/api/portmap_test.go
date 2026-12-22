@@ -4,11 +4,14 @@ import (
 	"context"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/breed007/Tessera/internal/account"
+	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/devicelist"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
 	"github.com/breed007/Tessera/internal/secret"
@@ -16,9 +19,19 @@ import (
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
-// TestPortmap builds a switch with a known model (so the full faceplate renders)
-// and one client patched into port 3, then checks the port map fills every slot.
+// TestPortmap builds a switch whose model the opted-in device list knows (a
+// synthetic list, so the full faceplate renders) and one client patched into
+// port 3, then checks the port map fills every slot. Without the list or the
+// controller's port table, only the ports in use are drawn, and the view says
+// the count is unknown.
 func TestPortmap(t *testing.T) {
+	l, err := devicelist.Parse(strings.NewReader(`{"devices":[{"sku":"EX-SW-5",
+		"product":{"name":"Example Switch 5"},"unifi":{"network":{"model":"ZXSW5","numberOfPorts":5}}}]}`), devicelist.MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devicelist.Use(l)
+	t.Cleanup(func() { devicelist.Use(nil) })
 	ctx := context.Background()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "ports.db"))
 	if err != nil {
@@ -38,7 +51,7 @@ func TestPortmap(t *testing.T) {
 	}
 	rec(sw, observation.AttrIPBinding, "10.0.0.2")
 	rec(sw, observation.AttrHostname, "sw")
-	rec(sw, observation.AttrModel, "USW Flex 2.5G 5") // 5 physical ports
+	rec(sw, observation.AttrModel, "Example Switch 5") // 5 physical ports
 	rec(cl, observation.AttrIPBinding, "10.0.0.20")
 	rec(cl, observation.AttrHostname, "pc")
 	rec(cl, observation.AttrSwitchPort, sw+"/3|1000") // client on switch port 3 @ 1G
@@ -60,7 +73,7 @@ func TestPortmap(t *testing.T) {
 		t.Fatalf("switches = %d, want 1", len(d.Switches))
 	}
 	s := d.Switches[0]
-	if s.Name != "sw" || s.Total != 5 || s.Used != 1 {
+	if s.Name != "sw" || s.Total != 5 || s.Used != 1 || s.PortsFrom != unifi.PortsFromDeviceList {
 		t.Errorf("switch = %+v, want sw total=5 used=1", s)
 	}
 	if len(s.Ports) != 5 {
@@ -72,5 +85,28 @@ func TestPortmap(t *testing.T) {
 	}
 	if s.Ports[0].Device != "" {
 		t.Errorf("port 1 should be empty, got %+v", s.Ports[0])
+	}
+
+	// A count below the highest occupied port never drops the occupant.
+	small, err := devicelist.Parse(strings.NewReader(`{"devices":[{"sku":"EX-SW-5",
+		"product":{"name":"Example Switch 5"},"unifi":{"network":{"model":"ZXSW5","numberOfPorts":2}}}]}`), devicelist.MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devicelist.Use(small)
+	d = getJSON[PortmapView](t, ts.URL+"/api/portmap")
+	if s := d.Switches[0]; s.Total != 3 || len(s.Ports) != 3 || s.Ports[2].Device != "pc" {
+		t.Errorf("a count of 2 dropped port 3: total=%d ports=%d", s.Total, len(s.Ports))
+	}
+
+	// An absurd port number builds no slots.
+	rec("dd:dd:dd:00:00:04", observation.AttrSwitchPort, sw+"/100000000|1000")
+	if _, err := recon.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	devicelist.Use(nil)
+	d = getJSON[PortmapView](t, ts.URL+"/api/portmap")
+	if s := d.Switches[0]; s.Total != 3 || s.PortsFrom != "" || len(s.Ports) != 3 {
+		t.Errorf("without a count: total=%d from=%q ports=%d; want 3, unknown, 3", s.Total, s.PortsFrom, len(s.Ports))
 	}
 }

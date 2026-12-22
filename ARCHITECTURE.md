@@ -357,6 +357,25 @@ directly.
 Credentials come from the environment or the encrypted settings store. Local
 authentication methods only.
 
+**UniFi names and port counts (2.0 R1).** Tessera bundles no Ubiquiti data;
+the three lookup tables 1.x shipped had no terms allowing redistribution and
+were removed. The poller names gear by the controller's `model_display`, then
+the opted-in device list, then `shortname`, then the `model` code, and takes a
+switch's port count from the length of its `port_table` (measured on the QA
+controller: it always equals the highest `port_idx`). A client's model is the
+controller's `device_name`, its own fingerprint result; a bare `dev_id` names
+nothing without Ubiquiti's fingerprint database, which Tessera does not have.
+The device list (`internal/devicelist`, `unifi.device_list`, off by default) is
+Ubiquiti's public product list, downloaded on the operator's opt-in to the data
+directory at most weekly, size-capped, validated and kept as the last good
+copy; turning it off deletes it. Downloads follow redirects only on the same
+scheme and host, and dial public addresses only. Its format is unpublished, so
+the parser reads only `devices[]` fields `unifi.network.model` (the
+controller's code, matched first), `sku`, `shortnames`, `sysid`/`sysids`,
+`product.name`/`abbrev` and `unifi.network.numberOfPorts`, all optional, and
+rejects a document with no product it could match. Many products carry no port
+count, so the controller's port table remains the main source of one.
+
 **Honeypots (2.0 E3).** A UniFi gateway can place a honeypot at an
 operator-chosen address, and it logs any connection to that address as a
 security detection against the connecting client. The address is not in the
@@ -364,15 +383,18 @@ client list. The poller reads it on every poll, first, before anything else it
 writes. Measured on Network application 11.1.65 (UniFi OS 6.1.7): `GET
 <prefix>/api/s/<site>/rest/setting`, the section whose `key` is `ips`, fields
 `honeypot_enabled` and `honeypot[]` (`ip_address`, `network_id`, `version`).
-Each address becomes a `controller`-origin `no-probe` exclusion, kept in step
+A later Network application update on the same controller moved it to the
+section whose `key` is `device_guard`, fields `enabled` and `decoys[]` (the same
+three fields plus `state`). The poller reads both shapes, and the union when a
+response carries both. Each address becomes a `controller`-origin `no-probe` exclusion, kept in step
 with the controller (added when declared, removed when no longer declared),
 and an enabled honeypot is shown as a host of class `decoy`. A disabled one is
 still excluded: nothing answers there, so excluding it costs nothing.
 
 The order at startup is what makes this hold. The prober's first sweep, and any
 rescan, waits for the poller's first honeypot step, bounded at 90 seconds. A
-controller that cannot be read, or that returns no `ips` section, never
-triggers a sync, so the exclusions stored from earlier polls keep applying
+controller that cannot be read, or that declares no honeypot list in either
+shape, never triggers a sync, so the exclusions stored from earlier polls keep applying
 through an outage or a restart. Exclusions never lapse because the controller
 went quiet.
 

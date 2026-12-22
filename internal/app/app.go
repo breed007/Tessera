@@ -30,6 +30,7 @@ import (
 	"github.com/breed007/Tessera/internal/config"
 	"github.com/breed007/Tessera/internal/coverage"
 	"github.com/breed007/Tessera/internal/decoy"
+	"github.com/breed007/Tessera/internal/devicelist"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/health"
@@ -44,7 +45,7 @@ import (
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
 // ldflag-injected values, then surfaced to the UI footer via the API.
 var (
-	Version = "1.1.2"
+	Version = "2.0.0"
 	Build   = "dev"
 )
 
@@ -62,6 +63,7 @@ type App struct {
 	alerts     *alert.Engine                 // dispatches notifications on reconcile deltas
 	exclusions *exclusion.Registry           // shared by the prober, rescans, alerts and the API
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
+	deviceList *devicelist.Source            // the opted-in UniFi device list download; nil when off
 	held       *claim                        // data directory lock (and the socket until the API takes it)
 	closeOnce  sync.Once                     // Close runs once (a restart in place closes early)
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
@@ -177,6 +179,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		_ = st.Close()
 		return nil, err
 	}
+	deviceList := deviceListSource(cfg, dataDir, log)
 
 	// Collector health (2.0 E6). The stored samples load before any
 	// collector runs, so a collapse or an outage in progress survives a
@@ -215,6 +218,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 			ConfidenceHalfLife: cfg.Reconcile.ConfidenceHalfLife,
 		}),
 		exclusions: excl,
+		deviceList: deviceList,
 		probeGate:  gate,
 		started:    time.Now(),
 		decoys:     st,
@@ -325,6 +329,23 @@ func (a *App) requestRestart() {
 // buildCollectors constructs the enabled collectors. Secrets come from
 // cfg.Secrets (env-sourced); they are passed to the collector and never logged.
 //
+// deviceListSource is the UniFi device list download when the operator has
+// opted in and a controller is configured, else nil. With the option off,
+// any copy an earlier run downloaded is removed: off means none of
+// Ubiquiti's data on this machine.
+func deviceListSource(cfg config.Config, dataDir string, log *slog.Logger) *devicelist.Source {
+	if !cfg.UniFi.DeviceList {
+		if err := devicelist.Disable(dataDir); err != nil {
+			log.Warn("unifi device list: could not remove the downloaded copy", "err", err)
+		}
+		return nil
+	}
+	if !cfg.UniFi.Enabled {
+		return nil
+	}
+	return devicelist.NewSource(dataDir, log)
+}
+
 // The returned gate is the UniFi poller's first honeypot sync, nil when no
 // controller is configured. The prober's first sweep and every rescan wait on
 // it, bounded, so a controller-declared honeypot is excluded before Tessera
@@ -718,6 +739,14 @@ func (a *App) Run(ctx context.Context) error {
 		defer wg.Done()
 		a.obsBuf.Run(ctx)
 	}()
+
+	if a.deviceList != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.deviceList.Run(ctx)
+		}()
+	}
 
 	for _, c := range a.collectors {
 		wg.Add(1)

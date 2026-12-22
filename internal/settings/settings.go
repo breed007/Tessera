@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/config"
@@ -66,6 +67,8 @@ type Editable struct {
 	UniFiPathPrefix string `json:"unifi_path_prefix"`
 	UniFiSite       string `json:"unifi_site"`
 	UniFiVerifyTLS  bool   `json:"unifi_verify_tls"`
+	// UniFiDeviceList opts in to downloading Ubiquiti's public device list.
+	UniFiDeviceList bool `json:"unifi_device_list"`
 
 	ProxmoxEnabled   bool                     `json:"proxmox_enabled"`
 	ProxmoxInstances []config.ProxmoxInstance `json:"proxmox_instances"`
@@ -188,8 +191,26 @@ func (s *Service) Effective(ctx context.Context, base config.Config) (config.Con
 		return base, err
 	} else if ok && raw != "" {
 		var e Editable
-		if err := json.Unmarshal([]byte(raw), &e); err == nil {
+		err := json.Unmarshal([]byte(raw), &e)
+		var typeErr *json.UnmarshalTypeError
+		switch {
+		case err == nil:
+			dropInvalidElements(&e)
 			applyEditable(&base, e)
+		case errors.As(err, &typeErr):
+			// The decoder fills every other field and leaves this one at its
+			// zero value, which applyEditable treats as "off" or "keep the
+			// file's"; safeFallbacks turns a mistyped security switch back
+			// on. Applying the rest keeps the operator's settings; the old
+			// behavior dropped all of them, silently, and ran on the config
+			// file alone.
+			slog.Warn("settings: a stored setting has the wrong type and was ignored; the others apply",
+				"field", typeErr.Field, "want", typeErr.Type.String(), "got", typeErr.Value)
+			safeFallbacks(&e, []byte(raw), base)
+			dropInvalidElements(&e)
+			applyEditable(&base, e)
+		default:
+			slog.Error("settings: the stored settings are not valid JSON and were ignored; running on the config file alone", "err", err)
 		}
 	}
 	// Decrypt secret overrides (DB wins over env when set).
@@ -215,6 +236,79 @@ func (s *Service) Effective(ctx context.Context, base config.Config) (config.Con
 		}
 	}
 	return base, nil
+}
+
+// safeFallbacks repairs, after a decode with a type error, the settings for
+// which the zero value is the unsafe one. Every Editable bool is an "on"
+// switch whose zero (off) is safe, except certificate verification: a
+// mistyped verify_tls keeps the config file's value for the controller, and
+// is on for a Proxmox instance.
+func safeFallbacks(e *Editable, raw []byte, base config.Config) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return
+	}
+	isBool := func(v json.RawMessage) bool {
+		var b bool
+		return json.Unmarshal(v, &b) == nil
+	}
+	if v, ok := fields["unifi_verify_tls"]; ok && !isBool(v) {
+		e.UniFiVerifyTLS = base.UniFi.VerifyTLS
+		slog.Warn("settings: unifi_verify_tls has the wrong type; keeping the config file's value")
+	}
+	if v, ok := fields["proxmox_verify_tls"]; ok && !isBool(v) {
+		e.ProxmoxVerifyTLS = true
+		slog.Warn("settings: proxmox_verify_tls has the wrong type; verifying certificates")
+	}
+	var insts []map[string]json.RawMessage
+	_ = json.Unmarshal(fields["proxmox_instances"], &insts)
+	for i, in := range insts {
+		if v, ok := in["verify_tls"]; ok && !isBool(v) && i < len(e.ProxmoxInstances) {
+			e.ProxmoxInstances[i].VerifyTLS = true
+			slog.Warn("settings: a Proxmox instance's verify_tls has the wrong type; verifying certificates", "instance", i)
+		}
+	}
+}
+
+// dropInvalidElements removes list entries that cannot be what they claim:
+// empty strings, and ports outside 1-65535 (a mistyped element decodes as
+// 0 or ""). Each removal is logged by setting name.
+func dropInvalidElements(e *Editable) {
+	strs := map[string]*[]string{
+		"active_probe_subnets": &e.ActiveProbeSubnets, "snmp_communities": &e.SNMPCommunities,
+		"dhcp_lease_files": &e.DHCPLeaseFiles, "dns_hosts_files": &e.DNSHostsFiles,
+	}
+	for name, l := range strs {
+		if *l == nil {
+			continue
+		}
+		kept := (*l)[:0]
+		for _, v := range *l {
+			if strings.TrimSpace(v) != "" {
+				kept = append(kept, v)
+			}
+		}
+		if n := len(*l) - len(kept); n > 0 {
+			slog.Warn("settings: dropped empty or mistyped entries from a stored list", "setting", name, "dropped", n)
+		}
+		*l = kept
+	}
+	ports := map[string]*[]int{"active_probe_tcp_ports": &e.ActiveProbeTCPPorts, "active_probe_udp_ports": &e.ActiveProbeUDPPorts}
+	for name, l := range ports {
+		if *l == nil {
+			continue
+		}
+		kept := (*l)[:0]
+		for _, p := range *l {
+			if p >= 1 && p <= 65535 {
+				kept = append(kept, p)
+			}
+		}
+		if n := len(*l) - len(kept); n > 0 {
+			slog.Warn("settings: dropped invalid ports from a stored list", "setting", name, "dropped", n)
+		}
+		*l = kept
+	}
 }
 
 // DecryptFailures counts persisted secrets that fail to decrypt with the current
@@ -354,6 +448,7 @@ func applyEditable(c *config.Config, e Editable) {
 	c.UniFi.PathPrefix = e.UniFiPathPrefix
 	c.UniFi.Site = e.UniFiSite
 	c.UniFi.VerifyTLS = e.UniFiVerifyTLS
+	c.UniFi.DeviceList = e.UniFiDeviceList
 	c.Proxmox.Enabled = e.ProxmoxEnabled
 	c.Proxmox.Instances = e.ProxmoxInstances
 	// Back-compat: a settings doc saved before multi-instance carried a single
@@ -420,6 +515,7 @@ func extractEditable(c config.Config) Editable {
 		UniFiPathPrefix:            c.UniFi.PathPrefix,
 		UniFiSite:                  c.UniFi.Site,
 		UniFiVerifyTLS:             c.UniFi.VerifyTLS,
+		UniFiDeviceList:            c.UniFi.DeviceList,
 		ProxmoxEnabled:             c.Proxmox.Enabled,
 		ProxmoxInstances:           c.Proxmox.Instances,
 		FingerbankEnabled:          c.Fingerbank.Enabled,

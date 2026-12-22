@@ -92,7 +92,9 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 
 # -full seeds a larger invented network (25 devices, 3 subnets, services,
 # topology and a real disagreement), enough to explore the UI with. The
-# demo config serves it on 127.0.0.1:10404 with nothing scanning.
+# demo config serves it on 127.0.0.1:10404 with nothing scanning. Run both
+# from the repository root: configs/demo.yaml and the tessera-demo directory
+# it reads are relative paths, resolved from the working directory.
 ./tessera demo -full
 ./tessera run -config configs/demo.yaml
 
@@ -118,6 +120,13 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 # Run the daemon (reconcile loop; Ctrl-C for graceful shutdown).
 ./tessera run -config configs/tessera.example.yaml
 ```
+
+`run` and `migrate` need `-config`, naming a file that exists; packaged
+installs use `/etc/tessera/config.yaml`, which the systemd unit and the
+container image pass. Without one they stop with an error that names the
+path they looked for. Through 1.1.x a missing file meant the built-in
+defaults: the database in `/var/lib/tessera` and the server on every
+interface, which a mistyped path never intended.
 
 With the daemon running, the inventory UI + read API are at **http://<host>:10404**
 (it binds all interfaces by default; set `api.listen_addr: 127.0.0.1:10404` for
@@ -271,6 +280,18 @@ The honeypot itself appears as a device of class `decoy`. If the controller is
 unreachable when Tessera starts, the first sweep waits up to 90 seconds and then
 runs with the honeypot exclusions it already had.
 
+**UniFi names and port counts.** Tessera ships no Ubiquiti data. It names
+UniFi gear and counts switch ports from what your controller reports: a
+device's display name, short name or model code, its port table, and a
+client's fingerprint name. For product names the controller does not give, you
+can turn on **Download Ubiquiti's device list** under Settings → Sources (or
+`unifi.device_list: true`). It is off by default. When on, Tessera downloads
+Ubiquiti's public device list from static.ui.com to its data directory, at most
+once a week, keeps the last good copy, and uses it for names and port counts;
+using the list is subject to Ubiquiti's terms. Turning it off removes the copy.
+Without a port count from either, the patch-panel view shows only the ports in
+use and says so.
+
 Tessera also looks for decoys no controller reports: a device with at least
 three open ports where both SSH and a web port accept a connection and then send
 nothing at all. This needs service banners on (`discovery.active_banners`), and
@@ -412,7 +433,7 @@ default UniFi + active-prober setup needs none of that.
 ## Layout
 
 ```
-cmd/tessera/          entrypoint + subcommands (run | setup | migrate | demo | export | version)
+cmd/tessera/          entrypoint + subcommands (run | setup | migrate | demo | fixture | export | diff | version)
 internal/config/       config loader (YAML file + env secrets, validation)
 internal/observation/  the append-only log: types, enums, write sink, buffered writer
 internal/entity/       reconciled entity types (§3.2)

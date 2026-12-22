@@ -50,7 +50,11 @@ else
 	tar -xzf "${TMP}/${TGZ}" -C "${TMP}"
 	install -m 0755 "${TMP}/${APP}" /usr/bin/${APP}
 	mkdir -p /etc/tessera
-	[ -f /etc/tessera/config.yaml ] || install -m 0640 "${TMP}/tessera.example.yaml" /etc/tessera/config.yaml
+	# The minimal config keeps the database in /var/lib/tessera, the one
+	# directory the unit may write; archives before 2.0 carry only the example.
+	CFG="${TMP}/tessera.minimal.yaml"
+	[ -f "$CFG" ] || CFG="${TMP}/tessera.example.yaml"
+	[ -f /etc/tessera/config.yaml ] || install -m 0640 "$CFG" /etc/tessera/config.yaml
 	# Pull the unit + maintainer setup from the repo for non-packaged installs.
 	curl -fsSL -o /lib/systemd/system/tessera.service "https://raw.githubusercontent.com/${REPO}/${TAG}/deploy/tessera.service"
 	curl -fsSL "https://raw.githubusercontent.com/${REPO}/${TAG}/deploy/scripts/postinstall.sh" | sh

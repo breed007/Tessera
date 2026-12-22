@@ -99,7 +99,7 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 		firstErr = errOnce(firstErr, err)
 		p.log.Warn("unifi: could not read the honeypot configuration; keeping the last-known honeypot exclusions", "err", redact.Error(err))
 	} else if !found {
-		p.log.Warn("unifi: the controller returned no threat-management settings; keeping the last-known honeypot exclusions")
+		p.log.Warn("unifi: the controller declared no readable honeypot list (ips.honeypot or device_guard.decoys missing, null or malformed); keeping the last-known honeypot exclusions")
 	} else {
 		if p.honeypots != nil {
 			if err := p.honeypots.SyncHoneypots(ctx, hps); err != nil {

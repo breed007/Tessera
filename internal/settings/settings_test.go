@@ -132,3 +132,76 @@ func TestSaveEditableRefusesBlankListenAddr(t *testing.T) {
 		t.Errorf("blank stored address overrode config: %q", c.API.ListenAddr)
 	}
 }
+
+// The device list opt-in is saved and applied like any setting, and is off
+// in a config that never mentions it.
+func TestDeviceListSettingRoundTrips(t *testing.T) {
+	c := config.Default()
+	if extractEditable(c).UniFiDeviceList {
+		t.Fatal("the device list opt-in is on by default")
+	}
+	e := extractEditable(c)
+	e.UniFiDeviceList = true
+	applyEditable(&c, e)
+	if !c.UniFi.DeviceList || !extractEditable(c).UniFiDeviceList {
+		t.Error("the device list opt-in did not round-trip")
+	}
+}
+
+// One stored setting of the wrong type no longer throws away the rest: the
+// others apply, and the bad one is left at its zero value. Through the 2.0
+// betas the whole overlay was dropped and Tessera ran on the config file.
+func TestMistypedSettingKeepsTheRest(t *testing.T) {
+	ctx := context.Background()
+	st := memStore{}
+	if err := st.SettingSet(ctx, keyConfig, `{"unifi_enabled":false,"active_probe_enabled":false,"api_listen_addr":"127.0.0.1:18404","forget_dormant_days":"30"}`, false); err != nil {
+		t.Fatal(err)
+	}
+	base := config.Default()
+	base.UniFi.Enabled, base.ActiveProbe.Enabled = true, true
+	cfg, err := New(st, nil).Effective(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UniFi.Enabled || cfg.ActiveProbe.Enabled || cfg.API.ListenAddr != "127.0.0.1:18404" {
+		t.Errorf("the overlay was dropped: unifi=%v probe=%v listen=%q", cfg.UniFi.Enabled, cfg.ActiveProbe.Enabled, cfg.API.ListenAddr)
+	}
+}
+
+// A mistyped certificate switch never turns verification off: the
+// controller keeps the file's value, a Proxmox instance verifies.
+func TestMistypedVerifyTLSStaysSafe(t *testing.T) {
+	ctx := context.Background()
+	st := memStore{}
+	_ = st.SettingSet(ctx, keyConfig, `{"unifi_verify_tls":"no","proxmox_enabled":true,
+	  "proxmox_instances":[{"base_url":"https://192.0.2.2:8006","verify_tls":"false"},{"base_url":"https://192.0.2.3:8006","verify_tls":false}]}`, false)
+	base := config.Default()
+	base.UniFi.VerifyTLS = true
+	cfg, err := New(st, nil).Effective(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.UniFi.VerifyTLS {
+		t.Error("a mistyped unifi_verify_tls turned verification off")
+	}
+	if len(cfg.Proxmox.Instances) != 2 || !cfg.Proxmox.Instances[0].VerifyTLS || cfg.Proxmox.Instances[1].VerifyTLS {
+		t.Errorf("proxmox instances: %+v; want the mistyped one verifying, the explicit false honored", cfg.Proxmox.Instances)
+	}
+}
+
+// Mistyped or empty list entries are dropped, not kept as "" or 0.
+func TestInvalidListEntriesAreDropped(t *testing.T) {
+	ctx := context.Background()
+	st := memStore{}
+	_ = st.SettingSet(ctx, keyConfig, `{"active_probe_subnets":["192.0.2.0/24",""," "],"active_probe_tcp_ports":[22,"x",0,70000,443],"snmp_communities":["example",7]}`, false)
+	cfg, err := New(st, nil).Effective(ctx, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.ActiveProbe.Subnets) != 1 || len(cfg.ActiveProbe.SNMPCommunities) != 1 {
+		t.Errorf("subnets %q, communities %d", cfg.ActiveProbe.Subnets, len(cfg.ActiveProbe.SNMPCommunities))
+	}
+	if got := cfg.ActiveProbe.TCPPorts; len(got) != 2 || got[0] != 22 || got[1] != 443 {
+		t.Errorf("ports %v, want [22 443]", got)
+	}
+}

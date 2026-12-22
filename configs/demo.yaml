@@ -4,6 +4,11 @@
 #   ./tessera demo -full
 #   ./tessera run -config configs/demo.yaml
 #
+# Run both from the repository root: this file and its dsn below are
+# relative paths, resolved from the working directory. Elsewhere, run
+# refuses the missing file rather than starting on the default data
+# directory.
+#
 # Then browse to http://127.0.0.1:10404 and create the first admin with the
 # setup token in tessera-demo/setup-token. Nothing here sends a packet:
 # scanning, listening and every source are off, and the server answers on

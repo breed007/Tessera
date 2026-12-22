@@ -21,14 +21,21 @@ type PortSlot struct {
 
 // SwitchPorts is a switch's faceplate: every port 1..Total, with occupants filled.
 type SwitchPorts struct {
-	StableID string     `json:"stable_id"`
-	Name     string     `json:"name"`
-	Model    string     `json:"model,omitempty"`
-	IconURL  string     `json:"icon_url"`
-	Total    int        `json:"total"`
-	Used     int        `json:"used"`
-	Ports    []PortSlot `json:"ports"`
+	StableID string `json:"stable_id"`
+	Name     string `json:"name"`
+	Model    string `json:"model,omitempty"`
+	IconURL  string `json:"icon_url"`
+	Total    int    `json:"total"`
+	// PortsFrom says where Total came from: "controller", "device_list", or
+	// empty when neither knew and only the ports in use are drawn.
+	PortsFrom string     `json:"ports_from,omitempty"`
+	Used      int        `json:"used"`
+	Ports     []PortSlot `json:"ports"`
 }
+
+// maxSwitchPorts bounds a faceplate: no switch has more ports, and a
+// reported port number or count above it would build that many slots.
+const maxSwitchPorts = 1024
 
 // PortmapView is the patch-panel page: one faceplate per port-bearing device.
 type PortmapView struct {
@@ -36,8 +43,9 @@ type PortmapView struct {
 }
 
 // handlePortmap builds a per-switch port map from the topology edges (each child
-// records the parent switch MAC + numeric port). Total port count comes from the
-// bundled model DB so empty ports render too.
+// records the parent switch MAC + numeric port). The port count comes from the
+// controller's port table, or from the opted-in device list, so empty ports
+// render too; without either, only the ports in use are drawn.
 func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 	snap, err := s.entities(r)
 	if err != nil {
@@ -49,9 +57,11 @@ func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 		hostByID[h.ID] = h
 	}
 	ifaceOwner := map[string]int64{}
+	macsByHost := map[int64][]string{}
 	vendorByHost := map[int64]string{}
 	for _, i := range snap.Interfaces {
 		ifaceOwner[strings.ToLower(i.MAC)] = i.HostID
+		macsByHost[i.HostID] = append(macsByHost[i.HostID], i.MAC)
 		if vendorByHost[i.HostID] == "" {
 			vendorByHost[i.HostID] = i.OUIVendor
 		}
@@ -61,8 +71,8 @@ func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 	occ := map[int64]map[int]PortSlot{}
 	for _, t := range snap.Topology {
 		port, err := strconv.Atoi(t.SwitchPort)
-		if err != nil {
-			continue // non-numeric (e.g. "wifi") — not a switch port
+		if err != nil || port < 1 || port > maxSwitchPorts {
+			continue // non-numeric (e.g. "wifi"), or not a plausible port number
 		}
 		parent, ok := ifaceOwner[strings.ToLower(t.Switch)]
 		if !ok {
@@ -81,16 +91,19 @@ func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 	out := PortmapView{Switches: []SwitchPorts{}}
 	for id, ports := range occ {
 		h := hostByID[id]
-		total, ok := unifi.PortCount(h.Model)
-		if !ok {
-			for p := range ports { // fall back to the highest occupied port
-				if p > total {
-					total = p
-				}
+		total, from, _ := unifi.PortCount(macsByHost[id], h.Model)
+		if total > maxSwitchPorts {
+			total, from = 0, ""
+		}
+		// Never drop an occupied port: a count below the highest port in use
+		// (a stale count, or none at all) grows to include it.
+		for p := range ports {
+			if p > total {
+				total = p
 			}
 		}
 		_, icon := s.effectiveIcon(h.Icon, vendorByHost[id], h.OSGuess, h.DeviceClass, h.Model)
-		sw := SwitchPorts{StableID: h.StableID, Name: hostLabel(h), Model: h.Model, IconURL: icon, Total: total, Used: len(ports)}
+		sw := SwitchPorts{StableID: h.StableID, Name: hostLabel(h), Model: h.Model, IconURL: icon, Total: total, PortsFrom: from, Used: len(ports)}
 		for p := 1; p <= total; p++ {
 			if slot, taken := ports[p]; taken {
 				sw.Ports = append(sw.Ports, slot)

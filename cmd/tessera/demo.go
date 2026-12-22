@@ -30,7 +30,10 @@ func cmdDemo(args []string) error {
 		switch {
 		case a == "-full" || a == "--full":
 			full = true
-		case (a == "-data" || a == "--data") && i+1 < len(args):
+		case a == "-data" || a == "--data":
+			if i+1 == len(args) {
+				return fmt.Errorf("demo: -data needs a directory")
+			}
 			dataDir = args[i+1]
 			i++
 		case strings.HasPrefix(a, "-data=") || strings.HasPrefix(a, "--data="):
@@ -39,7 +42,10 @@ func cmdDemo(args []string) error {
 			rest = append(rest, a)
 		}
 	}
-	cfg, log, err := loadConfig(rest, "demo")
+	if strings.TrimSpace(dataDir) == "" {
+		return fmt.Errorf("demo: -data is empty; name a directory for the demo database (the default is tessera-demo)")
+	}
+	cfg, log, err := loadConfig(rest, "demo", false)
 	if err != nil {
 		return err
 	}

@@ -276,7 +276,8 @@ part identification actually uses. If a redaction would destroy the evidence,
 describe the shape of the data instead.
 
 For UI screenshots, use `tessera demo -full`, which seeds an entirely invented
-network:
+network. Run it from the repository root, since `configs/demo.yaml` and the
+`tessera-demo` directory it reads are relative to the working directory:
 
 ```sh
 ./tessera demo -full

@@ -7,61 +7,65 @@ the binary via `go:embed`, and the Go modules it builds against.
 
 ---
 
-## ⚠️ Unverified entries
-
-Four bundled data files carry a `**LICENSE: UNVERIFIED**` marker below. Their
-*provenance* is known and recorded — each one's origin has been tracked in the
-source since it was added — but the *terms* under which they may be
-redistributed have not been confirmed with the upstream source.
-
-**This is a known gap, stated openly rather than papered over.** Anyone
-redistributing Tessera, packaging it, or vendoring these files should resolve
-the marked entries first. Contributions that replace an `UNVERIFIED` marker with
-a confirmed license (and a link to where it is stated) are welcome.
-
-The files are separable: each is loaded by one collector and can be replaced or
-removed without touching the identification engine.
-
----
-
 ## Bundled data files
 
-### `internal/collector/passive/apple_models.json`
+### `internal/collector/passive/data/apple_models.json`
 
 - **Contents:** 1,239 Apple model identifiers and board IDs → marketing names
   (`Mac16,7` → "MacBook Pro (16-inch, M4 Pro, Nov 2024)").
 - **Source:** AppleDB — <https://appledb.dev> (`api.appledb.dev/device/main.json`)
 - **Upstream project:** <https://github.com/littlebyteorg/appledb>
-- **LICENSE: UNVERIFIED** — <!-- TODO: confirm AppleDB's terms and record them here.
-  Check the upstream repository's LICENSE file and any terms stated on appledb.dev. -->
+- **License:** MIT, Copyright (c) 2022 emiyl —
+  <https://raw.githubusercontent.com/littlebyteorg/appledb/main/LICENSE>. The
+  AppleDB README states that its data is provided under the same license.
+  AppleDB credits parts of its data to other projects; see its README.
 - **Used by:** `internal/collector/passive/apple_models.go`
+- **Optional:** deleting the file needs no code change; Apple devices are then
+  named from other evidence (`data/README.md`).
 
-### `internal/collector/unifi/fingerprint_devices.json`
+The license text, as it applies to that file:
 
-- **Contents:** ~5,572 UniFi `dev_id` → device model names.
-- **Source:** UniFi-Icon-Browser — <https://github.com/CANTI-BOT/UniFi-Icon-Browser>
-  (`chrome-extension/data`)
-- **LICENSE: UNVERIFIED** — <!-- TODO: this is the entry to resolve FIRST. The data is
-  derived from Ubiquiti's own device-fingerprint database, so two sets of terms may
-  apply: the intermediate project's, and Ubiquiti's. Confirm both. -->
-- **Used by:** `internal/collector/unifi/fpdb.go`
+```
+MIT License
 
-### `internal/collector/unifi/unifi_models.json`
+Copyright (c) 2022 emiyl
 
-- **Contents:** UniFi model codes → product names (`U7PG2` → "UAP AC Pro").
-- **Source:** public gist `sgrodzicki/265273ff0ede952d6fcd1a1eedb6aa60`
-- **LICENSE: UNVERIFIED** — <!-- TODO: GitHub gists frequently carry no license at all,
-  which means all rights reserved by default. Confirm, or replace this file with data
-  from a clearly-licensed source. -->
-- **Used by:** `internal/collector/unifi/fpdb.go`
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-### `internal/collector/unifi/unifi_ports.json`
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-- **Contents:** 171 UniFi models → physical port counts, for the patch-panel view.
-- **Source:** Ubiquiti `public.json`
-- **LICENSE: UNVERIFIED** — <!-- TODO: Ubiquiti's data. Confirm their terms for
-  redistribution of the public device manifest. -->
-- **Used by:** `internal/collector/unifi/fpdb.go`
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## UniFi data: not redistributed
+
+Tessera ships no Ubiquiti data. Through 1.x it bundled three UniFi lookup
+tables (client fingerprint names, model names and port counts) whose terms did
+not allow redistribution; 2.0 removes them from the repository and the binary.
+
+UniFi names and port counts now come from the operator's own controller: a
+device's display name, short name or model code, the length of its port table,
+and a client's fingerprint name as the controller reports it.
+
+An operator can also opt in to **downloading Ubiquiti's public device list**
+(`unifi.device_list`, or Settings → Sources → UniFi controller; off by
+default). Tessera then fetches <https://static.ui.com/fingerprint/ui/public.json>
+to its own data directory, at most once a week, and uses it for product names
+and port counts. That copy is downloaded by the operator's installation, for
+that installation; it is not part of Tessera and is not redistributed, and its
+use is subject to Ubiquiti's terms. Turning the option off removes the copy.
 
 ---
 

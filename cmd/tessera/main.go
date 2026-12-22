@@ -2,8 +2,8 @@
 //
 // Subcommands:
 //
-//	tessera run     [-config path]   run the daemon (default)
-//	tessera migrate [-config path]   apply schema migrations and exit
+//	tessera run     -config path     run the daemon (default)
+//	tessera migrate -config path     apply schema migrations and exit
 //	tessera demo    [-config path] [-full] [-data dir]  seed an invented network into its own data directory, print entities
 //	tessera fixture -subject <mac|ip|id>    capture a redacted regression fixture
 //	tessera diff    -db <copy> [-json] [-against <binary>]  replay a log and compare (exit 0 same, 1 differ, 2 error)
@@ -18,6 +18,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -26,10 +28,10 @@ import (
 )
 
 // version (marketing) and buildNumber (YYYY.MM.DD.HH.mm build stamp) are set at
-// build time via -ldflags. version is PINNED (1.1.2) and bumped by hand at real
+// build time via -ldflags. version is PINNED (2.0.0) and bumped by hand at real
 // releases — NOT per commit; buildNumber increments every build.
 var (
-	version     = "1.1.2"
+	version     = "2.0.0"
 	buildNumber = "dev"
 )
 
@@ -105,9 +107,23 @@ func newLogger(level slog.Level) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 }
 
-func loadConfig(args []string, name string) (config.Config, *slog.Logger, error) {
+// packagedConfigPath is where the packages install the config file; the
+// systemd unit and the container image pass it to run explicitly.
+const packagedConfigPath = "/etc/tessera/config.yaml"
+
+// loadConfig parses the shared flags and loads the config file. With
+// required set (run and migrate, the commands that write a database and
+// listen), -config must name a file that exists: falling back to the
+// built-in defaults would open /var/lib/tessera and listen on every
+// interface, which is never what a mistyped path meant. The other commands
+// keep the defaults for a missing file.
+func loadConfig(args []string, name string, required bool) (config.Config, *slog.Logger, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	path := fs.String("config", "configs/tessera.example.yaml", "path to config file")
+	def, usage := "configs/tessera.example.yaml", "path to config file"
+	if required {
+		def, usage = "", "path to config file (required; packaged installs use "+packagedConfigPath+")"
+	}
+	path := fs.String("config", def, usage)
 	debug := fs.Bool("debug", false, "verbose logging")
 	if err := fs.Parse(args); err != nil {
 		return config.Config{}, nil, err
@@ -117,6 +133,11 @@ func loadConfig(args []string, name string) (config.Config, *slog.Logger, error)
 		level = slog.LevelDebug
 	}
 	log := newLogger(level)
+	if required {
+		if err := requireConfigFile(name, *path); err != nil {
+			return config.Config{}, log, err
+		}
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
 		return config.Config{}, log, err
@@ -124,19 +145,44 @@ func loadConfig(args []string, name string) (config.Config, *slog.Logger, error)
 	return cfg, log, nil
 }
 
+// requireConfigFile reports a missing -config, or one naming no file, with
+// the path it expected and where a relative path was looked for.
+func requireConfigFile(cmd, path string) error {
+	if path == "" {
+		return fmt.Errorf("%s: -config is required: name the config file (packaged installs: -config %s)", cmd, packagedConfigPath)
+	}
+	fi, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		where := ""
+		if !filepath.IsAbs(path) {
+			if wd, werr := os.Getwd(); werr == nil {
+				where = fmt.Sprintf(" (a relative path is read from the working directory, %s)", wd)
+			}
+		}
+		return fmt.Errorf("%s: config file %s does not exist%s; pass -config with the path to the config file (packaged installs: %s)",
+			cmd, path, where, packagedConfigPath)
+	case err != nil:
+		return fmt.Errorf("%s: config file: %w", cmd, err)
+	case fi.IsDir():
+		return fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", cmd, path)
+	}
+	return nil
+}
+
 // cmdRun starts the daemon and blocks until SIGINT/SIGTERM, then shuts down
 // cleanly (§M0 graceful shutdown).
 func cmdRun(args []string) error {
-	cfg, log, err := loadConfig(args, "run")
+	cfg, log, err := loadConfig(args, "run", true)
 	if err != nil {
 		return err
 	}
 
-	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	sigs := watchShutdownSignals(context.Background(), signal.Notify, signal.Stop)
+	defer sigs.handoff()
 	// A manual cancel layer for the API's "restart to apply settings": it
 	// stops the daemon cleanly, then restartInPlace starts it again.
-	ctx, cancel := context.WithCancel(sigCtx)
+	ctx, cancel := context.WithCancel(sigs.ctx)
 	defer cancel()
 	var restart atomic.Bool
 
@@ -151,14 +197,65 @@ func cmdRun(args []string) error {
 	if err := a.Run(ctx); err != nil {
 		return err
 	}
-	if restart.Load() && sigCtx.Err() == nil {
+	if restart.Load() {
 		// Release the database and the data directory lock before the new
 		// image takes them; Run has already closed the listener.
 		_ = a.Close()
-		return restartInPlace(log)
+		if !sigs.handoff() {
+			return restartInPlace(log)
+		}
 	}
 	log.Info("tessera stopped cleanly")
 	return nil
+}
+
+// shutdownSignals turns SIGINT and SIGTERM into a canceled context, and at a
+// restart in place decides between the restart and a shutdown asked for at
+// the same moment: shutdown wins. signal.NotifyContext cannot decide that,
+// since its stop cancels the context too, and a signal it has received but
+// not yet acted on is lost.
+type shutdownSignals struct {
+	ctx      context.Context
+	ch       chan os.Signal
+	stop     func(chan<- os.Signal)
+	quit     chan struct{}
+	done     chan struct{}
+	got      atomic.Bool
+	once     sync.Once
+	signaled bool
+}
+
+// watchShutdownSignals starts watching; notify and stop are signal.Notify
+// and signal.Stop outside tests.
+func watchShutdownSignals(parent context.Context, notify func(chan<- os.Signal, ...os.Signal), stop func(chan<- os.Signal)) *shutdownSignals {
+	ctx, cancel := context.WithCancel(parent)
+	s := &shutdownSignals{ctx: ctx, ch: make(chan os.Signal, 1), stop: stop, quit: make(chan struct{}), done: make(chan struct{})}
+	notify(s.ch, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		defer close(s.done)
+		select {
+		case <-s.ch:
+			s.got.Store(true)
+			cancel()
+		case <-s.quit:
+		}
+	}()
+	return s
+}
+
+// handoff hands SIGINT and SIGTERM back to their default action and reports
+// whether one arrived before that. Once it returns, a signal ends the process,
+// here or in the image a restart in place execs, instead of being caught by a
+// handler the exec discards; one that arrived earlier was either acted on
+// (got) or is still buffered in ch. Later calls return the first answer.
+func (s *shutdownSignals) handoff() bool {
+	s.once.Do(func() {
+		s.stop(s.ch)
+		close(s.quit)
+		<-s.done
+		s.signaled = s.got.Load() || len(s.ch) > 0
+	})
+	return s.signaled
 }
 
 // restartInPlace replaces this process with a fresh run of the same binary,
@@ -179,7 +276,7 @@ func restartInPlace(log *slog.Logger) error {
 
 // cmdMigrate applies migrations and exits.
 func cmdMigrate(args []string) error {
-	cfg, log, err := loadConfig(args, "migrate")
+	cfg, log, err := loadConfig(args, "migrate", true)
 	if err != nil {
 		return err
 	}

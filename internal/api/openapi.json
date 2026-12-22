@@ -563,10 +563,12 @@
       "Blind": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "enum": ["unprivileged_container", "packet_capture_off", "icmp_off", "icmp_unavailable", "scope_skipped", "controller_unreachable", "source_unreadable", "collector_collapsed", "excluded_scope"] },
+          "id": { "type": "string", "enum": ["unprivileged_container", "packet_capture_off", "icmp_off", "icmp_unavailable", "scope_skipped", "controller_unreachable", "source_unreadable", "collector_collapsed", "excluded_scope", "honeypot_list_unread"] },
           "subject": { "type": "string", "description": "The collector, scope or range the entry is about" },
           "reason": { "type": "string", "description": "A plain sentence for the interface" },
-          "detail": { "type": "string", "description": "The underlying error, when there is one" }
+          "detail": { "type": "string", "description": "The underlying error, when there is one" },
+          "since": { "type": "string", "format": "date-time", "description": "When an ongoing problem began, for the entries that have one" },
+          "kept": { "type": "integer", "description": "On honeypot_list_unread, how many controller exclusions are still in effect. Omitted for viewers, who are told no count" }
         }
       }
     }

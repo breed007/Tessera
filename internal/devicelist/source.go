@@ -74,10 +74,10 @@ func (s *Source) client() *http.Client {
 	orig, _ := url.Parse(s.URL)
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
-			return errors.New("devicelist: too many redirects")
+			return errors.New("too many redirects")
 		}
 		if orig == nil || req.URL.Scheme != orig.Scheme || !strings.EqualFold(req.URL.Host, orig.Host) {
-			return errors.New("devicelist: refused a redirect to another scheme or host")
+			return errors.New("refused a redirect to another scheme or host")
 		}
 		return nil
 	}
@@ -96,7 +96,27 @@ func publicClient() *http.Client {
 	}}
 }
 
+// nonPublic is every special-purpose block in the IANA IPv4 and IPv6
+// special-purpose address registries that is not globally reachable, plus
+// the documentation, benchmarking, translation and 6to4 blocks: nothing a
+// public CDN answers from.
+var nonPublic = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, p := range []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+		"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15",
+		"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
+		"::/128", "::1/128", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64",
+		"2001::/23", "2001:db8::/32", "2002::/16", "fc00::/7", "fe80::/10", "ff00::/8",
+	} {
+		out = append(out, netip.MustParsePrefix(p))
+	}
+	return out
+}()
+
 // publicOnly is a net.Dialer Control that refuses any non-public address.
+// It sees the address actually dialed, so a name that resolves somewhere
+// private is refused too.
 func publicOnly(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -104,12 +124,13 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
-		return fmt.Errorf("devicelist: refusing to dial a non-address")
+		return errors.New("refusing to dial a non-address")
 	}
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
-		return errors.New("devicelist: refusing to download from a non-public address")
+	ip = ip.Unmap().WithZone("")
+	for _, p := range nonPublic {
+		if p.Contains(ip) {
+			return errors.New("refusing to download from a non-public address")
+		}
 	}
 	return nil
 }

@@ -99,6 +99,11 @@ func TestPortmap(t *testing.T) {
 		t.Errorf("a count of 2 dropped port 3: total=%d ports=%d", s.Total, len(s.Ports))
 	}
 
+	// An absurd port number builds no slots.
+	rec("dd:dd:dd:00:00:04", observation.AttrSwitchPort, sw+"/100000000|1000")
+	if _, err := recon.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
 	devicelist.Use(nil)
 	d = getJSON[PortmapView](t, ts.URL+"/api/portmap")
 	if s := d.Switches[0]; s.Total != 3 || s.PortsFrom != "" || len(s.Ports) != 3 {

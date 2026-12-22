@@ -33,6 +33,10 @@ type SwitchPorts struct {
 	Ports     []PortSlot `json:"ports"`
 }
 
+// maxSwitchPorts bounds a faceplate: no switch has more ports, and a
+// reported port number or count above it would build that many slots.
+const maxSwitchPorts = 1024
+
 // PortmapView is the patch-panel page: one faceplate per port-bearing device.
 type PortmapView struct {
 	Switches []SwitchPorts `json:"switches"`
@@ -67,8 +71,8 @@ func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 	occ := map[int64]map[int]PortSlot{}
 	for _, t := range snap.Topology {
 		port, err := strconv.Atoi(t.SwitchPort)
-		if err != nil {
-			continue // non-numeric (e.g. "wifi") — not a switch port
+		if err != nil || port < 1 || port > maxSwitchPorts {
+			continue // non-numeric (e.g. "wifi"), or not a plausible port number
 		}
 		parent, ok := ifaceOwner[strings.ToLower(t.Switch)]
 		if !ok {
@@ -88,6 +92,9 @@ func (s *Server) handlePortmap(w http.ResponseWriter, r *http.Request) {
 	for id, ports := range occ {
 		h := hostByID[id]
 		total, from, _ := unifi.PortCount(macsByHost[id], h.Model)
+		if total > maxSwitchPorts {
+			total, from = 0, ""
+		}
 		// Never drop an occupied port: a count below the highest port in use
 		// (a stale count, or none at all) grows to include it.
 		for p := range ports {

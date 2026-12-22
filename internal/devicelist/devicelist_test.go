@@ -265,8 +265,11 @@ func TestRedirectsStayOnTheHost(t *testing.T) {
 		t.Errorf("a same-host redirect was refused: %v", err)
 	}
 	s = testSource(t, away.URL+"/list.json")
-	if _, err := s.Refresh(context.Background()); err == nil || Active() != nil {
+	_, err := s.Refresh(context.Background())
+	if err == nil || Active() != nil {
 		t.Errorf("a redirect to another host was followed: %v", err)
+	} else if strings.Count(err.Error(), "devicelist:") != 1 {
+		t.Errorf("error repeats its prefix: %v", err)
 	}
 }
 
@@ -290,19 +293,30 @@ func TestFutureCopyIsStale(t *testing.T) {
 // The production dialer reaches public addresses only.
 func TestPublicOnly(t *testing.T) {
 	for addr, ok := range map[string]bool{
-		"192.0.2.10:443":       true, // documentation range: public as far as the rule goes
-		"203.0.113.5:443":      true,
+		"93.184.216.34:443":    true,
+		"[2606:4700::1]:443":   true,
+		"192.0.2.10:443":       false, // documentation
+		"203.0.113.5:443":      false,
 		"127.0.0.1:443":        false,
 		"10.1.2.3:443":         false,
 		"192.168.1.1:443":      false,
 		"172.16.0.1:443":       false,
 		"169.254.169.254:80":   false,
 		"0.0.0.0:443":          false,
+		"0.1.2.3:443":          false,
+		"100.64.0.1:443":       false,
+		"198.18.0.1:443":       false,
+		"192.0.0.8:443":        false,
+		"240.0.0.1:443":        false,
+		"255.255.255.255:443":  false,
+		"224.0.0.1:443":        false,
 		"[::1]:443":            false,
-		"[fe80::1]:443":        false,
+		"[fe80::1%en0]:443":    false,
 		"[fd00::1]:443":        false,
 		"[::ffff:10.0.0.1]:80": false,
-		"[2001:db8::1]:443":    true,
+		"[64:ff9b::a00:1]:443": false,
+		"[2002:a00:1::1]:443":  false,
+		"[2001:db8::1]:443":    false,
 	} {
 		if err := publicOnly("tcp", addr, nil); (err == nil) != ok {
 			t.Errorf("%s: err=%v, want allowed=%v", addr, err, ok)

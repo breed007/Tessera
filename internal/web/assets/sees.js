@@ -201,6 +201,9 @@
     return {
       name, label: info.name, reads: info.reads, state, stateText: STATES[state].text,
       trouble: STATES[state].trouble, holding: !!(h && h.holding_offline), lines, error: err,
+      // How many honeypot exclusions are kept; null when no count is stated
+      // (a viewer), so the top sentence never claims a number it lacks.
+      honeypotsKept: hp && Number.isInteger(hp.kept) ? hp.kept : null,
       fix: state === "honeypots" ? HONEYPOT_FIX : STATES[state].trouble ? info.fix : "", settings: info.settings,
     };
   }
@@ -214,6 +217,15 @@
     const order = Object.keys(SOURCES);
     const rank = (n) => { const i = order.indexOf(n.replace(/:.*$/, "")); return i < 0 ? order.length : i; };
     return [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  }
+
+  // honeypotKeptText says what an unreadable honeypot list leaves in place,
+  // matching the coverage entry: kept exclusions, none to keep, or, with no
+  // count (a viewer), whatever was last read.
+  function honeypotKeptText(kept) {
+    if (kept === null || kept === undefined) return "Any honeypot exclusions Tessera last read from it stay in place; a honeypot added on the controller since then is not excluded.";
+    if (kept > 0) return "Tessera is keeping the honeypot exclusions it last read; a honeypot added on the controller since then is not excluded.";
+    return "Tessera has no honeypot exclusions from it to keep, so no honeypot on the controller is excluded from probing.";
   }
 
   // warnings are the sentences at the top of the sources screen: each
@@ -237,7 +249,7 @@
           out.push(`${who} keeps failing and recovering.`);
           break;
         case "honeypots":
-          out.push(`${who} is read, but its honeypot list is not. Tessera is keeping the honeypot exclusions it last read; a honeypot added on the controller since then is not excluded.`);
+          out.push(`${who} is read, but its honeypot list is not. ${honeypotKeptText(m.honeypotsKept)}`);
           break;
         default:
           if (m.holding) out.push(`${who} recovered recently. Devices it has not reported again have a while to reappear before they are marked offline.`);

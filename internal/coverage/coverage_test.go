@@ -148,4 +148,12 @@ func TestHoneypotListUnread(t *testing.T) {
 	if r := HoneypotUnread("unifi", since, "", 1).Reason; !strings.Contains(r, "keeping the 1 honeypot exclusion it") {
 		t.Errorf("with one kept: %q", r)
 	}
+	// The count travels as a field for the sources screen's top sentence,
+	// and is absent when none is stated, so it never reads as zero.
+	if k := HoneypotUnread("unifi", since, "", 0).Kept; k == nil || *k != 0 {
+		t.Errorf("kept with none = %v, want 0", k)
+	}
+	if k := HoneypotUnread("unifi", since, "", -1).Kept; k != nil {
+		t.Errorf("kept with no count = %d, want absent", *k)
+	}
 }

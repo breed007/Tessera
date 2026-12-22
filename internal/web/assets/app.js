@@ -262,15 +262,20 @@ async function renderSystem() {
   try { d = await getJSON("/api/system"); } catch (e) { body.innerHTML = `<h2>System</h2><p class="muted-note">Couldn't load system info: ${esc(e.message)}</p>`; return; }
   const tile = (label, val, warn) => `<div class="sys-tile ${warn ? "warn" : ""}"><div class="sys-val">${esc(String(val))}</div><div class="sys-lbl">${esc(label)}</div></div>`;
 
+  // A collector that runs but cannot do something it must (a warning) reads
+  // as degraded.
+  const degraded = (st) => st.state === "ok" && st.warning;
+  const WARNING_NOTE = { honeypot_list_unread: "The controller's honeypot list cannot be read. Sources says what to check." };
   const badge = (st) => {
-    const cls = st.state === "ok" ? "ok" : st.state === "error" ? "err" : "idle";
+    const cls = degraded(st) ? "warn" : st.state === "ok" ? "ok" : st.state === "error" ? "err" : "idle";
     const dot = st.state === "idle" ? "○" : "●";
-    return `<span class="status-badge ${cls}">${dot} ${esc(st.state)}</span>`;
+    return `<span class="status-badge ${cls}">${dot} ${esc(degraded(st) ? "degraded" : st.state)}</span>`;
   };
+  const note = (c) => c.state === "error" ? (c.err || "error") : degraded(c) ? (WARNING_NOTE[c.warning.id] || c.detail || "") : (c.detail || "");
   const cols = (d.collectors || []).map((c) => `<tr>
     <td class="mono">${esc(c.name)}</td><td>${badge(c)}</td>
     <td>${c.last_run && !String(c.last_run).startsWith("0001") ? fmtTime(c.last_run) : "—"}</td>
-    <td class="muted-note">${esc(c.state === "error" ? (c.err || "error") : (c.detail || ""))}</td></tr>`).join("");
+    <td class="muted-note">${esc(note(c))}</td></tr>`).join("");
 
   body.innerHTML = `<h2>System</h2>
     <p class="muted-note">Is Tessera working? Collector health, data volume, and build — at a glance.</p>

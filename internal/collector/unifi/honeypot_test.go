@@ -5,12 +5,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // A synthetic rest/setting response in the older shape measured on the QA
@@ -318,7 +321,13 @@ func TestHoneypotListShapes(t *testing.T) {
 		"bad address":               {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9"},{"ip_address":"not-an-address"}]}]}`, unanswered},
 		"cidr":                      {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9/32"}]}]}`, unanswered},
 		"address a number":          {`{"data":[{"key":"device_guard","decoys":[{"ip_address":3221225993}]}]}`, unanswered},
-		"network_id odd":            {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9","network_id":5}]}]}`, unanswered},
+		"address missing":           {`{"data":[{"key":"device_guard","decoys":[{"network_id":"net-a"}]}]}`, unanswered},
+		"address null":              {`{"data":[{"key":"device_guard","decoys":[{"ip_address":null}]}]}`, unanswered},
+		"old shape bad address":     {`{"data":[{"key":"ips","honeypot":[{"ip_address":"192.0.2.9"},{"ip_address":""}]}]}`, unanswered},
+		"network_id a number":       {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9","network_id":5}]}]}`, ok},
+		"version a number":          {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9","version":4}]}]}`, ok},
+		"version an object":         {`{"data":[{"key":"ips","honeypot":[{"ip_address":"192.0.2.9","version":{"v":"v4"}}]}]}`, ok},
+		"extra unknown fields":      {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9","mode":[1,2],"label":{"x":true},"port":null}]}]}`, ok},
 		"null":                      {`{"data":[{"key":"device_guard","decoys":null}]}`, unanswered},
 		"missing":                   {`{"data":[{"key":"device_guard","enabled":true}]}`, unanswered},
 		"one bad, one good section": {`{"data":[{"key":"ips","honeypot":{"x":1}},{"key":"device_guard","decoys":[]}]}`, unanswered},
@@ -358,5 +367,82 @@ func TestMalformedListKeepsTheHeldExclusions(t *testing.T) {
 	_ = p.pollOnce(context.Background(), observation.NewSink("unifi", &countingAppender{sync: rs}))
 	if len(rs.calls) != 0 {
 		t.Errorf("a malformed list reached the sync and could lift exclusions: %+v", rs.calls)
+	}
+}
+
+// A poll that cannot read the honeypot list says so in the collector's
+// status, from the first such poll, and the warning clears when a readable
+// list comes back. The poll itself still reports its devices as read.
+func TestUnreadableHoneypotListIsShown(t *testing.T) {
+	var mu sync.Mutex
+	body := `{"meta":{"rc":"ok"},"data":[{"key":"device_guard","enabled":true,"decoys":"192.0.2.9"}]}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/s/default/rest/setting", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = w.Write([]byte(body))
+	})
+	empty := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"meta":{"rc":"ok"},"data":[]}`)) }
+	mux.HandleFunc("/api/s/default/stat/sta", empty)
+	mux.HandleFunc("/api/s/default/stat/device", empty)
+	mux.HandleFunc("/api/s/default/rest/networkconf", empty)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "warn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rs := &recordingSync{}
+	var p *Poller
+	start := func() {
+		t.Helper()
+		var err error
+		if p, err = NewPoller(Config{BaseURL: srv.URL, Auth: Auth{APIKey: "test"}}, time.Hour, nil); err != nil {
+			t.Fatal(err)
+		}
+		p.SetHoneypotSync(rs)
+		p.PersistWarnings(db)
+	}
+	poll := func() {
+		t.Helper()
+		if err := p.pollOnce(context.Background(), observation.NewSink("unifi", &countingAppender{sync: rs})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	poll()
+	st := p.Status()
+	if st.State != "ok" || st.Warning == nil || st.Warning.ID != collector.WarnHoneypotUnread || st.Warning.Detail == "" {
+		t.Fatalf("after an unreadable list: %+v (warning %+v)", st, st.Warning)
+	}
+	since := st.Warning.Since
+	poll()
+	if w := p.Status().Warning; w == nil || !w.Since.Equal(since) {
+		t.Errorf("a second unreadable poll moved the start: %+v", w)
+	}
+	// A restart, as after a settings change: a new poller on the same
+	// database keeps the start.
+	time.Sleep(5 * time.Millisecond)
+	start()
+	poll()
+	if w := p.Status().Warning; w == nil || !w.Since.Equal(since) {
+		t.Errorf("a restart moved the start to %+v, want %v", w, since)
+	}
+	mu.Lock()
+	body = settingsDeviceGuardJSON
+	mu.Unlock()
+	poll()
+	if w := p.Status().Warning; w != nil {
+		t.Errorf("a readable list did not clear the warning: %+v", w)
+	}
+	if v, _, _ := db.SettingGet(context.Background(), "collector_warning:unifi"); v != "" {
+		t.Errorf("the stored start outlived the warning: %q", v)
+	}
+	if len(rs.calls) != 1 {
+		t.Errorf("sync calls = %d, want 1 (only the readable list)", len(rs.calls))
 	}
 }

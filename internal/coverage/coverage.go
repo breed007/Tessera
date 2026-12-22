@@ -61,6 +61,8 @@ type Blind struct {
 	Subject string `json:"subject,omitempty"` // the collector, scope or exclusion it is about
 	Reason  string `json:"reason"`            // a plain sentence for the interface
 	Detail  string `json:"detail,omitempty"`  // the underlying error, when there is one
+	// Since is when an ongoing problem began, for the entries that have one.
+	Since *time.Time `json:"since,omitempty"`
 }
 
 // Blind ids.
@@ -74,6 +76,7 @@ const (
 	BlindSource          = "source_unreadable"
 	BlindCollapsed       = "collector_collapsed"
 	BlindExcluded        = "excluded_scope"
+	BlindHoneypotUnread  = "honeypot_list_unread"
 )
 
 // Visibility is what the running install knows about its own reach.
@@ -189,6 +192,11 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 				Reason: fmt.Sprintf("The %s could not be read%s.", label(st.Name), when) + effect})
 		}
 	}
+	for _, st := range statuses {
+		if st.Warning != nil && st.Warning.ID == collector.WarnHoneypotUnread {
+			out = append(out, HoneypotUnread(st.Name, st.Warning.Since, st.Warning.Detail, ControllerExclusions(now, v.Exclusions)))
+		}
+	}
 	for _, c := range collectors {
 		if c.State == health.StateCollapsed {
 			out = append(out, Blind{ID: BlindCollapsed, Subject: c.Name,
@@ -197,6 +205,36 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 	}
 	out = append(out, Excluded(now, v.Exclusions)...)
 	return out
+}
+
+// HoneypotUnread is the entry for a controller whose honeypot list could not
+// be read since the given time. kept is how many controller exclusions are
+// still in effect. A negative kept states no count: a viewer may not see
+// every exclusion, so a count, and above all a zero, could be false for them.
+func HoneypotUnread(name string, since time.Time, detail string, kept int) Blind {
+	since = since.UTC()
+	r := fmt.Sprintf("The %s controller's honeypot list has not been readable since %s. ", label(name), since.Format(time.RFC3339))
+	switch {
+	case kept < 0:
+		r += "Any honeypot exclusions Tessera last read from it stay in place, but a honeypot added on the controller since then is not excluded until the list can be read again."
+	case kept > 0:
+		r += "Tessera is keeping the " + plural(kept, "honeypot exclusion", "honeypot exclusions") +
+			" it last read, so those addresses are still not probed, but a honeypot added on the controller since then is not excluded until the list can be read again."
+	default:
+		r += "Tessera has no honeypot exclusions from it to keep, so a honeypot set up on the controller is not excluded from probing until the list can be read."
+	}
+	return Blind{ID: BlindHoneypotUnread, Subject: name, Reason: r, Detail: detail, Since: &since}
+}
+
+// ControllerExclusions counts the controller-declared exclusions in effect.
+func ControllerExclusions(now time.Time, xs []entity.Exclusion) int {
+	n := 0
+	for _, x := range xs {
+		if x.Origin == entity.OriginController && x.InEffect(now) {
+			n++
+		}
+	}
+	return n
 }
 
 // Excluded lists each range excluded from probing on its own, with its

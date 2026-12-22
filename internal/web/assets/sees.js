@@ -100,6 +100,7 @@
     partial: { text: "Read in part", trouble: true },
     failed: { text: "The last attempt failed", trouble: true },
     off: { text: "Not capturing", trouble: true },
+    honeypots: { text: "Honeypot list unreadable", trouble: true },
     learning: { text: "Learning its usual size", trouble: false },
     ok: { text: "Working", trouble: false },
     listening: { text: "Listening", trouble: false },
@@ -114,10 +115,26 @@
     return `The ${sourceInfo(name).name}`;
   }
 
+  // HONEYPOT_FIX is what to check when a controller's honeypot list cannot
+  // be read.
+  const HONEYPOT_FIX = "Check that the account Tessera signs in with can still read the controller's settings, and whether a controller update moved or changed the honeypot list. Until the list reads again, add any new honeypot under Exclusions yourself.";
+
+  // honeypotBlind is the cannot-see entry saying this source's honeypot list
+  // cannot be read, if there is one.
+  const honeypotBlind = (name, cannotSee) => (cannotSee || []).find((b) => b.id === "honeypot_list_unread" && b.subject === name);
+
   // sourceState decides one source's state from its health (h), history
-  // (hist), its last-cycle status (st) and, for packet capture, the
-  // cannot-see list.
+  // (hist), its last-cycle status (st) and the cannot-see list (packet
+  // capture, and a controller's honeypot list). A source that cannot be read
+  // at all says that first; one that reads its devices but not its honeypot
+  // list says the second.
   function sourceState(name, h, hist, st, cannotSee) {
+    const base = baseState(name, h, hist, st, cannotSee);
+    if (honeypotBlind(name, cannotSee) && (base === "ok" || base === "learning" || base === "waiting")) return "honeypots";
+    return base;
+  }
+
+  function baseState(name, h, hist, st, cannotSee) {
     if (hist && hist.flapping) return "flapping";
     if (h) {
       if (h.state === "unreachable") return "unreachable";
@@ -165,6 +182,8 @@
       if (off) lines.push(off.reason);
     }
     if (st && !h && st.detail && state === "ok") lines.push(st.detail);
+    const hp = honeypotBlind(name, cov.cannot_see);
+    if (hp) lines.push(humanize(hp.reason, when));
     if (h && !zeroTime(h.last_at) && state !== "unreachable") lines.push(`Last read ${ago(h.last_at, now)}.`);
     else if (!h && st && !zeroTime(st.last_run)) lines.push(`Last ran ${ago(st.last_run, now)}.`);
     // The last good read matters while the source is failing now; a
@@ -178,11 +197,11 @@
     if (state === "flapping") {
       lines.push(`It has kept failing and recovering since ${when(hist.flapping_since)}. The changes view lists this once, not every failure and recovery, until it is steady.`);
     }
-    const err = (h && h.error) || (st && st.state === "error" && st.err) || "";
+    const err = (h && h.error) || (st && st.state === "error" && st.err) || (hp && hp.detail) || "";
     return {
       name, label: info.name, reads: info.reads, state, stateText: STATES[state].text,
       trouble: STATES[state].trouble, holding: !!(h && h.holding_offline), lines, error: err,
-      fix: STATES[state].trouble ? info.fix : "", settings: info.settings,
+      fix: state === "honeypots" ? HONEYPOT_FIX : STATES[state].trouble ? info.fix : "", settings: info.settings,
     };
   }
 
@@ -216,6 +235,9 @@
           break;
         case "flapping":
           out.push(`${who} keeps failing and recovering.`);
+          break;
+        case "honeypots":
+          out.push(`${who} is read, but its honeypot list is not. Tessera is keeping the honeypot exclusions it last read; a honeypot added on the controller since then is not excluded.`);
           break;
         default:
           if (m.holding) out.push(`${who} recovered recently. Devices it has not reported again have a while to reappear before they are marked offline.`);
@@ -300,12 +322,14 @@
     controller_unreachable: "The sources screen says what to do.",
     source_unreadable: "The sources screen says what to do.",
     collector_collapsed: "The sources screen says what to do.",
+    honeypot_list_unread: "The sources screen says what to do.",
     excluded_scope: "Exclusions are yours to change on the exclusions screen.",
   };
   const CHANGE_LINK = {
     controller_unreachable: ["#sources", "Open sources"],
     source_unreadable: ["#sources", "Open sources"],
     collector_collapsed: ["#sources", "Open sources"],
+    honeypot_list_unread: ["#sources", "Open sources"],
     excluded_scope: ["#exclusions", "Open exclusions"],
   };
 

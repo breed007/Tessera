@@ -17,15 +17,17 @@ The audit drives headless Chrome over the DevTools protocol. It needs Node 22
 and Chrome, and nothing from npm.
 
 ```sh
-# 1. A throwaway server with synthetic data, on 127.0.0.1 only.
-tools/a11y/sandbox.sh /tmp/tessera-a11y
+# 1. A throwaway server with synthetic data, on 127.0.0.1 only. -trouble
+#    adds a fake controller so a source shows a warning.
+tools/a11y/sandbox.sh -trouble /tmp/tessera-a11y
 
 # 2. The audit: every screen, as an administrator and as a viewer.
 node tools/a11y/audit.mjs \
   --admin-jar /tmp/tessera-a11y/admin.jar \
   --viewer-jar /tmp/tessera-a11y/viewer.jar
 
-# 3. Stop the server with the PID the sandbox printed.
+# 3. Stop the server, and the fake controller, with the PIDs the sandbox
+#    printed.
 ```
 
 `sandbox.sh` writes a config with every collector, the sweep, alerts and
@@ -34,6 +36,14 @@ It seeds the devices from `tessera demo -full` (documentation MACs, private
 addresses, invented names), creates an administrator and a viewer, two
 exclusions, an accepted finding and a few changes. Run it against an empty
 directory; it refuses to reuse one, or a port something already answers on.
+
+With `-trouble` it also starts `tools/a11y/fakecontroller` on the next port
+and turns on the UniFi collector against it, so the audit covers a source in
+trouble: the sources screen's warning, its link and the source's own state,
+and the matching entry on the coverage screen. The fake controller answers
+the poller's reads with synthetic data whose honeypot list cannot be read,
+and makes no requests of its own. Every other collector stays off, and the
+device list download stays off. Use `-trouble` for every full audit.
 
 The audit exits 0 when it finds nothing and 1 otherwise, prints each finding
 with the screen and the configurations it appeared in, and writes the full

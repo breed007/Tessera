@@ -67,7 +67,7 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 		}
 		rep = coverage.Build(now, firings, nil, coverage.Visibility{CaptureBuilt: passive.CaptureBuilt})
 	}
-	blind, err := s.visibleExcluded(r, now)
+	rows, err := s.visibleExclusions(r)
 	if err != nil {
 		s.log.Error("coverage failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "coverage unavailable")
@@ -75,7 +75,17 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 	}
 	rep.CannotSee = append(slices.DeleteFunc(rep.CannotSee, func(b coverage.Blind) bool {
 		return b.ID == coverage.BlindExcluded
-	}), blind...)
+	}), coverage.Excluded(now, rows)...)
+	// The honeypot entry counts every controller exclusion. A viewer may not
+	// see them all, so for a viewer it states no count: a partial count, or
+	// a zero, would tell them something false.
+	if !canSeeHidden(r) {
+		for i, b := range rep.CannotSee {
+			if b.ID == coverage.BlindHoneypotUnread && b.Since != nil {
+				rep.CannotSee[i] = coverage.HoneypotUnread(b.Subject, *b.Since, b.Detail, -1)
+			}
+		}
+	}
 	hist, err := s.sourceHistory(ctx, now)
 	if err != nil {
 		s.log.Error("coverage failed", "err", err)
@@ -85,13 +95,13 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, coverageResponse{Report: viewerCoverage(r, rep), History: hist})
 }
 
-// visibleExcluded is the cannot-see list's exclusion entries, built from
-// the exclusions the caller may see. An operator sees every one; a viewer
+// visibleExclusions is the exclusions the caller may see, from which the
+// cannot-see list's exclusion entries are built. An operator sees every one; a viewer
 // sees neither a hidden exclusion nor one whose target names a hidden
 // device (viewerHidden, through the exclusion scope), as on the exclusions
 // screen (2.0 U5, B2), and the count of
 // single-device exclusions leaves them out.
-func (s *Server) visibleExcluded(r *http.Request, now time.Time) ([]coverage.Blind, error) {
+func (s *Server) visibleExclusions(r *http.Request) ([]entity.Exclusion, error) {
 	rows, err := s.store.ListExclusions(r.Context())
 	if err != nil {
 		return nil, err
@@ -106,7 +116,7 @@ func (s *Server) visibleExcluded(r *http.Request, now time.Time) ([]coverage.Bli
 			return !ok
 		})
 	}
-	return coverage.Excluded(now, rows), nil
+	return rows, nil
 }
 
 // sourceHistory reads each collector's cycles over the last health window

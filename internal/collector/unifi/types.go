@@ -141,7 +141,6 @@ type settingSectionDTO struct {
 type honeypotDTO struct {
 	IPAddress string `json:"ip_address"`
 	NetworkID string `json:"network_id"`
-	Version   string `json:"version"`
 }
 
 // networkDTO is a subset of a configured network (rest/networkconf).

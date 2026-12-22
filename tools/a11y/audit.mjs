@@ -363,16 +363,24 @@ async function measureTiles(theme) {
   const S = "tiles";
   const cfgId = "1440-" + theme;
   // The legend shows every family and state on the floor; the bed shows the
-  // marks as they occur.
+  // marks as they occur. A probe row adds every family not seen lately, and
+  // stone with the cut, which the synthetic floor may not have; it is drawn
+  // with the floor's own classes and removed afterward.
   const rects = await ev(`(() => {
     const out = [];
     const take = (el, where) => { const r = el.getBoundingClientRect(); out.push({ cls: el.className, where, x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }); };
     for (const el of document.querySelectorAll("#floor-legend .tile")) take(el, "legend");
     const seen = new Set();
     for (const el of document.querySelectorAll(".bed .tile")) { if (!seen.has(el.className)) { seen.add(el.className); take(el, "bed"); } }
+    const probe = document.createElement("div");
+    probe.id = "a11y-tile-probe"; probe.className = "mosaic"; probe.style.cssText = "--cols:9;margin:8px";
+    probe.innerHTML = ${JSON.stringify(FAMILY_NAMES)}.map((f) => '<span class="tile f-' + f + ' stale"></span>').join("") +
+      '<span class="tile f-unknown excluded"></span><span class="tile f-unknown stale excluded"></span>';
+    (document.querySelector("#floor-legend") || document.querySelector("main")).after(probe);
+    for (const el of probe.children) take(el, "probe");
     return out;
   })()`);
-  const glaze = {};
+  const glaze = {}, faded = {}, dot = {};
   for (const t of rects) {
     tileChecks++;
     const pad = 3, scale = 4;
@@ -388,8 +396,11 @@ async function measureTiles(theme) {
       for (const [x, y] of [[s, d], [s, t.h - d], [d, s], [t.w - d, s]]) edge = Math.max(edge, A.ratio(P(x, y), mortar));
     }
     const free = /\bfree\b/.test(cls);
-    const g = P(t.w * 0.2, t.h * 0.2);
-    if (fam && !/stale|reserved|decoy/.test(cls) && !free && !glaze[fam]) glaze[fam] = g;
+    // The glaze, sampled clear of the marks: upper left, except on cut stone,
+    // whose dot sits there, where the lower right is clear instead.
+    const g = fam === "unknown" && /\bexcluded\b/.test(cls) ? P(t.w * 0.8, t.h * 0.8) : P(t.w * 0.2, t.h * 0.2);
+    if (fam && !/stale|reserved|decoy|excluded|conflict|new/.test(cls) && !free && !glaze[fam]) glaze[fam] = g;
+    if (fam && t.where === "probe" && /^tile f-\w+ stale$/.test(cls)) faded[fam] = g;
     if (!free && edge + 0.005 < 3) fail("contrast-tile", S, `${t.where} .${cls.replace(/\s+/g, ".")}`, `tile edge ${edge.toFixed(2)}:1 against the mortar; needs 3:1`, cfgId);
     // Marks: a mark reads when it holds a 3:1 boundary of its own, against
     // the glaze or between its parts (the cut's dark edges against its light
@@ -407,44 +418,68 @@ async function measureTiles(theme) {
     if (/\bnew\b/.test(cls)) marks.push(["new rim", mark(1, 1, t.w - 1, 4.5)]);
     if (/\bdecoy\b/.test(cls)) marks.push(["decoy ring", mark(t.w * 0.25, t.h * 0.25, t.w * 0.75, t.h * 0.75)]);
     if (free && !/netedge|excluded/.test(cls)) marks.push(["free pin-prick", mark(t.w * 0.4, t.h * 0.4, t.w * 0.6, t.h * 0.6)]);
+    // Stone carries a dot: centered, or in the upper-left glaze when the cut
+    // runs through the center. Measured on the dot alone against the glaze.
+    if (fam === "unknown" && !/reserved|decoy/.test(cls)) {
+      const c = /\bexcluded\b/.test(cls) ? 0.27 : 0.5;
+      let lo = A.luminance(g), hi = lo;
+      for (let x = c - 0.05; x <= c + 0.05; x += 0.02) for (let y = c - 0.05; y <= c + 0.05; y += 0.02) { const l = A.luminance(P(t.w * x, t.h * y)); if (l < lo) lo = l; if (l > hi) hi = l; }
+      const r = (hi + 0.05) / (lo + 0.05);
+      marks.push(["stone dot", r]);
+      const state = /\bstale\b/.test(cls) ? "faded" : "active";
+      dot[state] = (dot[state] ?? true) && r + 0.005 >= 3;
+    }
     for (const [what, r] of marks) if (r + 0.005 < 3) fail("contrast-tile", S, `${t.where} .${cls.replace(/\s+/g, ".")}`, `${what} ${r.toFixed(2)}:1; needs 3:1`, cfgId);
   }
-  return glaze;
+  await ev(`document.getElementById("a11y-tile-probe")?.remove(), true`);
+  return { glaze, faded, dot };
 }
 
 // Color vision: every pair of family glazes, measured on the rendered tiles,
-// must differ by ΔE ≥ 10 and by a lightness ratio of at least 1.4:1, under
-// normal vision and protanopia, deuteranopia and tritanopia simulation, so a
-// family never rests on hue alone.
+// must differ by ΔE ≥ 10 under normal vision and protanopia, deuteranopia and
+// tritanopia simulation, in both themes, so a family never rests on hue alone.
+// Glazes in full must also differ by a lightness ratio of at least 1.4:1, and
+// faded glazes ("not seen lately") by ΔE ≥ 10 as well.
 //
-// The glazes sit in four lightness bands (docs/design-2.0.md §4). The two
-// glazes sharing a band cannot meet the lightness bar; those pairs are listed
-// here and reported as open until a non-hue cue separates them. A listed
-// pair still fails if it drops below ΔE 10, and the entry fails as stale once
-// the pair passes on lightness, so the list cannot hide a regression.
+// Stone carries a non-hue mark, the dot, so a pair with stone may fall short
+// of a bar wherever the dot was measured at 3:1 on that state of the tile;
+// it fails if the dot is missing.
+//
+// The other glazes sit in lightness bands (docs/design-2.0.md §4). Two pairs
+// share a band and cannot meet the lightness bar; they are listed here and
+// reported as open. A listed pair still fails below ΔE 10, and the entry
+// fails as stale once the pair passes on lightness, so the list cannot hide a
+// regression.
 const CVD_MIN_DELTA_E = 10, CVD_MIN_LIGHTNESS = 1.4;
-const AWAITING_CUE = new Set(["infra/media", "compute/personal", "periph/unknown"]);
-function colorVision(glaze, theme, report) {
+const AWAITING_CUE = new Set(["infra/media", "compute/personal"]);
+function colorVision({ glaze, faded, dot }, theme, report) {
   const S = "color-vision";
-  const fams = FAMILY_NAMES.filter((f) => glaze[f]);
-  if (fams.length !== FAMILY_NAMES.length) fail(S, S, theme, `only ${fams.length} of ${FAMILY_NAMES.length} family glazes were measured`, theme);
+  for (const [what, set] of [["family glazes", glaze], ["faded family glazes", faded]]) {
+    const n = FAMILY_NAMES.filter((f) => set[f]).length;
+    if (n !== FAMILY_NAMES.length) fail(S, S, theme, `only ${n} of ${FAMILY_NAMES.length} ${what} were measured`, theme);
+  }
+  for (const state of ["active", "faded"]) if (!dot[state]) fail(S, S, "unknown", `${theme}: the stone dot was not measured at 3:1 on a ${state} tile`, theme);
   const short = new Map();
-  for (const kind of ["none", "protanopia", "deuteranopia", "tritanopia"]) {
-    for (let i = 0; i < fams.length; i++) for (let j = i + 1; j < fams.length; j++) {
-      const a = kind === "none" ? glaze[fams[i]] : A.simulate(glaze[fams[i]], kind);
-      const b = kind === "none" ? glaze[fams[j]] : A.simulate(glaze[fams[j]], kind);
-      const de = A.deltaE(a, b), lr = A.ratio(a, b), pair = fams[i] + "/" + fams[j];
-      report.push({ theme, kind, pair, deltaE: +de.toFixed(1), lightness: +lr.toFixed(2) });
-      if (de < CVD_MIN_DELTA_E) fail(S, S, pair, `${theme} ${kind}: ΔE ${de.toFixed(1)}; needs ${CVD_MIN_DELTA_E}`, theme);
-      if (lr < CVD_MIN_LIGHTNESS) {
-        if (!AWAITING_CUE.has(pair)) fail(S, S, pair, `${theme} ${kind}: lightness ${lr.toFixed(2)}:1; needs ${CVD_MIN_LIGHTNESS}:1`, theme);
-        short.set(pair, Math.min(short.get(pair) ?? 9, lr));
+  for (const [state, set] of [["active", glaze], ["faded", faded]]) {
+    const fams = FAMILY_NAMES.filter((f) => set[f]);
+    for (const kind of ["none", "protanopia", "deuteranopia", "tritanopia"]) {
+      for (let i = 0; i < fams.length; i++) for (let j = i + 1; j < fams.length; j++) {
+        const a = kind === "none" ? set[fams[i]] : A.simulate(set[fams[i]], kind);
+        const b = kind === "none" ? set[fams[j]] : A.simulate(set[fams[j]], kind);
+        const de = A.deltaE(a, b), lr = A.ratio(a, b), pair = fams[i] + "/" + fams[j];
+        const dotted = fams[j] === "unknown" && dot[state];
+        report.push({ theme, state, kind, pair, deltaE: +de.toFixed(1), lightness: +lr.toFixed(2), ...(dotted && (de < CVD_MIN_DELTA_E || lr < CVD_MIN_LIGHTNESS) ? { carriedBy: "stone dot" } : {}) });
+        if (de < CVD_MIN_DELTA_E && !dotted) fail(S, S, pair, `${theme} ${state} ${kind}: ΔE ${de.toFixed(1)}; needs ${CVD_MIN_DELTA_E}`, theme);
+        if (state === "active" && lr < CVD_MIN_LIGHTNESS && !dotted) {
+          if (!AWAITING_CUE.has(pair)) fail(S, S, pair, `${theme} ${kind}: lightness ${lr.toFixed(2)}:1; needs ${CVD_MIN_LIGHTNESS}:1`, theme);
+          short.set(pair, Math.min(short.get(pair) ?? 9, lr));
+        }
       }
     }
   }
   for (const pair of AWAITING_CUE) {
     if (!short.has(pair)) fail(S, S, pair, `${theme}: meets the lightness bar; remove it from AWAITING_CUE`, theme);
-    else report.push({ theme, kind: "open", pair, lightness: +short.get(pair).toFixed(2), note: "shares a lightness band; needs a non-hue cue" });
+    else report.push({ theme, kind: "open", pair, lightness: +short.get(pair).toFixed(2), note: "shares a lightness band; differs by color only" });
   }
 }
 
@@ -577,8 +612,8 @@ try {
   for (const theme of ["light", "dark"]) {
     await setView({ w: 1440, os: theme });
     await load("#network"); await prefs({ theme: "system" });
-    const glaze = await measureTiles(theme);
-    colorVision(glaze, theme, report.cvd);
+    const tiles = await measureTiles(theme);
+    colorVision(tiles, theme, report.cvd);
   }
 
   report.firstPaint = await firstPaint();
@@ -600,7 +635,8 @@ console.log(`Tessera accessibility audit: ${visits} screen audits, ${Object.valu
 const worst = {};
 for (const c of report.cvd) {
   if (c.kind === "open") { console.log(`  color vision ${c.theme}: ${c.pair} ${c.note} (lightness ${c.lightness}:1)`); continue; }
-  const k = `${c.theme} ${c.kind}`;
+  if (c.carriedBy) continue;
+  const k = `${c.theme} ${c.state} ${c.kind}`;
   if (!worst[k] || c.deltaE < worst[k].deltaE) worst[k] = c;
 }
 for (const [k, c] of Object.entries(worst)) console.log(`  color vision ${k}: closest families ${c.pair}, ΔE ${c.deltaE}, lightness ${c.lightness}:1`);

@@ -37,15 +37,15 @@ const (
 const decoyModel = "Gateway honeypot"
 
 // fetchHoneypots reads the honeypot configuration from rest/setting. found is
-// false when the response carried no "ips" section at all (an older network
-// application, or an account that cannot see it); the caller then keeps what
-// it had rather than reading the absence as "no honeypots".
+// false when the response declared no honeypot list in either known shape (an
+// older network application, or an account that cannot see it); the caller
+// then keeps what it had rather than reading the absence as "no honeypots".
 func (c *Client) fetchHoneypots(ctx context.Context) (hps []Honeypot, found bool, err error) {
 	body, err := c.get(ctx, c.siteAPI("/rest/setting"))
 	if err != nil {
 		return nil, false, err
 	}
-	var sections []settingIPSDTO
+	var sections []settingSectionDTO
 	if err := decodeData(body, &sections); err != nil {
 		return nil, false, err
 	}
@@ -53,34 +53,51 @@ func (c *Client) fetchHoneypots(ctx context.Context) (hps []Honeypot, found bool
 	return hps, found, nil
 }
 
-// parseHoneypots extracts the honeypot entries from the rest/setting sections.
+// Section keys of rest/setting that carry the honeypot (see settingSectionDTO).
+const (
+	sectionIPS         = "ips"          // honeypot[] and honeypot_enabled, older network applications
+	sectionDeviceGuard = "device_guard" // decoys[] and enabled, newer network applications
+)
+
+// parseHoneypots extracts the honeypot entries from the rest/setting sections,
+// in either shape; a response carrying both is read as the union of the two.
 // Every entry with a parsable address is returned whether or not the feature
 // is enabled: a disabled honeypot is an address nothing answers on, so
 // excluding it costs nothing, while not excluding an enabled one costs a
 // security detection.
-func parseHoneypots(sections []settingIPSDTO) ([]Honeypot, bool) {
+func parseHoneypots(sections []settingSectionDTO) ([]Honeypot, bool) {
 	var out []Honeypot
 	found := false
-	seen := map[netip.Addr]bool{}
+	at := map[netip.Addr]int{} // index in out, so an address in both shapes is listed once
 	for _, s := range sections {
-		// Only an explicit list counts as an answer. An ips section without
-		// the honeypot key, or with null, says nothing about honeypots, and
-		// reading it as "none" would lift every controller exclusion.
-		if s.Key != "ips" || s.Honeypot == nil {
+		// Only an explicit list counts as an answer. A section without its
+		// list key, or with null, says nothing about honeypots, and reading
+		// it as "none" would lift every controller exclusion.
+		var list *[]honeypotDTO
+		var flag *bool
+		switch s.Key {
+		case sectionIPS:
+			list, flag = s.Honeypot, s.HoneypotEnabled
+		case sectionDeviceGuard:
+			list, flag = s.Decoys, s.Enabled
+		}
+		if list == nil {
 			continue
 		}
 		found = true
-		enabled := s.HoneypotEnabled == nil || *s.HoneypotEnabled
-		for _, h := range *s.Honeypot {
+		enabled := flag == nil || *flag
+		for _, h := range *list {
 			a, err := netip.ParseAddr(strings.TrimSpace(h.IPAddress))
 			if err != nil {
 				continue
 			}
 			a = a.Unmap()
-			if seen[a] {
+			if i, ok := at[a]; ok {
+				// Declared by both shapes: shown if either says it is on.
+				out[i].Enabled = out[i].Enabled || enabled
 				continue
 			}
-			seen[a] = true
+			at[a] = len(out)
 			out = append(out, Honeypot{Addr: a, NetworkID: h.NetworkID, Enabled: enabled})
 		}
 	}

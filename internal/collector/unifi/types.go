@@ -86,25 +86,46 @@ type uplinkDTO struct {
 	Speed      flexInt `json:"speed"`              // negotiated link speed, Mbps
 }
 
-// settingIPSDTO is the "ips" section of rest/setting: the gateway's threat
-// management settings, which hold the honeypot configuration (2.0 E3).
+// settingSectionDTO is one section of rest/setting, holding the fields of the
+// two sections that have carried the gateway's honeypot (2.0 E3). Every
+// section has a key; the other fields are empty on sections that lack them.
 //
-// Measured on the QA controller (Network application 11.1.65 on UniFi OS
-// 6.1.7), read-only, structure only:
+// The older shape, measured on the QA controller (Network application 11.1.65
+// on UniFi OS 6.1.7), read-only, structure only:
 //
 //	GET <prefix>/api/s/<site>/rest/setting
 //	data[] where key == "ips":
 //	  honeypot_enabled: bool
 //	  honeypot[]: { ip_address: string (an address), network_id: string, version: "v4" }
 //
+// The newer shape, measured on the same controller after a Network
+// application update on 2026-12-15: the "ips" section no longer carries
+// honeypot or honeypot_enabled, and a "device_guard" section holds the decoy:
+//
+//	data[] where key == "device_guard":
+//	  enabled: bool
+//	  decoys[]: { ip_address: string, network_id: string, state: string, version: string }
+//	  (also auto_release_hours, enabled_at, learning_until: number;
+//	   network_ids: []string; network_mode, response: string)
+//
+// The one decoy measured there is the address the older shape declared as the
+// honeypot. Its state field is not read: what its values mean is unmeasured,
+// and every declared address is excluded whatever its state.
+//
 // network_id is the _id of a rest/networkconf object, and the address lies
 // inside that network's ip_subnet. The honeypot address is not in stat/sta.
-type settingIPSDTO struct {
-	Key             string `json:"key"`
-	HoneypotEnabled *bool  `json:"honeypot_enabled"`
+type settingSectionDTO struct {
+	Key string `json:"key"`
+
+	// The "ips" section (older shape).
+	HoneypotEnabled *bool `json:"honeypot_enabled"`
 	// A pointer so a missing or null key (unknown) is told apart from an
-	// explicit empty list (no honeypots).
+	// explicit empty list (no honeypots). Likewise Decoys.
 	Honeypot *[]honeypotDTO `json:"honeypot"`
+
+	// The "device_guard" section (newer shape).
+	Enabled *bool          `json:"enabled"`
+	Decoys  *[]honeypotDTO `json:"decoys"`
 }
 
 type honeypotDTO struct {

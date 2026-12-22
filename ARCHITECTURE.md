@@ -364,15 +364,18 @@ client list. The poller reads it on every poll, first, before anything else it
 writes. Measured on Network application 11.1.65 (UniFi OS 6.1.7): `GET
 <prefix>/api/s/<site>/rest/setting`, the section whose `key` is `ips`, fields
 `honeypot_enabled` and `honeypot[]` (`ip_address`, `network_id`, `version`).
-Each address becomes a `controller`-origin `no-probe` exclusion, kept in step
+A later Network application update on the same controller moved it to the
+section whose `key` is `device_guard`, fields `enabled` and `decoys[]` (the same
+three fields plus `state`). The poller reads both shapes, and the union when a
+response carries both. Each address becomes a `controller`-origin `no-probe` exclusion, kept in step
 with the controller (added when declared, removed when no longer declared),
 and an enabled honeypot is shown as a host of class `decoy`. A disabled one is
 still excluded: nothing answers there, so excluding it costs nothing.
 
 The order at startup is what makes this hold. The prober's first sweep, and any
 rescan, waits for the poller's first honeypot step, bounded at 90 seconds. A
-controller that cannot be read, or that returns no `ips` section, never
-triggers a sync, so the exclusions stored from earlier polls keep applying
+controller that cannot be read, or that declares no honeypot list in either
+shape, never triggers a sync, so the exclusions stored from earlier polls keep applying
 through an outage or a restart. Exclusions never lapse because the controller
 went quiet.
 

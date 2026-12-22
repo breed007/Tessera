@@ -160,8 +160,10 @@
   --r-control: 6px;
   --r-panel: 8px;
 
-  /* A stale tile keeps this share of its glaze; the rest is mortar. */
-  --stale: 42%;
+  /* A stale tile keeps this share of its glaze; the rest is mortar. 55% keeps
+     every faded family pair 10 apart in color under color-vision simulation;
+     the dashed edge, not the fade, is what says "not seen lately". */
+  --stale: 55%;
 
   /* Density: comfortable is the default; compact tightens list rows. */
   --row-pad: 8px;

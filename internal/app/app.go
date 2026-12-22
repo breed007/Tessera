@@ -673,6 +673,12 @@ func validateRestore(path string) error {
 	if err := st.Migrate(ctx); err != nil {
 		return fmt.Errorf("staged database does not accept this version's schema: %w", err)
 	}
+	// A restore never brings sign-ins with it: a backup made before 2.0 R2
+	// (or edited by hand) may still hold sessions. Everyone, including the
+	// admin who ran the restore, signs in again afterward.
+	if err := st.ClearSessions(ctx); err != nil {
+		return fmt.Errorf("cannot clear sessions from staged database: %w", err)
+	}
 	return nil
 }
 

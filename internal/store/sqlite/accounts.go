@@ -101,18 +101,22 @@ func (s *Store) CountAdmins(ctx context.Context) (int, error) {
 }
 
 // ── sessions ─────────────────────────────────────────────────────────────────
+//
+// The store only ever sees the SHA-256 of a session token (account.Manager
+// hashes it), so the table holds nothing a copy of the database could sign in
+// with.
 
-func (s *Store) CreateSession(ctx context.Context, token string, userID int64, username string, role account.Role, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token, user_id, username, role, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		token, userID, username, string(role), ft(expires))
+func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role account.Role, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, username, role, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		tokenHash, userID, username, string(role), ft(expires))
 	return err
 }
 
 // Session returns the account id a live session belongs to.
-func (s *Store) Session(ctx context.Context, token string) (int64, bool, error) {
+func (s *Store) Session(ctx context.Context, tokenHash string) (int64, bool, error) {
 	var userID int64
 	var expires string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token = ?`, token).
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`, tokenHash).
 		Scan(&userID, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
@@ -122,22 +126,22 @@ func (s *Store) Session(ctx context.Context, token string) (int64, bool, error) 
 	}
 	exp, _ := parseTime(expires)
 	if time.Now().After(exp) {
-		_ = s.DeleteSession(ctx, token)
+		_ = s.DeleteSession(ctx, tokenHash)
 		return 0, false, nil
 	}
 	return userID, true, nil
 }
 
-func (s *Store) DeleteSession(ctx context.Context, token string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, token)
+func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
 	return err
 }
 
 // DeleteSessionsForUser signs an account out everywhere except, when keep is
-// not empty, the session with that token: used when the account's role or
+// not empty, the session with that token hash: used when the account's role or
 // password changes or it is removed, so the change takes effect at once.
 func (s *Store) DeleteSessionsForUser(ctx context.Context, userID int64, keep string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token != ?`, userID, keep)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, keep)
 	return err
 }
 

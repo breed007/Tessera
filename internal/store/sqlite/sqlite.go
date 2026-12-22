@@ -1194,11 +1194,54 @@ func (s *Store) AvailabilityForHost(ctx context.Context, stableID string) ([]ent
 
 // Backup writes a consistent snapshot of the database to destPath using
 // SQLite's VACUUM INTO (safe to run on a live DB; destPath must not exist).
+// Sign-in sessions are left out: the copy is emptied of them and vacuumed
+// again, so not even their freed pages remain in the file.
 func (s *Store) Backup(ctx context.Context, destPath string) error {
 	if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath)
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {
+		return err
+	}
+	if err := dropSessions(ctx, destPath); err != nil {
+		_ = os.Remove(destPath)
+		return fmt.Errorf("sqlite: strip sessions from backup: %w", err)
+	}
+	return nil
+}
+
+// dropSessions deletes every sign-in session from the database file at path
+// and vacuums it, so the rows leave no trace in free pages. Used on a backup
+// copy, which must never carry a sign-in.
+func dropSessions(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='sessions'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `VACUUM`)
+	return err
+}
+
+// ClearSessions ends every sign-in session in this database and vacuums the
+// file. A restore calls it on the staged copy before swapping it in, so a
+// restore never signs anyone in, including the admin who ran it.
+func (s *Store) ClearSessions(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions`); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `VACUUM`)
 	return err
 }
 

@@ -216,6 +216,11 @@ The UI has a **login page** and **multi-user accounts** with three roles: **admi
 On first run the admin account is created with the one-time setup token; add more
 users in **Settings → Users**.
 
+A sign-in lasts seven days. The database keeps only a hash of each session
+token, so a copy of it holds no working sign-in. Backups leave sessions out
+entirely, and restoring one signs everyone out, including the admin who ran
+the restore: sign in again with an account from the backup.
+
 Most configuration is editable at runtime in **Settings** (UniFi, SNMP, Fingerbank
 with **connection tests**, active prober, server port/TLS, device icons), persisted
 in the database. UI-entered credentials are **encrypted at rest** with a master key

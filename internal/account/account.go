@@ -63,10 +63,12 @@ type Store interface {
 	UserPreferences(ctx context.Context, userID int64) (Preferences, bool, error)
 	SetUserPreferences(ctx context.Context, userID int64, p Preferences) error
 
-	CreateSession(ctx context.Context, token string, userID int64, username string, role Role, expires time.Time) error
-	Session(ctx context.Context, token string) (userID int64, ok bool, err error)
-	DeleteSession(ctx context.Context, token string) error
-	DeleteSessionsForUser(ctx context.Context, userID int64, keep string) error
+	// Session methods take the hash of the token (sessionKey), never the
+	// token: a copy of the database must not hold working sign-ins.
+	CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role Role, expires time.Time) error
+	Session(ctx context.Context, tokenHash string) (userID int64, ok bool, err error)
+	DeleteSession(ctx context.Context, tokenHash string) error
+	DeleteSessionsForUser(ctx context.Context, userID int64, keepHash string) error
 	PruneSessions(ctx context.Context, now time.Time) error
 
 	Audit(ctx context.Context, username, action, detail string) error
@@ -184,7 +186,7 @@ func (m *Manager) Login(ctx context.Context, username, password string) (string,
 		return "", User{}, ErrInvalidCredentials
 	}
 	token := randomToken()
-	if err := m.store.CreateSession(ctx, token, u.ID, u.Username, u.Role, m.now().Add(m.sessionTTL)); err != nil {
+	if err := m.store.CreateSession(ctx, sessionKey(token), u.ID, u.Username, u.Role, m.now().Add(m.sessionTTL)); err != nil {
 		return "", User{}, err
 	}
 	return token, u, nil
@@ -200,7 +202,7 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 	if token == "" {
 		return "", "", false
 	}
-	id, ok, err := m.store.Session(ctx, token)
+	id, ok, err := m.store.Session(ctx, sessionKey(token))
 	if err != nil || !ok {
 		return "", "", false
 	}
@@ -209,27 +211,27 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 	u, found, err := m.store.UserByID(ctx, id)
 	if err != nil || !found {
 		// Account deleted — the session dies with it.
-		_ = m.store.DeleteSession(ctx, token)
+		_ = m.store.DeleteSession(ctx, sessionKey(token))
 		return "", "", false
 	}
 	return u.Username, u.Role, true
 }
 
 func (m *Manager) Logout(ctx context.Context, token string) error {
-	return m.store.DeleteSession(ctx, token)
+	return m.store.DeleteSession(ctx, sessionKey(token))
 }
 
 // LogoutOthers ends every session of the signed-in account except this one
 // ("Sign out everywhere else").
 func (m *Manager) LogoutOthers(ctx context.Context, token string) error {
-	id, ok, err := m.store.Session(ctx, token)
+	id, ok, err := m.store.Session(ctx, sessionKey(token))
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return ErrNoSession
 	}
-	return m.store.DeleteSessionsForUser(ctx, id, token)
+	return m.store.DeleteSessionsForUser(ctx, id, sessionKey(token))
 }
 
 // CreateUser adds a user (admin action).
@@ -333,7 +335,7 @@ func (m *Manager) ChangePassword(ctx context.Context, username, keep, current, n
 	if err := m.store.UpdateUser(ctx, u); err != nil {
 		return err
 	}
-	if err := m.store.DeleteSessionsForUser(ctx, u.ID, keep); err != nil {
+	if err := m.store.DeleteSessionsForUser(ctx, u.ID, sessionKey(keep)); err != nil {
 		return err
 	}
 	_ = m.store.Audit(ctx, username, "user.password", "self")
@@ -429,6 +431,17 @@ func (m *Manager) guardLastAdmin(ctx context.Context) error {
 		return ErrLastAdmin
 	}
 	return nil
+}
+
+// sessionKey is what the store keeps for a session token: its SHA-256. The
+// lookup is an indexed equality on the hash, so no comparison ever runs
+// against the token itself. An empty token maps to "", which matches no
+// session.
+func sessionKey(token string) string {
+	if token == "" {
+		return ""
+	}
+	return hashToken(token)
 }
 
 func randomToken() string {

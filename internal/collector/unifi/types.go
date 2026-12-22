@@ -132,6 +132,10 @@ type settingSectionDTO struct {
 	// The "device_guard" section (newer shape).
 	Enabled *bool          `json:"enabled"`
 	Decoys  *[]honeypotDTO `json:"decoys"`
+
+	// Malformed: the section's list was present but not a well-formed array
+	// of addresses, so the whole response is no answer (decodeSettingSections).
+	Malformed bool `json:"-"`
 }
 
 type honeypotDTO struct {

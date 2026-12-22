@@ -19,8 +19,7 @@ import (
 const settingsJSON = `{"meta":{"rc":"ok"},"data":[
   {"key":"mgmt","led_enabled":true},
   {"key":"ips","ips_mode":"ips","honeypot_enabled":true,
-   "honeypot":[{"ip_address":"192.0.2.77","network_id":"net-iot","version":"v4"},
-               {"ip_address":"not-an-address","network_id":"net-iot","version":"v4"}]}
+   "honeypot":[{"ip_address":"192.0.2.77","network_id":"net-iot","version":"v4"}]}
 ]}`
 
 // The same honeypot in the newer shape (see settingSectionDTO): the "ips"
@@ -31,13 +30,12 @@ const settingsDeviceGuardJSON = `{"meta":{"rc":"ok"},"data":[
   {"key":"ips","ips_mode":"ips","enabled_networks":["net-lan"],"dns_filtering":false},
   {"key":"device_guard","enabled":true,"enabled_at":1700000000,"auto_release_hours":24,
    "learning_until":0,"network_ids":["net-iot"],"network_mode":"selected","response":"alert",
-   "decoys":[{"ip_address":"192.0.2.77","network_id":"net-iot","state":"example","version":"v4"},
-             {"ip_address":"not-an-address","network_id":"net-iot","state":"example","version":"v4"}]}
+   "decoys":[{"ip_address":"192.0.2.77","network_id":"net-iot","state":"example","version":"v4"}]}
 ]}`
 
 func TestParseHoneypots(t *testing.T) {
-	var sections []settingSectionDTO
-	if err := decodeData([]byte(settingsJSON), &sections); err != nil {
+	sections, err := decodeSettingSections([]byte(settingsJSON))
+	if err != nil {
 		t.Fatal(err)
 	}
 	hps, found := parseHoneypots(sections)
@@ -70,8 +68,8 @@ func TestOnlyAnExplicitListIsAnAnswer(t *testing.T) {
 		"honeypot key in another section": {`{"data":[{"key":"mgmt","honeypot":[{"ip_address":"192.0.2.79"}]}]}`, false},
 	}
 	for name, tc := range cases {
-		var sections []settingSectionDTO
-		if err := decodeData([]byte(tc.body), &sections); err != nil {
+		sections, err := decodeSettingSections([]byte(tc.body))
+		if err != nil {
 			t.Fatal(err)
 		}
 		hps, found := parseHoneypots(sections)
@@ -84,8 +82,8 @@ func TestOnlyAnExplicitListIsAnAnswer(t *testing.T) {
 // A controller updated to the newer shape still declares its honeypot: the
 // device_guard decoys are read as the ips honeypot list was.
 func TestParseDeviceGuardDecoys(t *testing.T) {
-	var sections []settingSectionDTO
-	if err := decodeData([]byte(settingsDeviceGuardJSON), &sections); err != nil {
+	sections, err := decodeSettingSections([]byte(settingsDeviceGuardJSON))
+	if err != nil {
 		t.Fatal(err)
 	}
 	hps, found := parseHoneypots(sections)
@@ -96,8 +94,8 @@ func TestParseDeviceGuardDecoys(t *testing.T) {
 		t.Fatalf("got %+v", hps)
 	}
 
-	var off []settingSectionDTO
-	if err := decodeData([]byte(`{"data":[{"key":"device_guard","enabled":false,"decoys":[{"ip_address":"192.0.2.78"}]}]}`), &off); err != nil {
+	off, err := decodeSettingSections([]byte(`{"data":[{"key":"device_guard","enabled":false,"decoys":[{"ip_address":"192.0.2.78"}]}]}`))
+	if err != nil {
 		t.Fatal(err)
 	}
 	hps, _ = parseHoneypots(off)
@@ -112,8 +110,8 @@ func TestBothShapesAreUnited(t *testing.T) {
 	body := `{"data":[
 	  {"key":"ips","honeypot_enabled":false,"honeypot":[{"ip_address":"192.0.2.77"},{"ip_address":"192.0.2.80"}]},
 	  {"key":"device_guard","enabled":true,"decoys":[{"ip_address":"192.0.2.77"},{"ip_address":"198.51.100.9"}]}]}`
-	var sections []settingSectionDTO
-	if err := decodeData([]byte(body), &sections); err != nil {
+	sections, err := decodeSettingSections([]byte(body))
+	if err != nil {
 		t.Fatal(err)
 	}
 	hps, found := parseHoneypots(sections)
@@ -129,8 +127,8 @@ func TestBothShapesAreUnited(t *testing.T) {
 }
 
 func TestDisabledHoneypotIsExcludedButNotShown(t *testing.T) {
-	var sections []settingSectionDTO
-	if err := decodeData([]byte(`{"data":[{"key":"ips","honeypot_enabled":false,"honeypot":[{"ip_address":"192.0.2.78"}]}]}`), &sections); err != nil {
+	sections, err := decodeSettingSections([]byte(`{"data":[{"key":"ips","honeypot_enabled":false,"honeypot":[{"ip_address":"192.0.2.78"}]}]}`))
+	if err != nil {
 		t.Fatal(err)
 	}
 	hps, _ := parseHoneypots(sections)
@@ -300,5 +298,65 @@ func TestOddSectionsDoNotSpoilTheRead(t *testing.T) {
 		if !h.Enabled {
 			t.Errorf("%s: an unreadable enabled flag must read as on (shown), got off", h.Addr)
 		}
+	}
+}
+
+// Only a well-formed array answers. Every other shape of a present list, and
+// a list with any element that cannot be read, is no answer, so the held
+// exclusions stay; a missing or null list is no answer too; an explicit []
+// is the one way to say "none".
+func TestHoneypotListShapes(t *testing.T) {
+	const ok, none, unanswered = "answer", "empty answer", "no answer"
+	cases := map[string]struct{ body, want string }{
+		"object":                    {`{"data":[{"key":"device_guard","enabled":true,"decoys":{"ip_address":"192.0.2.9"}}]}`, unanswered},
+		"ips object":                {`{"data":[{"key":"ips","honeypot":{"ip_address":"192.0.2.9"}}]}`, unanswered},
+		"string":                    {`{"data":[{"key":"device_guard","decoys":"192.0.2.9"}]}`, unanswered},
+		"number":                    {`{"data":[{"key":"ips","honeypot":7}]}`, unanswered},
+		"bool":                      {`{"data":[{"key":"device_guard","decoys":true}]}`, unanswered},
+		"array of garbage":          {`{"data":[{"key":"device_guard","decoys":["junk",3,null]}]}`, unanswered},
+		"mixed":                     {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9"},"junk"]}]}`, unanswered},
+		"bad address":               {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9"},{"ip_address":"not-an-address"}]}]}`, unanswered},
+		"cidr":                      {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9/32"}]}]}`, unanswered},
+		"address a number":          {`{"data":[{"key":"device_guard","decoys":[{"ip_address":3221225993}]}]}`, unanswered},
+		"network_id odd":            {`{"data":[{"key":"device_guard","decoys":[{"ip_address":"192.0.2.9","network_id":5}]}]}`, unanswered},
+		"null":                      {`{"data":[{"key":"device_guard","decoys":null}]}`, unanswered},
+		"missing":                   {`{"data":[{"key":"device_guard","enabled":true}]}`, unanswered},
+		"one bad, one good section": {`{"data":[{"key":"ips","honeypot":{"x":1}},{"key":"device_guard","decoys":[]}]}`, unanswered},
+		"explicit []":               {`{"data":[{"key":"device_guard","enabled":true,"decoys":[]}]}`, none},
+		"well formed":               {`{"data":[{"key":"device_guard","decoys":[{"ip_address":" 192.0.2.9 ","network_id":null}]}]}`, ok},
+	}
+	for name, c := range cases {
+		sections, err := decodeSettingSections([]byte(c.body))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		hps, found := parseHoneypots(sections)
+		got := unanswered
+		switch {
+		case found && len(hps) == 0:
+			got = none
+		case found:
+			got = ok
+		}
+		if got != c.want {
+			t.Errorf("%s: %s (%d honeypots), want %s", name, got, len(hps), c.want)
+		}
+	}
+}
+
+// At the poll: a malformed list never reaches the sync, so nothing is lifted.
+func TestMalformedListKeepsTheHeldExclusions(t *testing.T) {
+	status := http.StatusOK
+	srv := controllerServerWith(t, &status, `{"meta":{"rc":"ok"},"data":[{"key":"device_guard","enabled":true,"decoys":{"ip_address":"192.0.2.9"}}]}`)
+	defer srv.Close()
+	p, err := NewPoller(Config{BaseURL: srv.URL, Auth: Auth{APIKey: "test"}}, time.Hour, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := &recordingSync{}
+	p.SetHoneypotSync(rs)
+	_ = p.pollOnce(context.Background(), observation.NewSink("unifi", &countingAppender{sync: rs}))
+	if len(rs.calls) != 0 {
+		t.Errorf("a malformed list reached the sync and could lift exclusions: %+v", rs.calls)
 	}
 }

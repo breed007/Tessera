@@ -1,9 +1,9 @@
 package unifi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/netip"
 	"strings"
 
@@ -56,10 +56,15 @@ func (c *Client) fetchHoneypots(ctx context.Context) (hps []Honeypot, found bool
 }
 
 // decodeSettingSections decodes rest/setting one section at a time. Only the
-// two sections that carry the honeypot are decoded in full; an odd field type
-// in any other section (an "enabled" that is not a bool, say) must not cost
-// the honeypot read. Within those two, a field of the wrong type is left
-// unset and the rest of the section still decodes.
+// two sections that carry the honeypot are decoded, and only their flag and
+// list; an odd field type anywhere else must not cost the honeypot read.
+//
+// The list is held to a strict standard, because reading it wrong lifts an
+// exclusion: it is an answer only when it is a JSON array whose every element
+// is an object with an address. Missing, null, any other type, or a single
+// bad element leaves the section unanswered (nil list), or marks it
+// Malformed, and the caller keeps the last-known exclusions. Only a
+// well-formed array, empty or not, may change them.
 func decodeSettingSections(body []byte) ([]settingSectionDTO, error) {
 	var raw []json.RawMessage
 	if err := decodeData(body, &raw); err != nil {
@@ -67,30 +72,70 @@ func decodeSettingSections(body []byte) ([]settingSectionDTO, error) {
 	}
 	var out []settingSectionDTO
 	for _, r := range raw {
-		var head struct {
-			Key json.RawMessage `json:"key"`
-		}
-		var key string
-		if json.Unmarshal(r, &head) != nil || json.Unmarshal(head.Key, &key) != nil {
-			continue
-		}
-		if key != sectionIPS && key != sectionDeviceGuard {
-			continue
-		}
-		var s settingSectionDTO
-		var typeErr *json.UnmarshalTypeError
-		if err := json.Unmarshal(r, &s); err != nil && !errors.As(err, &typeErr) {
-			continue
-		}
-		s.Key = key
-		// A flag that is not a bool is unknown (nil), which reads as on:
-		// the decoder would otherwise leave it allocated and false.
 		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(r, &fields)
-		s.HoneypotEnabled, s.Enabled = boolField(fields["honeypot_enabled"]), boolField(fields["enabled"])
+		var key string
+		if json.Unmarshal(r, &fields) != nil || json.Unmarshal(fields["key"], &key) != nil {
+			continue
+		}
+		s := settingSectionDTO{Key: key}
+		var listKey string
+		switch key {
+		case sectionIPS:
+			listKey = "honeypot"
+			s.HoneypotEnabled = boolField(fields["honeypot_enabled"])
+		case sectionDeviceGuard:
+			listKey = "decoys"
+			s.Enabled = boolField(fields["enabled"])
+		default:
+			continue
+		}
+		list, ok := strictList(fields[listKey])
+		switch {
+		case !ok:
+			s.Malformed = true
+		case key == sectionIPS:
+			s.Honeypot = list
+		default:
+			s.Decoys = list
+		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// strictList reads a honeypot list. It returns (nil, true) for a missing or
+// null list (no answer), (list, true) for a well-formed array, and
+// (nil, false) for anything else.
+func strictList(raw json.RawMessage) (*[]honeypotDTO, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, true
+	}
+	var elems []json.RawMessage
+	if raw[0] != '[' || json.Unmarshal(raw, &elems) != nil {
+		return nil, false
+	}
+	list := make([]honeypotDTO, 0, len(elems))
+	for _, e := range elems {
+		var f map[string]json.RawMessage
+		if json.Unmarshal(e, &f) != nil || f == nil {
+			return nil, false
+		}
+		var h honeypotDTO
+		if json.Unmarshal(f["ip_address"], &h.IPAddress) != nil {
+			return nil, false
+		}
+		if _, err := netip.ParseAddr(strings.TrimSpace(h.IPAddress)); err != nil {
+			return nil, false
+		}
+		for k, dst := range map[string]*string{"network_id": &h.NetworkID, "version": &h.Version} {
+			if v, ok := f[k]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) && json.Unmarshal(v, dst) != nil {
+				return nil, false
+			}
+		}
+		list = append(list, h)
+	}
+	return &list, true
 }
 
 // boolField reads a JSON bool; anything else, or nothing, is nil.
@@ -119,6 +164,11 @@ func parseHoneypots(sections []settingSectionDTO) ([]Honeypot, bool) {
 	found := false
 	at := map[netip.Addr]int{} // index in out, so an address in both shapes is listed once
 	for _, s := range sections {
+		if s.Malformed {
+			// A list that is there but cannot be read is no answer at all:
+			// keep every last-known exclusion rather than lift some.
+			return nil, false
+		}
 		// Only an explicit list counts as an answer. A section without its
 		// list key, or with null, says nothing about honeypots, and reading
 		// it as "none" would lift every controller exclusion.

@@ -722,6 +722,7 @@ async function renderPortmap() {
       <div class="faceplate-head"><span class="dev-icon" style="${iconStyle(sw.icon_url, "var(--ink)")}"></span>
         <b>${esc(sw.name)}</b>${sw.model ? ` <span class="topo-sub">${esc(sw.model)}</span>` : ""}
         <span class="topo-link">${sw.used}/${sw.total} ports</span></div>
+      ${sw.ports_from ? "" : `<p class="muted-note">Only the ports in use are shown. The full port count comes from the controller's port table, or from Ubiquiti's device list when the download is on under Settings, Sources.</p>`}
       <div class="ports">${cells}</div></div>`;
   };
   const body = switches.length ? switches.map(faceplate).join("")
@@ -1978,7 +1979,7 @@ const SECTION_RENDER = {
       while (n > 0 && !px[n - 1].base_url) n--;
       const patch = {
         unifi_enabled: fchk("unifi_enabled"), unifi_base_url: fval("unifi-url"), unifi_path_prefix: fval("unifi-prefix"),
-        unifi_site: fval("unifi-site"), unifi_verify_tls: fchk("unifi_verify_tls"),
+        unifi_site: fval("unifi-site"), unifi_verify_tls: fchk("unifi_verify_tls"), unifi_device_list: fchk("unifi_device_list"),
         proxmox_enabled: fchk("proxmox_enabled"), proxmox_instances: px.slice(0, n),
         dns_enabled: fchk("dns_enabled"), dns_hosts_files: flines("dns-files"), dns_server_type: fval("dns-type"),
         dns_server_url: fval("dns-url"), dns_server_user: fval("dns-user"),

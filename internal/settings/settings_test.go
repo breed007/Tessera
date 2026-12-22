@@ -132,3 +132,18 @@ func TestSaveEditableRefusesBlankListenAddr(t *testing.T) {
 		t.Errorf("blank stored address overrode config: %q", c.API.ListenAddr)
 	}
 }
+
+// The device list opt-in is saved and applied like any setting, and is off
+// in a config that never mentions it.
+func TestDeviceListSettingRoundTrips(t *testing.T) {
+	c := config.Default()
+	if extractEditable(c).UniFiDeviceList {
+		t.Fatal("the device list opt-in is on by default")
+	}
+	e := extractEditable(c)
+	e.UniFiDeviceList = true
+	applyEditable(&c, e)
+	if !c.UniFi.DeviceList || !extractEditable(c).UniFiDeviceList {
+		t.Error("the device list opt-in did not round-trip")
+	}
+}

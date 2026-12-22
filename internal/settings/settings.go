@@ -66,6 +66,8 @@ type Editable struct {
 	UniFiPathPrefix string `json:"unifi_path_prefix"`
 	UniFiSite       string `json:"unifi_site"`
 	UniFiVerifyTLS  bool   `json:"unifi_verify_tls"`
+	// UniFiDeviceList opts in to downloading Ubiquiti's public device list.
+	UniFiDeviceList bool `json:"unifi_device_list"`
 
 	ProxmoxEnabled   bool                     `json:"proxmox_enabled"`
 	ProxmoxInstances []config.ProxmoxInstance `json:"proxmox_instances"`
@@ -354,6 +356,7 @@ func applyEditable(c *config.Config, e Editable) {
 	c.UniFi.PathPrefix = e.UniFiPathPrefix
 	c.UniFi.Site = e.UniFiSite
 	c.UniFi.VerifyTLS = e.UniFiVerifyTLS
+	c.UniFi.DeviceList = e.UniFiDeviceList
 	c.Proxmox.Enabled = e.ProxmoxEnabled
 	c.Proxmox.Instances = e.ProxmoxInstances
 	// Back-compat: a settings doc saved before multi-instance carried a single
@@ -420,6 +423,7 @@ func extractEditable(c config.Config) Editable {
 		UniFiPathPrefix:            c.UniFi.PathPrefix,
 		UniFiSite:                  c.UniFi.Site,
 		UniFiVerifyTLS:             c.UniFi.VerifyTLS,
+		UniFiDeviceList:            c.UniFi.DeviceList,
 		ProxmoxEnabled:             c.Proxmox.Enabled,
 		ProxmoxInstances:           c.Proxmox.Instances,
 		FingerbankEnabled:          c.Fingerbank.Enabled,

@@ -116,6 +116,9 @@ unifi:
   site: default                      # controller site name
   verify_tls: false                  # self-signed; pinning may be added later
   poll_interval: 5m
+  # device_list: false               # opt in to downloading Ubiquiti's public device list
+  #                                  # (static.ui.com) for product names and port counts;
+  #                                  # subject to Ubiquiti's terms. Off: the controller's own data.
   # username/password OR api_key supplied via env: TESSERA_UNIFI_*
   #   TESSERA_UNIFI_USERNAME + TESSERA_UNIFI_PASSWORD  (dedicated local read-only admin), OR
   #   TESSERA_UNIFI_API_KEY                             (Network Application API key)

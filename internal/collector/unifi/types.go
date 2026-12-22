@@ -58,23 +58,29 @@ type clientDTO struct {
 	SwPort     flexInt `json:"sw_port"`
 	APMac      string  `json:"ap_mac"` // wireless clients: the AP they're associated with
 	VLAN       flexInt `json:"vlan"`
-	// Fingerprint: UniFi's own client identification. dev_id indexes the bundled
-	// device database (→ a model name); dev_id_override is the operator-corrected
-	// value and wins when present. See fpdb.go.
-	DevID         flexInt `json:"dev_id"`
-	DevIDOverride flexInt `json:"dev_id_override"`
+	// Fingerprint: UniFi's own client identification. device_name is the
+	// controller's name for what it matched (see fpdb.go); the numeric dev_id
+	// names nothing without Ubiquiti's database, which Tessera does not ship.
+	DeviceName string `json:"device_name"`
 }
 
 // deviceDTO is a subset of a UniFi device record (stat/device) — the UniFi gear
 // itself (APs, switches, gateways).
 type deviceDTO struct {
-	MAC          string `json:"mac"`
-	IP           string `json:"ip"`
-	Name         string `json:"name"`
-	Model        string `json:"model"`         // short code, e.g. "USPXG10P"
-	ModelDisplay string `json:"model_display"` // friendly name when the controller provides it, e.g. "USW Pro XG 10 PoE"
-	Type         string `json:"type"`          // usw | uap | ugw | udm | uxg ...
-	Version      string `json:"version"`       // running firmware, e.g. "8.7.5"
+	MAC          string  `json:"mac"`
+	IP           string  `json:"ip"`
+	Name         string  `json:"name"`
+	Model        string  `json:"model"`         // short code, e.g. "USPXG10P"
+	ModelDisplay string  `json:"model_display"` // friendly name when the controller provides it, e.g. "USW Pro XG 10 PoE"
+	Shortname    string  `json:"shortname"`     // the controller's short product code
+	SysID        flexInt `json:"sysid"`         // the product's numeric system id
+	Type         string  `json:"type"`          // usw | uap | ugw | udm | uxg ...
+	// PortTable lists every physical port of port-bearing gear; its length is
+	// the port count (measured: it always equals the highest port_idx).
+	PortTable []struct {
+		PortIdx flexInt `json:"port_idx"`
+	} `json:"port_table"`
+	Version string `json:"version"` // running firmware, e.g. "8.7.5"
 	// Uplink: how this gear connects to its parent (→ the backbone topology).
 	Uplink uplinkDTO `json:"uplink"`
 }

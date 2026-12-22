@@ -5,11 +5,13 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/collector/unifi"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/devicelist"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
@@ -62,5 +64,36 @@ func TestControllerHoneypotsAreExcludedByDefault(t *testing.T) {
 		if !excl.Blocked(a) {
 			t.Errorf("declared honeypot %s is not excluded from probing", a)
 		}
+	}
+}
+
+// The UniFi device list download is off by default: nothing is fetched, and
+// a copy an earlier run downloaded is removed. On, it needs a controller.
+// No test here runs the download.
+func TestDeviceListIsOffByDefault(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dir := t.TempDir()
+	cached := filepath.Join(dir, devicelist.FileName)
+	if err := os.WriteFile(cached, []byte(`{"devices":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	if cfg.UniFi.DeviceList {
+		t.Fatal("unifi.device_list defaults to on")
+	}
+	if s := deviceListSource(cfg, dir, quiet); s != nil {
+		t.Error("a download source exists with the option off")
+	}
+	if _, err := os.Stat(cached); !os.IsNotExist(err) {
+		t.Errorf("the downloaded copy survived the option being off: %v", err)
+	}
+
+	cfg.UniFi.DeviceList = true
+	if s := deviceListSource(cfg, dir, quiet); s != nil {
+		t.Error("a download source exists with no controller configured")
+	}
+	cfg.UniFi.Enabled = true
+	if s := deviceListSource(cfg, dir, quiet); s == nil || s.Path != cached {
+		t.Errorf("opted in with a controller: %+v", s)
 	}
 }

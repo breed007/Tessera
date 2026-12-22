@@ -1,116 +1,94 @@
 package unifi
 
 import (
-	"embed"
-	"encoding/json"
-	"io/fs"
-	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/breed007/Tessera/internal/devicelist"
 )
 
-// The lookup tables below live in data/, and each is optional: a file removed
-// from that directory leaves its table empty, with no code change, and every
-// lookup in it then misses. data/README.md says what each one costs; NOTICE.md
-// says where each comes from.
+// Tessera bundles no Ubiquiti data (2.0 R1). Names and port counts for UniFi
+// gear and clients come from two places:
 //
-//go:embed data
-var dataFS embed.FS
+//   - The controller itself, always: a device's model_display, shortname and
+//     model code; its port_table, which lists every physical port; and a
+//     client's device_name, the controller's own fingerprint result.
+//   - Ubiquiti's public device list, only when the operator opts in
+//     (unifi.device_list; see internal/devicelist): product names by model
+//     code, shortname or sysid, and port counts by product.
+//
+// Measured on the QA controller (read-only, structure only, 2026-12-21):
+// stat/device carries model, shortname (a code, no spaces) and sysid on every
+// device and port_table on the port-bearing ones, where its length always
+// equals the highest port_idx; model_display was absent. stat/sta carries
+// device_name only beside a dev_id, never equal to the client's name or
+// hostname, and always a phrase: the fingerprint's product name. The numeric
+// dev_id alone names nothing without Ubiquiti's fingerprint database, which
+// Tessera does not ship and the device list does not contain.
 
-// loadTable reads one bundled JSON table from fsys. A missing file is an
-// empty table, by design (see dataFS); a malformed one is a build or release
-// problem, not a runtime one, and is also empty, so the poller still works.
-func loadTable[V any](fsys fs.FS, name string) map[string]V {
-	m := map[string]V{}
-	raw, err := fs.ReadFile(fsys, name)
-	if err != nil {
-		return m
+// deviceModel names a UniFi device: the controller's display name, then the
+// opted-in device list, then the controller's shortname, then its model code.
+// The last two are codes, not names, but they say what the gear is and keep
+// a gap visible.
+func deviceModel(d deviceDTO) string {
+	if disp := strings.TrimSpace(d.ModelDisplay); disp != "" {
+		return disp
 	}
-	_ = json.Unmarshal(raw, &m)
-	return m
+	if e, ok := devicelist.Active().Lookup(d.Model, d.Shortname, d.SysID.Val); ok {
+		return e.Name
+	}
+	if sn := strings.TrimSpace(d.Shortname); sn != "" {
+		return sn
+	}
+	return strings.TrimSpace(d.Model)
 }
 
-// UniFi fingerprints every client against its own device database and reports the
-// match as a numeric `dev_id` (with `dev_id_override` taking precedence when an
-// operator has corrected it). The id is meaningless without the lookup table, so
-// we bundle a snapshot of it — the same way internal/oui bundles the OUI table —
-// giving first-party device identification with ZERO external calls.
-//
-// fingerprint_devices.json is a flat {"<dev_id>": "<model name>"} map extracted
-// from UniFi's public fingerprint database (≈5,500 entries). Source:
-// https://github.com/CANTI-BOT/UniFi-Icon-Browser (chrome-extension/data).
-// Refresh it by replacing the file; nothing else changes.
-
-// fingerprintDevices maps a UniFi dev_id to its human-readable model name.
-var fingerprintDevices = loadTable[string](dataFS, "data/fingerprint_devices.json")
-
-// unifi_models.json maps a UniFi gear MODEL CODE (the `model` field on a
-// stat/device record, e.g. "U7PG2", "UDMPRO", "USL16P") to a recognizable model
-// name ("UAP AC Pro", "UDM Pro", "USW 16 PoE"). This is the controller's own
-// device list — without it, UniFi gear shows only a generic class derived from
-// the coarse `type` ("uap"/"usw"/…). Source: the UniFi device database
-// (github.com gist sgrodzicki/265273ff0ede952d6fcd1a1eedb6aa60, reduced to
-// code→name). Refresh by replacing the file.
-
-// unifiModels maps a UniFi gear model code to its product name.
-var unifiModels = loadTable[string](dataFS, "data/unifi_models.json")
-
-// unifi_ports.json maps a product NAME (the resolved model, e.g. "USW Flex 2.5G
-// 5") to its physical port count — so the port-map can draw empty ports too.
-// Source: public.json unifi.network.numberOfPorts.
-
-var unifiPorts = loadTable[int](dataFS, "data/unifi_ports.json")
-
-// PortCount returns the physical port count for a resolved UniFi model name.
-func PortCount(modelName string) (int, bool) {
-	n, ok := unifiPorts[strings.TrimSpace(modelName)]
-	return n, ok && n > 0
+// clientModel is the controller's fingerprint name for a client, when it
+// gives one.
+func clientModel(c clientDTO) (string, bool) {
+	name := strings.TrimSpace(c.DeviceName)
+	return name, name != ""
 }
 
-// resolveUniFiModel turns a stat/device model code into its product name. Codes
-// are upper-case in the controller and in the bundled table.
-func resolveUniFiModel(code string) (string, bool) {
-	code = strings.ToUpper(strings.TrimSpace(code))
-	if code == "" {
-		return "", false
+// Port counts the controller reported, by device MAC, from the latest poll.
+var (
+	portsMu         sync.RWMutex
+	controllerPorts = map[string]int{}
+)
+
+// recordPorts remembers a device's port count from its port_table.
+func recordPorts(mac string, n int) {
+	if n <= 0 {
+		return
 	}
-	if name, ok := unifiModels[code]; ok && name != "" {
-		return name, true
-	}
-	// Tolerate punctuation/case differences between the controller's code and the
-	// table keys (e.g. "USW-Pro-XG" vs "USWPROXG").
-	norm := func(s string) string {
-		var b strings.Builder
-		for _, r := range strings.ToUpper(s) {
-			if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-				b.WriteRune(r)
-			}
+	portsMu.Lock()
+	controllerPorts[strings.ToLower(strings.TrimSpace(mac))] = n
+	portsMu.Unlock()
+}
+
+// Where a port count came from, for the patch-panel view.
+const (
+	PortsFromController = "controller"
+	PortsFromDeviceList = "device_list"
+)
+
+// PortCount returns a switch's physical port count and where it came from:
+// what the controller reported for any of the device's MACs, else the
+// opted-in device list's count for its model name. ok is false when neither
+// knows; the patch panel then draws only the ports in use.
+func PortCount(macs []string, model string) (n int, from string, ok bool) {
+	portsMu.RLock()
+	for _, m := range macs {
+		if n := controllerPorts[strings.ToLower(strings.TrimSpace(m))]; n > 0 {
+			portsMu.RUnlock()
+			return n, PortsFromController, true
 		}
-		return b.String()
 	}
-	want := norm(code)
-	if name, ok := unifiModels[want]; ok && name != "" {
-		return name, true
+	portsMu.RUnlock()
+	if n, ok := devicelist.Active().Ports(model); ok {
+		return n, PortsFromDeviceList, true
 	}
-	return "", false
-}
-
-// resolveDeviceModel returns the model name for a UniFi dev_id, preferring an
-// operator override. A zero/unset id or an unknown id yields ("", false).
-func resolveDeviceModel(devID, override flexInt) (string, bool) {
-	id := ""
-	switch {
-	case override.Set && override.Val > 0:
-		id = strconv.Itoa(override.Val)
-	case devID.Set && devID.Val > 0:
-		id = strconv.Itoa(devID.Val)
-	default:
-		return "", false
-	}
-	name, ok := fingerprintDevices[id]
-	if !ok || strings.TrimSpace(name) == "" {
-		return "", false
-	}
-	return name, true
+	return 0, "", false
 }
 
 // osFromModel derives an OS from a resolved model name where the name makes it

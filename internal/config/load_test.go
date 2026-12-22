@@ -324,3 +324,20 @@ func TestShippedConfigsKeepTheDefaults(t *testing.T) {
 		}
 	}
 }
+
+// Downloading Ubiquiti's device list is opt-in: off unless a config or the
+// settings turn it on.
+func TestDeviceListDownloadIsOptIn(t *testing.T) {
+	if Default().UniFi.DeviceList {
+		t.Error("unifi.device_list defaults to on")
+	}
+	for _, name := range []string{"tessera.minimal.yaml", "tessera.example.yaml", "demo.yaml"} {
+		c, err := Load(filepath.Join("..", "..", "configs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.UniFi.DeviceList {
+			t.Errorf("%s turns the device list download on", name)
+		}
+	}
+}

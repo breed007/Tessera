@@ -389,7 +389,9 @@
         secretHTML("unifi_username", "User name", f.unifi_username_set, canStore, "A local account on the controller. A cloud account with two-step sign-in does not work.") +
         secretHTML("unifi_password", "Password", f.unifi_password_set, canStore) +
         secretHTML("unifi_api_key", "API key", f.unifi_api_key_set, canStore, "Instead of a user name and password, on controllers that offer one.") +
-        testRow("unifi-test", "Test connection")) +
+        testRow("unifi-test", "Test connection") +
+        check("unifi_device_list", "Download Ubiquiti's device list", e.unifi_device_list,
+          "Off by default. When on, Tessera downloads Ubiquiti's public device list from static.ui.com to this server, at most once a week, for UniFi product names and port counts. The list is Ubiquiti's, and using it is subject to Ubiquiti's terms. When off, names and port counts come from your controller alone, and any downloaded copy is removed. Takes effect after a restart.")) +
       group("proxmox", "Proxmox VE",
         check("proxmox_enabled", "Read Proxmox VE", e.proxmox_enabled, "Virtual machines and containers, with their addresses.") +
         Array.from({ length: PROXMOX_SLOTS }, (_, i) => proxmoxSlot(i, px[i], f, canStore)).join("") +

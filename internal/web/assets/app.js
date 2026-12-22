@@ -129,7 +129,7 @@ function renderUserbar() {
   $("nav-search").innerHTML = `${window.TesseraIcons.svg("search")}<span>Find a device, address, MAC or vendor</span><kbd>⌘K</kbd>`;
   $("nav-search").onclick = () => openPalette();
   $("userbar").innerHTML = `<b>${esc(me.username)}</b><span class="role">${esc(me.role)}</span><button type="button" class="signout" id="nav-logout">Sign out</button>`;
-  $("nav-logout").onclick = async () => { await post("/api/logout"); window.TesseraAppearance.forgetChoice(); location.reload(); };
+  $("nav-logout").onclick = async () => { await post("/api/logout"); window.TesseraAppearance.signOut(); location.reload(); };
   for (const b of document.querySelectorAll("#rail [data-drill]")) b.onclick = () => openDrill(b.dataset.drill);
 }
 

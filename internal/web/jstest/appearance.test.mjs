@@ -109,6 +109,19 @@ test("the previous user's choice is not written to the next user's account", () 
   assert.equal(local.dump()["tessera.appearance"], "system");
 });
 
+test("sign-out returns the sign-in page to the defaults", () => {
+  const local = storage({ "tessera.appearance": "dark", "tessera.textSize": "large", "tessera.density": "compact" });
+  const { A, root } = load(local, storage());
+  assert.equal(root.attrs["data-theme"], "dark");
+  A.signOut();
+  assert.equal(root.attrs["data-theme"], undefined, "System, not the last user's dark");
+  assert.equal(root.attrs["data-text-size"], undefined);
+  assert.equal(root.attrs["data-density"], undefined);
+  assert.deepEqual(local.dump(), {}, "nothing of the last user's choice left in this browser");
+  const next = load(local, storage());
+  assert.equal(next.root.attrs["data-theme"], undefined, "the reloaded sign-in page is in the defaults");
+});
+
 test("a sign-in page choice is carried once, then forgotten", () => {
   const local = storage(), session = storage();
   const { A } = load(local, session);

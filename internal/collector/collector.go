@@ -7,6 +7,7 @@ package collector
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,6 +88,28 @@ type Health struct {
 	st    Status
 	warn  *Warning
 	cycle CycleObserver
+
+	ws      WarningStore // nil: a warning's start is not kept across restarts
+	cleared bool         // the stored warning was cleared in this process
+}
+
+// WarningStore keeps when a collector's warning began, so a restart (or the
+// in-place restart after a settings change) does not move it. The settings
+// table implements it, one row per collector.
+type WarningStore interface {
+	SettingGet(ctx context.Context, key string) (value string, ok bool, err error)
+	SettingSet(ctx context.Context, key, value string, isSecret bool) error
+}
+
+// warningKey is the settings row holding a collector's warning: its id and
+// start, or empty when there is none.
+func warningKey(collector string) string { return "collector_warning:" + collector }
+
+// PersistWarnings keeps the warning's start in ws. Call before Run.
+func (h *Health) PersistWarnings(ws WarningStore) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ws = ws
 }
 
 // SetCycleObserver installs the receiver of Cycle reports. Call before Run.
@@ -140,22 +163,55 @@ func (h *Health) Success(detail string) {
 }
 
 // SetWarning records an ongoing problem. Since stays at the first time it
-// was set while the same problem continues.
-func (h *Health) SetWarning(id, detail string) {
+// was seen while the same problem continues, across restarts when a
+// WarningStore is set. The warning is recorded even when the store fails;
+// the error is returned for the log.
+func (h *Health) SetWarning(ctx context.Context, id, detail string) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	w := Warning{ID: id, Since: time.Now(), Detail: redact.Text(detail)}
-	if h.warn != nil && h.warn.ID == id {
-		w.Since = h.warn.Since
+	cur, ws := h.warn, h.ws
+	h.mu.Unlock()
+	w := Warning{ID: id, Since: time.Now().UTC(), Detail: redact.Text(detail)}
+	var err error
+	switch {
+	case cur != nil && cur.ID == id:
+		w.Since = cur.Since
+	case ws != nil:
+		var v string
+		var ok bool
+		if v, ok, err = ws.SettingGet(ctx, warningKey(h.name)); err == nil {
+			storedID, at, _ := strings.Cut(v, " ")
+			if t, perr := time.Parse(time.RFC3339Nano, at); ok && storedID == id && perr == nil {
+				w.Since = t
+			} else {
+				err = ws.SettingSet(ctx, warningKey(h.name), id+" "+w.Since.Format(time.RFC3339Nano), false)
+			}
+		}
 	}
+	h.mu.Lock()
 	h.warn = &w
+	h.cleared = false
+	h.mu.Unlock()
+	return err
 }
 
-// ClearWarning ends the ongoing problem, if there is one.
-func (h *Health) ClearWarning() {
+// ClearWarning ends the ongoing problem, if there is one, and the stored
+// start with it. The store is written once per process when nothing is
+// set, in case a warning was stored before a restart.
+func (h *Health) ClearWarning(ctx context.Context) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	had, ws, cleared := h.warn != nil, h.ws, h.cleared
 	h.warn = nil
+	h.mu.Unlock()
+	if ws == nil || (!had && cleared) {
+		return nil
+	}
+	if err := ws.SettingSet(ctx, warningKey(h.name), "", false); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.cleared = h.warn == nil
+	h.mu.Unlock()
+	return nil
 }
 
 // Failure records a failed cycle. The error is stored without the

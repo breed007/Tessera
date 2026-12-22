@@ -142,6 +142,9 @@ func TestHoneypotListUnread(t *testing.T) {
 	if r := HoneypotUnread("unifi", since, "", 0).Reason; !strings.Contains(r, "no honeypot exclusions from it to keep") {
 		t.Errorf("with nothing kept: %q", r)
 	}
+	if r := HoneypotUnread("unifi", since, "", -1).Reason; !strings.Contains(r, "Any honeypot exclusions Tessera last read from it stay in place") || strings.ContainsAny(r[strings.Index(r, "Z.")+2:], "0123456789") {
+		t.Errorf("with no count to state: %q", r)
+	}
 	if r := HoneypotUnread("unifi", since, "", 1).Reason; !strings.Contains(r, "keeping the 1 honeypot exclusion it") {
 		t.Errorf("with one kept: %q", r)
 	}

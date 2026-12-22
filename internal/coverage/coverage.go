@@ -209,14 +209,18 @@ func cannotSee(now time.Time, collectors []health.Collector, v Visibility) []Bli
 
 // HoneypotUnread is the entry for a controller whose honeypot list could not
 // be read since the given time. kept is how many controller exclusions are
-// still in effect; the API counts only those the caller may see.
+// still in effect. A negative kept states no count: a viewer may not see
+// every exclusion, so a count, and above all a zero, could be false for them.
 func HoneypotUnread(name string, since time.Time, detail string, kept int) Blind {
 	since = since.UTC()
 	r := fmt.Sprintf("The %s controller's honeypot list has not been readable since %s. ", label(name), since.Format(time.RFC3339))
-	if kept > 0 {
+	switch {
+	case kept < 0:
+		r += "Any honeypot exclusions Tessera last read from it stay in place, but a honeypot added on the controller since then is not excluded until the list can be read again."
+	case kept > 0:
 		r += "Tessera is keeping the " + plural(kept, "honeypot exclusion", "honeypot exclusions") +
 			" it last read, so those addresses are still not probed, but a honeypot added on the controller since then is not excluded until the list can be read again."
-	} else {
+	default:
 		r += "Tessera has no honeypot exclusions from it to keep, so a honeypot set up on the controller is not excluded from probing until the list can be read."
 	}
 	return Blind{ID: BlindHoneypotUnread, Subject: name, Reason: r, Detail: detail, Since: &since}

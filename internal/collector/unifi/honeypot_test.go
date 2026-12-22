@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/breed007/Tessera/internal/collector"
 	"github.com/breed007/Tessera/internal/deviceclass"
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // A synthetic rest/setting response in the older shape measured on the QA
@@ -386,18 +388,32 @@ func TestUnreadableHoneypotListIsShown(t *testing.T) {
 	mux.HandleFunc("/api/s/default/rest/networkconf", empty)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	p, err := NewPoller(Config{BaseURL: srv.URL, Auth: Auth{APIKey: "test"}}, time.Hour, nil)
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "warn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer db.Close()
+	if err := db.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	rs := &recordingSync{}
-	p.SetHoneypotSync(rs)
+	var p *Poller
+	start := func() {
+		t.Helper()
+		var err error
+		if p, err = NewPoller(Config{BaseURL: srv.URL, Auth: Auth{APIKey: "test"}}, time.Hour, nil); err != nil {
+			t.Fatal(err)
+		}
+		p.SetHoneypotSync(rs)
+		p.PersistWarnings(db)
+	}
 	poll := func() {
 		t.Helper()
 		if err := p.pollOnce(context.Background(), observation.NewSink("unifi", &countingAppender{sync: rs})); err != nil {
 			t.Fatal(err)
 		}
 	}
+	start()
 	poll()
 	st := p.Status()
 	if st.State != "ok" || st.Warning == nil || st.Warning.ID != collector.WarnHoneypotUnread || st.Warning.Detail == "" {
@@ -408,12 +424,23 @@ func TestUnreadableHoneypotListIsShown(t *testing.T) {
 	if w := p.Status().Warning; w == nil || !w.Since.Equal(since) {
 		t.Errorf("a second unreadable poll moved the start: %+v", w)
 	}
+	// A restart, as after a settings change: a new poller on the same
+	// database keeps the start.
+	time.Sleep(5 * time.Millisecond)
+	start()
+	poll()
+	if w := p.Status().Warning; w == nil || !w.Since.Equal(since) {
+		t.Errorf("a restart moved the start to %+v, want %v", w, since)
+	}
 	mu.Lock()
 	body = settingsDeviceGuardJSON
 	mu.Unlock()
 	poll()
 	if w := p.Status().Warning; w != nil {
 		t.Errorf("a readable list did not clear the warning: %+v", w)
+	}
+	if v, _, _ := db.SettingGet(context.Background(), "collector_warning:unifi"); v != "" {
+		t.Errorf("the stored start outlived the warning: %q", v)
 	}
 	if len(rs.calls) != 1 {
 		t.Errorf("sync calls = %d, want 1 (only the readable list)", len(rs.calls))

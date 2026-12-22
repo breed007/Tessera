@@ -373,6 +373,11 @@ func buildCollectors(cfg config.Config, st store.Store, excl *exclusion.Registry
 			return nil, nil, fmt.Errorf("app: build unifi poller: %w", err)
 		}
 		p.SetHoneypotSync(honeypotSync{excl: excl, st: controllerStore{ExclusionStore: st, auditor: audit}})
+		// The settings table keeps when the honeypot list became unreadable,
+		// so a restart does not move it.
+		if ws, ok := st.(collector.WarningStore); ok {
+			p.PersistWarnings(ws)
+		}
 		unifiPoller = p
 		gate = p.FirstPoll()
 	}

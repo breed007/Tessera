@@ -58,9 +58,11 @@ func TestViewerGetsNoRawCollectorError(t *testing.T) {
 	}
 }
 
-// An unreadable honeypot list reaches the coverage and status endpoints. A
-// viewer gets the plain sentence, counting only the exclusions a viewer may
-// see, and never the detail; an operator gets both.
+// An unreadable honeypot list reaches the coverage and status endpoints. An
+// operator gets the count of kept exclusions and the detail. A viewer gets
+// the plain sentence with no count and no detail: here the only controller
+// exclusion sits on a device hidden from them, and a count of zero would
+// tell them, falsely, that nothing is excluded.
 func TestHoneypotListUnreadByRole(t *testing.T) {
 	const raw = "zz-honeypot-detail: device_guard.decoys was a string"
 	since := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
@@ -81,7 +83,7 @@ func TestHoneypotListUnreadByRole(t *testing.T) {
 		o.Statuses = func() []collector.Status { return []collector.Status{unifi()} }
 	})
 	ctx := context.Background()
-	for _, ip := range []string{exIPa, exIPb} {
+	for _, ip := range []string{exIPa} {
 		if _, err := h.st.AddExclusion(ctx, entity.Exclusion{Target: ip, Kind: entity.TargetIP, Reach: entity.ReachNoProbe,
 			Origin: entity.OriginController, CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
@@ -93,12 +95,17 @@ func TestHoneypotListUnreadByRole(t *testing.T) {
 	}
 	sentence := "honeypot list has not been readable since " + since.Format(time.RFC3339)
 	_, op := h.do(h.operator, "GET", "/api/v1/coverage", nil)
-	if !strings.Contains(op, sentence) || !strings.Contains(op, "keeping the 2 honeypot exclusions") || !strings.Contains(op, "zz-honeypot-detail") {
+	if !strings.Contains(op, sentence) || !strings.Contains(op, "keeping the 1 honeypot exclusion it") || !strings.Contains(op, "zz-honeypot-detail") {
 		t.Errorf("operator coverage: %s", op)
 	}
 	_, vw := h.do(h.viewer, "GET", "/api/v1/coverage", nil)
-	if !strings.Contains(vw, sentence) || !strings.Contains(vw, "keeping the 1 honeypot exclusion it") {
-		t.Errorf("viewer coverage lacks the plain sentence with the visible count: %s", vw)
+	if !strings.Contains(vw, sentence) || !strings.Contains(vw, "Any honeypot exclusions Tessera last read from it stay in place") {
+		t.Errorf("viewer coverage lacks the plain sentence: %s", vw)
+	}
+	for _, wrong := range []string{"keeping the", "no honeypot exclusions"} {
+		if strings.Contains(vw, wrong) {
+			t.Errorf("viewer coverage states a count (%q): %s", wrong, vw)
+		}
 	}
 	for _, p := range []string{"/api/v1/coverage", "/api/v1/status"} {
 		if _, body := h.do(h.viewer, "GET", p, nil); strings.Contains(body, "zz-honeypot-detail") {

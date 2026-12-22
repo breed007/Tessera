@@ -143,6 +143,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if s.statuses != nil {
 		p.help("tessera_collector_up", "1 if the collector's last run succeeded, else 0.", "gauge")
 		p.help("tessera_collector_last_run_seconds", "Seconds since the collector last ran (0 if never).", "gauge")
+		p.help("tessera_collector_degraded", "1 while the collector runs but cannot do something it must, such as read the controller's honeypot list, else 0.", "gauge")
 		for _, st := range s.statuses() {
 			up := 0.0
 			if st.State == "ok" {
@@ -154,6 +155,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 				age = now.Sub(st.LastRun.UTC()).Seconds()
 			}
 			p.line("tessera_collector_last_run_seconds", map[string]string{"collector": st.Name}, age)
+			degraded := 0.0
+			if st.Warning != nil {
+				degraded = 1
+			}
+			p.line("tessera_collector_degraded", map[string]string{"collector": st.Name}, degraded)
 		}
 	}
 

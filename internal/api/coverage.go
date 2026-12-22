@@ -76,11 +76,14 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 	rep.CannotSee = append(slices.DeleteFunc(rep.CannotSee, func(b coverage.Blind) bool {
 		return b.ID == coverage.BlindExcluded
 	}), coverage.Excluded(now, rows)...)
-	// The honeypot entry's count of kept exclusions is recounted from the
-	// exclusions the caller may see, like the exclusion lines above.
-	for i, b := range rep.CannotSee {
-		if b.ID == coverage.BlindHoneypotUnread && b.Since != nil {
-			rep.CannotSee[i] = coverage.HoneypotUnread(b.Subject, *b.Since, b.Detail, coverage.ControllerExclusions(now, rows))
+	// The honeypot entry counts every controller exclusion. A viewer may not
+	// see them all, so for a viewer it states no count: a partial count, or
+	// a zero, would tell them something false.
+	if !canSeeHidden(r) {
+		for i, b := range rep.CannotSee {
+			if b.ID == coverage.BlindHoneypotUnread && b.Since != nil {
+				rep.CannotSee[i] = coverage.HoneypotUnread(b.Subject, *b.Since, b.Detail, -1)
+			}
 		}
 	}
 	hist, err := s.sourceHistory(ctx, now)

@@ -52,7 +52,8 @@ func TestMetricsExposition(t *testing.T) {
 		Settings: settings.New(st, cipher), EffectiveConfig: config.Default(), Store: st,
 		Version: "0.9.0", Build: "2026.01.01.12.00",
 		Statuses: func() []collector.Status {
-			return []collector.Status{{Name: "unifi", State: "ok", LastRun: t0}}
+			return []collector.Status{{Name: "unifi", State: "ok", LastRun: t0,
+				Warning: &collector.Warning{ID: collector.WarnHoneypotUnread, Since: t0}}, {Name: "fingerbank", State: "ok", LastRun: t0}}
 		},
 	})
 	ts := httptest.NewServer(srv.routes())
@@ -77,6 +78,8 @@ func TestMetricsExposition(t *testing.T) {
 		`tessera_subnet_addresses_total{cidr="10.0.0.0/24"} 254`,
 		`tessera_security_findings{severity="high"} 1`,
 		`tessera_collector_up{collector="unifi"} 1`,
+		`tessera_collector_degraded{collector="unifi"} 1`,
+		`tessera_collector_degraded{collector="fingerbank"} 0`,
 		"# TYPE tessera_devices_total gauge",
 	} {
 		if !strings.Contains(out, want) {

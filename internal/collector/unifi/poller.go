@@ -102,12 +102,12 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 	if hps, found, err := p.client.fetchHoneypots(ctx); err != nil {
 		firstErr = errOnce(firstErr, err)
 		p.log.Warn("unifi: could not read the honeypot configuration; keeping the last-known honeypot exclusions", "err", redact.Error(err))
-		p.SetWarning(collector.WarnHoneypotUnread, "The controller's settings could not be read: "+redact.Error(err).Error())
+		p.warn(ctx, p.SetWarning(ctx, collector.WarnHoneypotUnread, "The controller's settings could not be read: "+redact.Error(err).Error()))
 	} else if !found {
 		p.log.Warn("unifi: the controller declared no readable honeypot list (ips.honeypot or device_guard.decoys missing, null or malformed); keeping the last-known honeypot exclusions")
-		p.SetWarning(collector.WarnHoneypotUnread, noHoneypotList)
+		p.warn(ctx, p.SetWarning(ctx, collector.WarnHoneypotUnread, noHoneypotList))
 	} else {
-		p.ClearWarning()
+		p.warn(ctx, p.ClearWarning(ctx))
 		if p.honeypots != nil {
 			if err := p.honeypots.SyncHoneypots(ctx, hps); err != nil {
 				firstErr = errOnce(firstErr, err)
@@ -173,6 +173,14 @@ func (p *Poller) pollOnce(ctx context.Context, sink *observation.Sink) error {
 		p.Success(fmt.Sprintf("polled controller — %d observations", written))
 	}
 	return redact.Error(firstErr)
+}
+
+// warn logs a failure to keep the honeypot warning's start in the store.
+// The warning itself is shown either way.
+func (p *Poller) warn(ctx context.Context, err error) {
+	if err != nil && ctx.Err() == nil {
+		p.log.Warn("unifi: could not store when the honeypot list became unreadable", "err", err)
+	}
 }
 
 func errOnce(existing, err error) error {

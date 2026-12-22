@@ -155,6 +155,7 @@ button.ghost.danger:hover:not(:disabled) { border-color: var(--risk-text); backg
 .status-badge { font-size: var(--fs-small); font-weight: var(--w-strong); margin-left: 8px; padding: 1px 7px; border-radius: 3px; border: 1px solid var(--rule); vertical-align: middle; }
 .status-badge.ok { color: var(--ink); border-color: var(--ink-3); }
 .status-badge.err { color: var(--risk-text); border-color: var(--risk-text); }
+.status-badge.warn { color: var(--ink); border-color: var(--risk-text); }
 .status-badge.idle { color: var(--ink-2); }
 td button.rescan-subnet { padding: 3px 9px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bed); padding: 8px 16px; border-radius: 4px; font-weight: var(--w-strong); z-index: 9; }

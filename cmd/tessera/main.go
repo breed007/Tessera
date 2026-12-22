@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -177,11 +178,11 @@ func cmdRun(args []string) error {
 		return err
 	}
 
-	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	sigs := watchShutdownSignals(context.Background(), signal.Notify, signal.Stop)
+	defer sigs.handoff()
 	// A manual cancel layer for the API's "restart to apply settings": it
 	// stops the daemon cleanly, then restartInPlace starts it again.
-	ctx, cancel := context.WithCancel(sigCtx)
+	ctx, cancel := context.WithCancel(sigs.ctx)
 	defer cancel()
 	var restart atomic.Bool
 
@@ -200,7 +201,7 @@ func cmdRun(args []string) error {
 		// Release the database and the data directory lock before the new
 		// image takes them; Run has already closed the listener.
 		_ = a.Close()
-		if restartWins(stop, func() bool { return sigCtx.Err() != nil }) {
+		if !sigs.handoff() {
 			return restartInPlace(log)
 		}
 	}
@@ -208,15 +209,53 @@ func cmdRun(args []string) error {
 	return nil
 }
 
-// restartWins decides between a restart in place and a shutdown asked for at
-// the same moment, and shutdown wins. Signal handling is handed back to the
-// default (stopSignals) before the check, so a SIGINT or SIGTERM arriving
-// after it ends the process, here or in the image exec starts, instead of
-// being caught by a handler the exec discards. One that arrived before it has
-// already canceled the context the check reads.
-func restartWins(stopSignals func(), signaled func() bool) bool {
-	stopSignals()
-	return !signaled()
+// shutdownSignals turns SIGINT and SIGTERM into a canceled context, and at a
+// restart in place decides between the restart and a shutdown asked for at
+// the same moment: shutdown wins. signal.NotifyContext cannot decide that,
+// since its stop cancels the context too, and a signal it has received but
+// not yet acted on is lost.
+type shutdownSignals struct {
+	ctx      context.Context
+	ch       chan os.Signal
+	stop     func(chan<- os.Signal)
+	quit     chan struct{}
+	done     chan struct{}
+	got      atomic.Bool
+	once     sync.Once
+	signaled bool
+}
+
+// watchShutdownSignals starts watching; notify and stop are signal.Notify
+// and signal.Stop outside tests.
+func watchShutdownSignals(parent context.Context, notify func(chan<- os.Signal, ...os.Signal), stop func(chan<- os.Signal)) *shutdownSignals {
+	ctx, cancel := context.WithCancel(parent)
+	s := &shutdownSignals{ctx: ctx, ch: make(chan os.Signal, 1), stop: stop, quit: make(chan struct{}), done: make(chan struct{})}
+	notify(s.ch, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		defer close(s.done)
+		select {
+		case <-s.ch:
+			s.got.Store(true)
+			cancel()
+		case <-s.quit:
+		}
+	}()
+	return s
+}
+
+// handoff hands SIGINT and SIGTERM back to their default action and reports
+// whether one arrived before that. Once it returns, a signal ends the process,
+// here or in the image a restart in place execs, instead of being caught by a
+// handler the exec discards; one that arrived earlier was either acted on
+// (got) or is still buffered in ch. Later calls return the first answer.
+func (s *shutdownSignals) handoff() bool {
+	s.once.Do(func() {
+		s.stop(s.ch)
+		close(s.quit)
+		<-s.done
+		s.signaled = s.got.Load() || len(s.ch) > 0
+	})
+	return s.signaled
 }
 
 // restartInPlace replaces this process with a fresh run of the same binary,

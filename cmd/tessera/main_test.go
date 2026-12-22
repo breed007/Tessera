@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -74,22 +76,38 @@ func TestMigratePrintsNoFirstRunBanner(t *testing.T) {
 	}
 }
 
-// A restart in place hands signals back before it checks for one, so a
-// SIGTERM can never land between the check and the exec and be lost. The
-// check must see a signal caught before the handoff, and a signal after it
-// is the default action's to deliver.
+// A restart in place hands signals back before it decides, and a shutdown
+// signal that arrived first always wins: whether the watcher has acted on it
+// yet or it is still buffered. Through the 2.0 betas one arriving after the
+// check and before the exec was lost.
 func TestShutdownWinsTheRestartRace(t *testing.T) {
-	stopped := false
-	checkedAfterStop := false
-	restart := restartWins(
-		func() { stopped = true },
-		func() bool { checkedAfterStop = stopped; return false },
-	)
-	if !restart || !checkedAfterStop {
-		t.Errorf("restart=%v, checked after the handoff=%v; want both true", restart, checkedAfterStop)
+	noNotify := func(chan<- os.Signal, ...os.Signal) {}
+	stopped := 0
+	countStop := func(chan<- os.Signal) { stopped++ }
+
+	quiet := watchShutdownSignals(context.Background(), noNotify, countStop)
+	if quiet.handoff() {
+		t.Error("handoff reported a signal that never came")
 	}
-	if restartWins(func() {}, func() bool { return true }) {
-		t.Error("a restart went ahead after a shutdown signal")
+	if quiet.ctx.Err() != nil {
+		t.Error("handoff with no signal canceled the shutdown context")
+	}
+	if stopped != 1 {
+		t.Errorf("signal.Stop called %d times, want 1", stopped)
+	}
+	_ = quiet.handoff()
+	if stopped != 1 {
+		t.Error("a second handoff stopped the signals again")
+	}
+
+	// A signal sent just before the handoff, with no time for the watcher to
+	// run, must still win every time.
+	for i := 0; i < 2000; i++ {
+		s := watchShutdownSignals(context.Background(), noNotify, func(chan<- os.Signal) {})
+		s.ch <- syscall.SIGTERM
+		if !s.handoff() {
+			t.Fatalf("attempt %d: a SIGTERM before the handoff lost to the restart", i)
+		}
 	}
 }
 

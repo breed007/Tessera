@@ -61,7 +61,7 @@ func (c *Client) fetchHoneypots(ctx context.Context) (hps []Honeypot, found bool
 //
 // The list is held to a strict standard, because reading it wrong lifts an
 // exclusion: it is an answer only when it is a JSON array whose every element
-// is an object with an address. Missing, null, any other type, or a single
+// is an object with a readable address. Missing, null, any other type, or a single
 // bad element leaves the section unanswered (nil list), or marks it
 // Malformed, and the caller keeps the last-known exclusions. Only a
 // well-formed array, empty or not, may change them.
@@ -105,7 +105,9 @@ func decodeSettingSections(body []byte) ([]settingSectionDTO, error) {
 
 // strictList reads a honeypot list. It returns (nil, true) for a missing or
 // null list (no answer), (list, true) for a well-formed array, and
-// (nil, false) for anything else.
+// (nil, false) for anything else. It is strict only on the address: every
+// element must be an object whose ip_address is a single address. Other
+// fields are read when they can be and ignored when they cannot.
 func strictList(raw json.RawMessage) (*[]honeypotDTO, bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -128,11 +130,10 @@ func strictList(raw json.RawMessage) (*[]honeypotDTO, bool) {
 		if _, err := netip.ParseAddr(strings.TrimSpace(h.IPAddress)); err != nil {
 			return nil, false
 		}
-		for k, dst := range map[string]*string{"network_id": &h.NetworkID, "version": &h.Version} {
-			if v, ok := f[k]; ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) && json.Unmarshal(v, dst) != nil {
-				return nil, false
-			}
-		}
+		// The network id is informational. A firmware that changes its type,
+		// or any other field Tessera does not use, must not freeze the
+		// exclusions, so an unreadable one is simply left empty.
+		_ = json.Unmarshal(f["network_id"], &h.NetworkID)
 		list = append(list, h)
 	}
 	return &list, true

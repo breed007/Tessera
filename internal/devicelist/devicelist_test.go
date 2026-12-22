@@ -317,6 +317,11 @@ func TestPublicOnly(t *testing.T) {
 		"[64:ff9b::a00:1]:443": false,
 		"[2002:a00:1::1]:443":  false,
 		"[2001:db8::1]:443":    false,
+		"[fec0::1]:443":        false,
+		"[feff::1]:443":        false,
+		"[::1.2.3.4]:443":      false,
+		"[::203.0.113.9]:443":  false,
+		"[::]:443":             false,
 	} {
 		if err := publicOnly("tcp", addr, nil); (err == nil) != ok {
 			t.Errorf("%s: err=%v, want allowed=%v", addr, err, ok)

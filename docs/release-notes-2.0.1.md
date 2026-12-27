@@ -44,11 +44,14 @@ configuration, and installs over 2.0.0 in place.
   other local users when Tessera opens the database. Until now only the Debian
   package's install script did this, so Docker and manual installs kept them
   readable.
-- **Fewer false refusals on restore.** A backup whose schema had only been
-  reformatted, such as by a database browser that changes spacing or letter
-  case, was refused as a schema Tessera did not create. Such a backup is now
-  accepted. Every table, column, key and index, and all quoted text, is still
-  checked exactly.
+- **Fewer false refusals on restore.** Some backups whose schema had been
+  edited by hand without changing its meaning were refused as a schema
+  Tessera did not create. Restore now accepts spacing around parentheses and
+  commas, comments that contain quote characters, and keywords, type names
+  and collation names in lowercase. Some harmless edits are still refused: a
+  change of case or spacing inside a `DEFAULT` expression, a change in the
+  case of a column name, and quotes added around a bare name. Every table,
+  column, key and index, and all quoted text, is still checked exactly.
 
 ### API
 

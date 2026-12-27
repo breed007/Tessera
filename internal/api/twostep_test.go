@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/config"
 	"github.com/breed007/Tessera/internal/store/sqlite"
@@ -497,5 +499,53 @@ func TestUserNamesAreTrimmedAndUnique(t *testing.T) {
 	}
 	if got, _, _ := st.UserByID(ctx, id); got.Username != " legacy " || got.Role != account.RoleOperator {
 		t.Errorf("old spaced name after a role change: %+v, want \" legacy \" kept", got)
+	}
+}
+
+// Sign-in compares names the way a new name is checked (NFC, any case), with
+// a name typed exactly as stored winning, and refuses a name that matches
+// two older accounts only that way. A taken-name check also matches a name
+// stored with spaces before names were trimmed.
+func TestSignInMatchesNamesLikeCreate(t *testing.T) {
+	ts, st, accounts := u7Server(t)
+	ctx := context.Background()
+	login := func(name string) (int, string) {
+		t.Helper()
+		return u7Do(t, ts, "", "", "POST", "/api/login", map[string]string{"username": name, "password": "synthetic-pass-1"})
+	}
+	if err := accounts.CreateUser(ctx, "seed", "caf\u00e9", "synthetic-pass-1", account.RoleViewer); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"caf\u00e9", "CAF\u00c9", "cafe\u0301", "CAFE\u0301"} {
+		if code, body := login(n); code != 200 {
+			t.Errorf("sign in as %q → %d %s, want 200", n, code, body)
+		}
+	}
+	if code, _ := login("cafe"); code != 401 {
+		t.Errorf("sign in as cafe → %d, want 401", code)
+	}
+
+	// Two accounts from before 2.1 that differ only in normal form or in
+	// non-ASCII case: each signs in as typed, any other form is refused.
+	hash, _ := bcrypt.GenerateFromPassword([]byte("synthetic-pass-1"), bcrypt.MinCost)
+	for _, n := range []string{"r\u00e9mi", "R\u00c9MI"} {
+		if _, err := st.CreateUser(ctx, account.User{Username: n, Role: account.RoleViewer, PasswordHash: string(hash)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"r\u00e9mi", "R\u00c9MI"} {
+		if code, body := login(n); code != 200 {
+			t.Errorf("sign in exactly as %q → %d %s, want 200", n, code, body)
+		}
+	}
+	if code, body := login("re\u0301mi"); code != 401 || !strings.Contains(body, "more than one account") {
+		t.Errorf("ambiguous sign-in → %d %s, want 401 naming the problem", code, body)
+	}
+
+	if _, err := st.CreateUser(ctx, account.User{Username: " spaced ", Role: account.RoleViewer, PasswordHash: string(hash)}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := u7Do(t, ts, testToken, "", "POST", "/api/users", map[string]string{"username": "spaced", "password": "synthetic-pass-2", "role": "viewer"}); code != http.StatusConflict {
+		t.Errorf("new name matching an old spaced one → %d, want 409", code)
 	}
 }

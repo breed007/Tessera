@@ -167,7 +167,12 @@ func (m *Manager) needsSecondStep(ctx context.Context, u User) (Step, bool, erro
 // SignIn checks the password and either opens a session or starts the
 // second step. It never opens a session for an account that needs one.
 func (m *Manager) SignIn(ctx context.Context, username, password string) (SignInResult, error) {
-	u, ok, err := m.store.UserByName(ctx, username)
+	u, ok, err := m.userForSignIn(ctx, username)
+	if errors.Is(err, ErrAmbiguousName) {
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = m.store.Audit(ctx, "", "login.ambiguous_name", username)
+		return SignInResult{}, err
+	}
 	if err != nil {
 		return SignInResult{}, err
 	}

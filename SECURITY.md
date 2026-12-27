@@ -44,6 +44,7 @@ considers highest-risk:
 | Other binary parsers | The passive sensor's packet parsers and the mDNS/SSDP/NetBIOS decoders consume untrusted input by definition. |
 | The API and auth | Session cookies, bearer tokens, and the three-role RBAC model. |
 | Stored secrets | Controller credentials and API keys are encrypted at rest; the master key lives in the environment or a `0600` file. |
+| The data directory | `/var/lib/tessera` holds the database (password hashes, sessions, the inventory) and the master key. It is `0750` and owned by the service user; the database is created `0600`. A file in it that another local user can read is a bug worth reporting. |
 
 A panic reachable from network input is a valid report even if it is not
 otherwise exploitable — a collector that can be crashed by a crafted packet is a

@@ -70,7 +70,18 @@ Back up the database before upgrading (Settings → Backup and restore, or
   backup.
 - **API responses are not cached.** Every `/api/` response carries
   `Cache-Control: no-store`. Deleting an API token or user that does not exist
-  now returns 404.
+  now returns 404, and so does a path under `/api/` that does not exist, as a
+  JSON error like the rest of the API.
+- **The data directory is private to the service.** In 1.x, systemd reset
+  `/var/lib/tessera` to mode 0755 at every start and the database was created
+  0644, so any local user could read the inventory and the password hashes.
+  The unit now keeps the directory 0750 and starts Tessera with umask 0027,
+  and the upgrade removes other users' access from the files already there.
+  Tessera itself creates the database and backup copies readable only by its
+  own user, which also covers Docker and installs without the unit.
+- **Collector holds are logged when they change.** While a collector is down,
+  the service log records when devices start being held, when the number
+  changes and when the hold ends, instead of a line every 30 seconds.
 - **`/api/v1` is unchanged for integrations.** New endpoints and fields are
   additions.
 

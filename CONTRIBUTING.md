@@ -13,18 +13,19 @@ those two sections.
 
 ## Before you send anything
 
-Run the four commands. All four, every time:
+Run the five commands. All five, every time:
 
 ```sh
 go build ./...
 for f in internal/web/assets/*.js; do node --check "$f"; done
+node --test 'internal/web/jstest/*.test.mjs'
 go vet ./...
 go test ./...
 ```
 
 The UI has no build step, so that second command is the only thing between a
-typo in `app.js` and a blank page. CI runs the same four plus a `gofmt -l`
-check.
+typo in `app.js` and a blank page. The third runs the UI logic tests under
+Node. CI runs the same five plus a `gofmt -l` check and a `-tags pcap` build.
 
 If you change the interface, also run the accessibility audit against a
 synthetic sandbox; [`docs/accessibility-2.0.md`](docs/accessibility-2.0.md)
@@ -144,7 +145,7 @@ worth more than a description, because it becomes a permanent test running on
 machines that will never see your hardware.
 
 ```sh
-tessera fixture -subject 192.168.1.42 -note "Reolink RLC-810A, firmware 3.1.0"
+tessera fixture -subject 192.0.2.42 -note "Reolink RLC-810A, firmware 3.1.0"
 ```
 
 That writes a `.json` file, **redacted by default**: hostnames replaced,

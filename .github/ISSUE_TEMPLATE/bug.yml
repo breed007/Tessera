@@ -41,7 +41,7 @@ body:
     id: version
     attributes:
       label: Tessera version and build
-      placeholder: tessera 1.0.1 (build 2026.08.16.17.01)
+      placeholder: tessera 2.0.0 (build 2026.12.27.12.00)
     validations:
       required: true
 

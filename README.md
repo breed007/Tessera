@@ -2,60 +2,203 @@
 
 **Discovery-first IPAM for home labs and small networks.**
 
-A *tessera* is one of the small tiles a mosaic is built from. Tessera the daemon
-assembles a full picture of your **address space** — who holds which IP, on which
-subnet/VLAN, on what device — out of thousands of small observed pieces, and
-**discovers the records itself** instead of asking a human to type them in.
+A *tessera* is one of the small tiles a mosaic is built from. Tessera builds a
+picture of your address space (who holds which IP, on which subnet or VLAN, on
+what device) out of many small observations, and it discovers those records
+itself instead of asking you to type them in.
 
-Traditional IPAM is a database a human seeds and curates. Tessera is a
-**continuously reconciled view of what is actually on the wire**, assembled from
-passive and active signals, that a human then *annotates and corrects*.
+Traditional IPAM is a database a person seeds and maintains. Tessera keeps a
+continuously reconciled view of what is actually on the network, assembled from
+passive and active signals, which you then annotate and correct.
 
-- **Open source, self-hosted, single static binary** (pure-Go SQLite, no cgo).
-- **Read-only toward the network.** Tessera observes and probes; it never writes
-  to switches, controllers, DHCP, or any device.
-- **No phone-home, no telemetry.** Observation data never leaves the host except
-  for explicitly configured, opt-in external lookups (Fingerbank — off by default).
+- **Open source and self-hosted.** One static binary, pure-Go SQLite, no cgo.
+- **Read-only toward the network.** Tessera observes and probes. It never
+  writes to switches, controllers, DHCP servers or any other device.
+- **No phone-home, no telemetry.** Observation data stays on the host. The only
+  outside lookups are ones you turn on: Fingerbank and the Ubiquiti device list,
+  both off by default.
 
-## What it looks like
+## What it does
 
-The inventory after a sweep — what was found, what is new, and what still needs
-a human's eye. Nothing is typed in; every row was discovered.
+- **The network as a mosaic.** Each IPv4 network is drawn as one tile per
+  address, colored by device family and marked by state, next to a sortable
+  list of the same addresses. A rail on the left lists your networks and the
+  other views.
+- **Device pages that show their evidence.** Every name, class, model and
+  operating system on a device page says which source reported it and which
+  rule decided it, with the full observation history behind it. A value you set
+  by hand always wins, and the page keeps what Tessera would have shown instead.
+- **Changes.** What appeared, left, came back, changed or moved since you last
+  looked, along with new disagreements between sources, security findings and
+  collector trouble.
+- **Exclusions and honeypots.** Tell Tessera to leave an address, range, MAC or
+  host name alone, at one of three levels. Honeypots that a UniFi controller
+  declares are excluded from probing automatically, and addresses that look
+  like decoys are suggested for exclusion.
+- **Coverage and collector health.** Tessera reports what it cannot see from
+  where it runs, which identification rules have fired on your network, and
+  when a source suddenly reports far fewer devices than usual. A broken source
+  is not read as devices going offline.
+- **Accounts and roles.** Admin, operator and viewer roles, API tokens with an
+  optional expiry, and sign-out everywhere else. Viewers never see hidden
+  devices.
+- **Light, dark or system appearance**, plus text size and density, chosen per
+  user from the switch in the header.
+- **Exports and diffs.** JSON and CSV exports, NetBox and phpIPAM import files,
+  and `tessera diff` to see how a new build would classify an existing database
+  before you upgrade.
 
-![Tessera dashboard](docs/screenshots/dashboard.png)
+Sources it reads from: active probing (TCP connect, ICMP, mDNS, SSDP, SNMP and
+light service banners), a UniFi controller, Proxmox VE, DHCP leases, DNS,
+optional Fingerbank lookups, and an optional passive packet sensor.
 
-Switch topology, reconstructed from the controller's port↔MAC mapping, and the
-patch-panel view of the same data:
+To see the interface without pointing Tessera at anything you own, run the
+demo, which seeds an invented 25-device network (see
+[Building from source](#building-from-source)).
 
-![Network topology](docs/screenshots/topology.png)
-![Switch ports](docs/screenshots/ports.png)
+## Install
 
-And the part that makes the rest trustworthy — the raw observation log every
-conclusion is folded from, filterable by source, subject and attribute:
+Releases ship a pure-Go static binary for `linux/amd64` and `linux/arm64` as
+`.deb`, `.rpm` and `.apk` packages and as tarballs, with a `checksums.txt` for
+every file. Download them from the
+[releases page](https://github.com/breed007/Tessera/releases).
 
-![Observation log](docs/screenshots/observations.png)
+### Install script (Debian, Ubuntu and other systemd Linux)
 
-> These are captured from `tessera demo -full`, which seeds an invented network
-> — no address, hostname or device above belongs to anyone. Run it yourself to
-> get the same inventory in about a second, without pointing Tessera at anything
-> you own.
+```sh
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/breed007/Tessera/main/scripts/install.sh)"
+```
 
-## Architecture — the one rule
+The script finds the latest release, downloads the package for your
+architecture and checks it against the release's `checksums.txt` before
+installing anything; a mismatch stops it with nothing changed. It installs the
+`.deb` with apt where apt exists, the `.rpm` with rpm where rpm exists, and
+otherwise unpacks the tarball and installs the binary, the systemd unit and a
+minimal config from it.
 
-> Full detail in **[ARCHITECTURE.md](ARCHITECTURE.md)** — the data model, the
-> collectors, the confidence discipline, and why identification refuses to answer
-> more often than it guesses. It is also the referent for the `§` markers in the
-> source comments.
+### Packages
+
+```sh
+sudo apt install ./tessera_2.0.0_linux_amd64.deb     # Debian, Ubuntu, Proxmox LXC
+sudo rpm -Uvh tessera_2.0.0_linux_amd64.rpm          # Fedora, RHEL and similar
+```
+
+The packages install the binary, a systemd unit, `/etc/tessera/config.yaml`
+(kept across upgrades) and a dedicated `tessera` user, and start the service.
+The fully annotated reference config is installed at
+`/usr/share/doc/tessera/tessera.example.yaml`. The `.apk` carries the same
+files; Alpine does not use systemd, so you start the binary yourself.
+
+To check a download by hand, fetch `checksums.txt` from the same release and run
+`sha256sum --check --ignore-missing checksums.txt`.
+
+### Proxmox VE container
+
+`scripts/proxmox-ct.sh` runs on the Proxmox host. It creates a small
+unprivileged Debian container, installs a `.deb` you point it at (`DEB_URL` or
+`DEB_FILE`), starts Tessera and prints the setup token. The header of the script
+lists every setting it accepts.
+
+### Docker
+
+No image is published. Build and run one from a checkout:
+
+```sh
+docker compose up -d        # builds the image; see docker-compose.yml
+```
+
+The image is the pure-Go build on a distroless base, running as a non-root
+user, and binds all interfaces so the published port works without extra
+config. The setup token is in `docker compose logs` and in `setup-token` in the
+data volume. For ICMP liveness, uncomment `cap_add: NET_RAW` in
+`docker-compose.yml`. A container on Docker Desktop sees the network from inside
+a VM, so discovery works best with Docker on a Linux host.
+
+### First run
+
+Open `http://<host>:10404`. Tessera listens on all interfaces by default. The
+first-run wizard asks for a one-time setup token, so only someone with access to
+the host can claim a new install. Read it with
+`sudo cat /var/lib/tessera/setup-token` or find it in the service log
+(`journalctl -u tessera`). Then create the admin account and, if you like,
+choose which networks to scan and which sources to connect. Nothing is probed
+until you confirm the ranges.
+
+For scripted installs, `tessera setup -non-interactive -admin-user …
+-admin-password … -bind lan …` writes the config and environment file instead
+of using the web wizard. The master key that encrypts stored credentials is
+generated in the data directory (`secret.key`) when `TESSERA_SECRET_KEY` is not
+set.
+
+## Upgrading from 1.x
+
+Back up first: **Settings → Backup and restore**, or
+`sudo sqlite3 /var/lib/tessera/tessera.db ".backup /root/tessera-pre-2.0.db"`.
+Then install the 2.0 package over the old one, or run the install script again.
+The database is upgraded in place when the service starts.
+
+What changes for an existing install:
+
+- **Everyone signs in again once.** Sessions are now stored only as a hash of
+  their token, and the upgrade (migration 0032) drops the existing ones. API
+  tokens keep working.
+- **The data directory becomes private.** `/var/lib/tessera` is kept at mode
+  0750, Tessera runs with umask 0027, and the package removes other users'
+  access from the files already there.
+- **Ignored devices become `no-alert` exclusions**, so nothing you suppressed
+  comes back into review.
+- **Controller honeypots are excluded from probing** as soon as the UniFi
+  integration is on.
+- **Bundled Ubiquiti product data is gone.** UniFi names and port counts now
+  come from your controller, with an optional download described under
+  [UniFi names and port counts](#unifi-names-and-port-counts).
+- **`run` and `migrate` need `-config`** naming a file that exists. Packaged
+  installs already pass `/etc/tessera/config.yaml`. Through 1.1.x a missing
+  file silently meant the built-in defaults.
+- **`/api/v1` is unchanged for integrations.** New endpoints and fields are
+  additions.
+
+To check classification before you commit to the upgrade, run the new binary's
+`tessera diff` against a copy of the 1.x database (see
+[Building from source](#building-from-source)). Downgrading in place is not
+supported; see [Downgrading](#downgrading). The full list of changes is in the
+[2.0.0 release notes](docs/release-notes-2.0.md).
+
+## Configuration
+
+Most settings are edited at runtime in **Settings** and stored in the database.
+The config file covers what has to be known at startup, and is the place for
+scripted deployments.
+
+- `/etc/tessera/config.yaml` is the live config for packaged installs. It starts
+  as [`configs/tessera.minimal.yaml`](configs/tessera.minimal.yaml).
+- [`configs/tessera.example.yaml`](configs/tessera.example.yaml) documents
+  every key with its default.
+- Secrets come from the environment only, never the config file:
+  `TESSERA_UNIFI_PASSWORD`, `TESSERA_UNIFI_API_KEY`, `TESSERA_FINGERBANK_KEY`,
+  `TESSERA_SNMP_COMMUNITY`, `TESSERA_API_TOKEN` and `TESSERA_SECRET_KEY`.
+  Credentials entered in the UI are encrypted at rest with the master key.
+- The API is described by `GET /api/openapi.json` on a running instance. Pin
+  `/api/v1` for integrations, and authenticate with a token from
+  **Settings → API tokens** sent as `Authorization: Bearer <token>`.
+
+## Architecture: the one rule
+
+Full detail is in **[ARCHITECTURE.md](ARCHITECTURE.md)**: the data model, the
+collectors, the confidence discipline, and why identification declines to
+answer more often than it guesses. It is also the referent for the `§` markers
+in the source comments.
 
 There is **one append-only observation log**, and **every collector writes to it
 in the same shape**. The reconciliation engine reads the log and folds it into
-current entities. Nothing else talks to the entity tables directly.
+current entities. Nothing else writes to the entity tables.
 
 ```
  collectors (many)            one sink              derived state
-  passive sensor  ┐
-  active prober   ┤
-  UniFi poller    ┼──▶  observation log  ──▶  reconciliation  ──▶  entities
+  active prober   ┐
+  passive sensor  ┤
+  UniFi, Proxmox  ┤
+  DHCP, DNS       ┼──▶  observation log  ──▶  reconciliation  ──▶  entities
   Fingerbank      ┤      (append-only)          engine            (hosts, addrs,
   manual          ┘                                                 subnets, …)
                                                                         │
@@ -63,26 +206,23 @@ current entities. Nothing else talks to the entity tables directly.
                                                               query API / UI / export
 ```
 
-The entity layer is **fully rebuildable by replaying the log from empty** — this
-is an enforced invariant, not an aspiration.
+The entity layer can be rebuilt by replaying the log from empty, and the test
+suite enforces that.
 
-## Build & run
+## Building from source
 
-Requires Go 1.26+.
+Requires Go 1.26 or later.
 
-The default build is **pure Go** (no cgo) and produces a single static binary,
-but it cannot capture packets. To enable the **passive sensor**, build with the
-`pcap` tag, which links libpcap (and so needs libpcap headers + a C toolchain):
-
-```sh
-go build -tags pcap -o tessera ./cmd/tessera   # passive sensor enabled (needs libpcap)
-```
-
-The pure-Go build still runs everything else (UniFi poller, reconciliation,
-API/export); the sensor simply logs that capture is unavailable.
+The default build is pure Go (no cgo) and produces a single static binary, but
+it cannot capture packets. Everything else works: the prober, the controller
+and Proxmox pollers, reconciliation, the UI and the API. To enable the passive
+sensor, build with the `pcap` tag, which links libpcap and so needs the libpcap
+headers and a C toolchain (see
+[Enabling the passive sensor](#enabling-the-passive-sensor)).
 
 ```sh
-go build -o tessera ./cmd/tessera   # pure Go, no capture
+go build -o tessera ./cmd/tessera              # pure Go, no capture
+go build -tags pcap -o tessera ./cmd/tessera   # passive sensor (needs libpcap)
 
 # See the whole pipeline without touching a network: seed synthetic
 # observations through the real write path, reconcile, print entities.
@@ -99,7 +239,7 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 ./tessera run -config configs/demo.yaml
 
 # Capture a redacted regression fixture for a device that is identified wrong.
-./tessera fixture -subject 192.168.1.42 -note "what the device really is"
+./tessera fixture -subject 192.0.2.42 -note "what the device really is"
 
 # Apply schema migrations and exit.
 ./tessera migrate -config configs/tessera.example.yaml
@@ -121,30 +261,17 @@ go build -o tessera ./cmd/tessera   # pure Go, no capture
 ./tessera run -config configs/tessera.example.yaml
 ```
 
-`run` and `migrate` need `-config`, naming a file that exists; packaged
-installs use `/etc/tessera/config.yaml`, which the systemd unit and the
-container image pass. Without one they stop with an error that names the
-path they looked for. Through 1.1.x a missing file meant the built-in
-defaults: the database in `/var/lib/tessera` and the server on every
-interface, which a mistyped path never intended.
+`run` and `migrate` need `-config`, naming a file that exists. Without one they
+stop with an error that names the path they looked for.
 
-With the daemon running, the inventory UI + read API are at **http://<host>:10404**
-(it binds all interfaces by default; set `api.listen_addr: 127.0.0.1:10404` for
-localhost-only). The UI opens on the network floor: each IPv4 network as a
-mosaic of its address space, one tile per address, colored by device family and
-marked by state, with a sortable list of the same addresses. It also shows the
-full inventory, per-host detail with full observation-history provenance, conflicts, new/unexpected
-devices, and lets you annotate hosts (name, device class, "expected", notes) — those
-annotations are authoritative and survive future discovery.
-
-Secrets are supplied via the environment only, never the config file:
-`TESSERA_UNIFI_PASSWORD`, `TESSERA_UNIFI_API_KEY`, `TESSERA_FINGERBANK_KEY`,
-`TESSERA_SNMP_COMMUNITY`, `TESSERA_API_TOKEN`.
+The [Makefile](Makefile) wraps the common tasks: `make build`, `make build-pcap`,
+`make test`, and `make snapshot` for a local GoReleaser build of every package
+into `dist/`.
 
 ## System requirements
 
-Tessera is light — it's idle between cycles (UniFi poll 5m, probe sweep 15m,
-reconcile 30s), and the reconciler *streams* the log rather than loading it, so
+Tessera is light. It is idle between cycles (UniFi poll 5m, probe sweep 15m,
+reconcile 30s), and the reconciler streams the log rather than loading it, so
 memory tracks the number of devices, not the log size.
 
 | | Minimum | Recommended | Passive sensor on a busy SPAN |
@@ -153,59 +280,17 @@ memory tracks the number of devices, not the log size.
 | **RAM** | 256 MB | 512 MB – 1 GB | 1 GB+ |
 | **Disk** | 2 GB | 8 GB | 8 GB+ |
 
-Idle RAM is typically ~50–150 MB. **Disk is driven by the append-only observation
-log** — pollers re-emit the same facts each cycle, so the log would grow ~0.1–0.5
-GB/month for a typical UniFi + active-probe `/24`. To bound it, Tessera runs
-**log compaction** every `reconcile.compact_interval` (default 6h), collapsing
-repeated identical observations to their first + latest occurrence (which keeps
-first-seen/last-seen and the reconciled result exact). For a Proxmox CT, **1 vCPU
-/ 1 GB RAM / 8 GB disk** is a comfortable starting point. `tessera setup` warns
-if free disk or memory is below the recommended floor.
+Idle RAM is typically 50–150 MB. Disk use is driven by the append-only
+observation log. Pollers re-emit the same facts each cycle, so the log would
+grow about 0.1–0.5 GB a month for a typical UniFi and active-probe `/24`. To
+bound it, Tessera compacts the log every `reconcile.compact_interval` (default
+6h), collapsing repeated identical observations to their first and latest
+occurrence, which keeps first-seen, last-seen and the reconciled result exact.
+For a Proxmox container, **1 vCPU, 1 GB RAM and 8 GB of disk** is a comfortable
+start. `tessera setup` warns if free disk or memory is below the recommended
+floor.
 
-## Deploy
-
-Releases ship a pure-Go static binary for `linux/amd64` and `linux/arm64`, plus
-`.deb` / `.rpm` / `.apk` packages and tarballs (built with GoReleaser).
-
-### Debian / Ubuntu (and Proxmox LXC)
-
-```sh
-# native package — installs the binary, a systemd unit, /etc/tessera/config.yaml
-# (a conffile, preserved across upgrades), and a dedicated `tessera` user, and
-# starts the service:
-sudo apt install ./tessera_<version>_linux_amd64.deb     # or: dpkg -i
-```
-
-Then **finish setup in your browser** — open `http://<host>:10404` (it listens on
-all interfaces by default). The first-run wizard asks for a one-time setup token,
-so only someone with access to the host can claim a new install. Read it with
-`sudo cat /var/lib/tessera/setup-token` or find it in the service log
-(`journalctl -u tessera`). Then create your admin account and, if you like,
-choose which networks to scan and which sources to connect. Nothing is probed
-until you confirm the ranges.
-
-(For localhost-only, set `api.listen_addr: 127.0.0.1:10404`. To let the first
-visitor create the admin without a token, as 1.x did, set
-`api.require_setup_token: false`.)
-
-For scripted/community-scripts installs, `tessera setup -non-interactive -admin-user …
--admin-password … -bind lan …` writes the config + env non-interactively instead of
-using the web wizard. The settings-secret master key auto-generates in the data dir
-(`secret.key`) when `TESSERA_SECRET_KEY` isn't set.
-
-This is the path that maps cleanly onto the
-[community-scripts.org](https://community-scripts.org/) (ProxmoxVE Helper-Scripts)
-framework — a CT install is essentially "fetch the `.deb`, `dpkg -i`".
-
-### Docker
-
-```sh
-docker compose up -d        # see docker-compose.yml
-```
-
-The image binds all interfaces, so the UI is reachable through the published port
-with no extra config. Browse to it and create your admin account on first run;
-the setup token is in `docker compose logs` and in `setup-token` in the data volume.
+## Running Tessera
 
 ### Users, settings, and exposing the UI
 
@@ -252,9 +337,9 @@ reach:
 
 - **no-probe:** the active prober never sends the device a packet, including on
   an on-demand rescan. Passive and controller data still arrive.
-- **no-alert:** the device is listed, but never alerts or enters review. The 1.x
-  *Ignore* action creates one of these, and upgrading from 1.x turns every
-  ignored device into one.
+- **no-alert:** the device is listed, but never alerts or enters review. The
+  *Ignore* action on a device creates one of these, and upgrading from 1.x
+  turns every device ignored there into one.
 - **hidden:** both of the above, and the device is left out of lists and
   exports unless an operator or admin asks for it with `include_hidden=true`
   (`tessera export -include-hidden` on the command line). Hidden is access
@@ -285,18 +370,6 @@ The honeypot itself appears as a device of class `decoy`. If the controller is
 unreachable when Tessera starts, the first sweep waits up to 90 seconds and then
 runs with the honeypot exclusions it already had.
 
-**UniFi names and port counts.** Tessera ships no Ubiquiti data. It names
-UniFi gear and counts switch ports from what your controller reports: a
-device's display name, short name or model code, its port table, and a
-client's fingerprint name. For product names the controller does not give, you
-can turn on **Download Ubiquiti's device list** under Settings → Sources (or
-`unifi.device_list: true`). It is off by default. When on, Tessera downloads
-Ubiquiti's public device list from static.ui.com to its data directory, at most
-once a week, keeps the last good copy, and uses it for names and port counts;
-using the list is subject to Ubiquiti's terms. Turning it off removes the copy.
-Without a port count from either, the patch-panel view shows only the ports in
-use and says so.
-
 Tessera also looks for decoys no controller reports: a device with at least
 three open ports where both SSH and a web port accept a connection and then send
 nothing at all. This needs service banners on (`discovery.active_banners`), and
@@ -321,11 +394,29 @@ device that takes over the address is shown normally.
 Until the controller's honeypot list has been read after a start, the SNMP
 **Test** button in Settings refuses to send anything.
 
-**Downgrading.** Version 1.1.2 knows only the *Ignored* flag. Going back to it
+### Downgrading
+
+Version 1.1.2 knows only the *Ignored* flag. Going back to it
 keeps the devices that were ignored before the upgrade, but every exclusion
 made since is lost: `no-probe` and `hidden` devices are probed and listed again,
 and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
 pointing 1.1.2 at a 2.0 database.
+
+### UniFi names and port counts
+
+Tessera ships no Ubiquiti data. Through 1.x it bundled UniFi lookup tables;
+2.0 removed them. It names
+UniFi gear and counts switch ports from what your controller reports: a
+device's display name, short name or model code, its port table, and a
+client's fingerprint name. For product names the controller does not give, you
+can turn on **Download Ubiquiti's device list** under Settings → Sources (or
+`unifi.device_list: true`). It is off by default, and only an admin can turn
+it on. When on, Tessera downloads
+Ubiquiti's public device list from static.ui.com to its data directory, at most
+once a week, keeps the last good copy, and uses it for names and port counts;
+using the list is subject to Ubiquiti's terms. Turning it off removes the copy.
+Without a port count from either, the patch-panel view shows only the ports in
+use and says so.
 
 ### Devices with no MAC
 
@@ -438,31 +529,33 @@ default UniFi + active-prober setup needs none of that.
 ## Layout
 
 ```
-cmd/tessera/          entrypoint + subcommands (run | setup | migrate | demo | fixture | export | diff | version)
-internal/config/       config loader (YAML file + env secrets, validation)
+cmd/tessera/           entrypoint and subcommands (run | setup | migrate | demo | fixture | export | diff | version)
+internal/config/       config loader (YAML file, environment secrets, validation)
 internal/observation/  the append-only log: types, enums, write sink, buffered writer
 internal/entity/       reconciled entity types (§3.2)
-internal/reconcile/    log → entity fold — the §3.3 reconciliation engine
-internal/store/        storage seam (interfaces) + sqlite implementation + migrations
-internal/netid/        MAC/IP normalization, randomized-MAC detection (§6)
-internal/collector/    passive/ (M3), unifi/ (M3.5), active/ (M4), fingerbank/ (M5)
-internal/oui/          bundled offline IEEE OUI → vendor table (M5)
-internal/secret/       AES-GCM encryption for settings secrets at rest (M10)
-internal/account/      multi-user accounts, roles, sessions (M10)
-internal/settings/     DB-backed runtime settings overlay (M10)
-internal/icons/        device → icon auto-mapping (M12)
-internal/api/          read API (provenance) + annotation write path + auth (M6/M8)
-internal/web/          embedded web UI (M6); 2.0 tokens, Atkinson Hyperlegible Next (vendored, OFL)
-internal/export/       JSON/CSV + NetBox/phpIPAM export generators (M7)
-internal/exclusion/    exclusions: target parsing, the prober's guard, applying reach to hosts (2.0 E2)
-internal/decoy/        the suspected-decoy heuristic and its suggestions (2.0 E3)
-internal/health/       collector collapse warning and the offline hold (2.0 E6)
-internal/coverage/     GET /api/v1/coverage: rule coverage and what the install cannot see (2.0 E6)
-deploy/                systemd unit + nfpm maintainer scripts (M8)
-.goreleaser.yaml       multi-arch release: binaries + .deb/.rpm/.apk (M8)
-Dockerfile, Makefile   container build + dev/release tasks (M8)
-internal/app/          daemon wiring & lifecycle
-configs/               example configuration
+internal/reconcile/    log to entity fold, the §3.3 reconciliation engine
+internal/store/        storage interfaces, the SQLite implementation and migrations
+internal/netid/        MAC and IP normalization, randomized-MAC detection (§6)
+internal/collector/    active/, passive/, unifi/, proxmox/, dhcp/, dns/, fingerbank/
+internal/devicelist/   the opt-in Ubiquiti device-list download
+internal/naming/       vendor, model and OS display names
+internal/oui/          offline OUI to vendor table
+internal/exclusion/    exclusions: target parsing, the prober's guard, reach applied to hosts
+internal/decoy/        the suspected-decoy heuristic and its suggestions
+internal/health/       collector collapse warning and the offline hold
+internal/coverage/     GET /api/v1/coverage: rule coverage and what the install cannot see
+internal/account/      accounts, roles, sessions
+internal/secret/       AES-GCM encryption for stored credentials
+internal/settings/     database-backed runtime settings
+internal/api/          HTTP API, auth, and the embedded OpenAPI description
+internal/web/          embedded web UI (no build step)
+internal/export/       JSON/CSV and NetBox/phpIPAM export generators
+internal/app/          daemon wiring and lifecycle
+configs/               minimal, annotated example and demo configs
+deploy/                systemd unit and package maintainer scripts
+scripts/               install.sh and the Proxmox container script
+docs/                  release notes, the 2.0 plan, spec and design, contributor guides
+.goreleaser.yaml       multi-arch release: binaries, .deb/.rpm/.apk, checksums
 ```
 
 ## Contributing
@@ -486,9 +579,6 @@ Security issues: please report privately — see [SECURITY.md](SECURITY.md).
 
 MIT. See [LICENSE](LICENSE).
 
-Tessera embeds several third-party data files (device-model and fingerprint
-tables) and links a handful of Go modules. Those are cataloged in
-[NOTICE.md](NOTICE.md) — **including four entries whose redistribution terms are
-not yet confirmed**, which are marked there rather than glossed over. Resolve
-those before repackaging or vendoring the data files; they are separable from
-the identification engine.
+Tessera embeds one third-party data file (Apple model names, MIT), a typeface
+(SIL Open Font License) and a handful of Go modules. They are cataloged, with
+their sources and licenses, in [NOTICE.md](NOTICE.md).

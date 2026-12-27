@@ -52,19 +52,28 @@ func cmdResetTwoStep(args []string) error {
 		return fmt.Errorf("user reset-2fa: unsupported storage driver %q", cfg.Storage.Driver)
 	}
 	dsn := cfg.Storage.DSN
-	owner, haveOwner := fileOwner(dsn)
+	dbPath, ok := sqlite.FilePath(dsn)
+	if !ok {
+		return fmt.Errorf("user reset-2fa: storage.dsn must name a database file, not %q", dsn)
+	}
+	owner, haveOwner := fileOwner(dbPath)
 	if !haveOwner {
-		return fmt.Errorf("user reset-2fa: no database at %s; check storage.dsn in the config", dsn)
+		return fmt.Errorf("user reset-2fa: no database at %s; check storage.dsn in the config", dbPath)
 	}
-	st, err := sqlite.Open(dsn)
-	if err != nil {
-		return err
-	}
-	u, err := account.NewManager(st).ResetTwoStepByName(context.Background(), "cli", *name)
-	_ = st.Close()
-	// Run as root, SQLite may have created its -wal and -shm files owned by
-	// root, which the service could not then open. Give them back.
-	restoreOwner(dsn, owner)
+	u, err := func() (account.User, error) {
+		// Run as root, SQLite may create the -wal, -shm or -journal file
+		// owned by root, which the service could not then open; with the
+		// service stopped none of them exists beforehand. Every way out,
+		// an error included, hands the files back after the database is
+		// closed (the deferred calls run in reverse order).
+		defer restoreOwner(dbPath, owner)
+		st, err := sqlite.Open(dsn)
+		if err != nil {
+			return account.User{}, err
+		}
+		defer st.Close()
+		return account.NewManager(st).ResetTwoStepByName(context.Background(), "cli", *name)
+	}()
 	if errors.Is(err, account.ErrUserNotFound) {
 		return fmt.Errorf("user reset-2fa: there is no account called %q", *name)
 	}
@@ -92,11 +101,22 @@ func fileOwner(path string) (uidGid, bool) {
 	return uidGid{-1, -1}, true
 }
 
-func restoreOwner(dsn string, o uidGid) {
+// lchown is os.Lchown; a test records the calls instead.
+var lchown = os.Lchown
+
+// dbSidecars are the files SQLite keeps beside a database.
+var dbSidecars = []string{"", "-wal", "-shm", "-journal"}
+
+// restoreOwner gives the database and its SQLite files back to o, the
+// database's owner before the command ran. Lchown, not Chown: a sidecar
+// that is a symbolic link is not followed, so root never hands the link's
+// target to the database's owner. A file that is not there is skipped.
+// Best effort; as anyone but root it changes nothing.
+func restoreOwner(dbPath string, o uidGid) {
 	if o.uid < 0 {
 		return
 	}
-	for _, p := range []string{dsn, dsn + "-wal", dsn + "-shm"} {
-		_ = os.Lchown(p, o.uid, o.gid) // best effort; a no-op unless root
+	for _, suffix := range dbSidecars {
+		_ = lchown(dbPath+suffix, o.uid, o.gid)
 	}
 }

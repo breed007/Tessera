@@ -130,26 +130,19 @@ denial of the inventory.
 
 These are known and not treated as vulnerabilities for now.
 
-- **Look-alike user names.** A new user name is trimmed, refused if it holds
-  a control or invisible character, and compared in Unicode NFC without
-  regard to case. NFC does not fold full-width letters, ligatures, letters
-  from different scripts that look alike (Cyrillic "о" and Latin "o"), the
-  Hangul filler U+3164, or a no-break space inside a name, so names that
-  differ only in those can coexist. Only an administrator can add or rename
-  users.
-- **Event text recorded before a device was hidden.** Events are left out
-  for hidden devices by the device they are about. The message text of an
-  event recorded while an address belonged to a hidden device can name that
-  address, and it is shown once the event's device is no longer hidden. The
-  same goes for a visible device that takes over a hidden device's address:
-  its own events, such as "New device: name (address)", name the address.
-- **Sign-in says when a name is ambiguous.** If two accounts created by an
-  older version have names that differ only in letter case or Unicode form,
-  signing in with a third spelling of that name is refused with a message
-  saying it matches more than one account. The message is given before the
-  password is checked, so anyone who can reach the sign-in page can learn
-  that such a pair exists. Accounts created by 2.1.0 or later can't form such
-  a pair; renaming one of the two older accounts removes it.
+- **Look-alike user names in one script.** User names are compared in
+  NFKC with case folding, so full-width letters, ligatures, a no-break space
+  and invisible fillers fold to the plain name. A new name is refused if it
+  holds an invisible character or a space other than an ordinary space, or
+  if it mixes scripts, such as Latin with Cyrillic. Two names that are each
+  written in one script and only look alike, such as Latin "ada" and
+  Cyrillic "ада", can still coexist. Only an administrator can add or rename
+  users. Names saved by an earlier version are not checked again.
+- **A hidden device's name in event text.** For a viewer, event text has
+  hidden addresses, hardware addresses and host names replaced with
+  "[hidden]". An operator's label with spaces in it, such as "Bench unit",
+  is not matched in the text. Webhook messages go to the administrator's own
+  endpoint and are sent as recorded.
 
 ## Out of scope
 

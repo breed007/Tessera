@@ -28,10 +28,10 @@ import (
 )
 
 // version (marketing) and buildNumber (YYYY.MM.DD.HH.mm build stamp) are set at
-// build time via -ldflags. version is PINNED (2.1.0) and bumped by hand at real
+// build time via -ldflags. version is PINNED (2.1.1) and bumped by hand at real
 // releases — NOT per commit; buildNumber increments every build.
 var (
-	version     = "2.1.0"
+	version     = "2.1.1"
 	buildNumber = "dev"
 )
 

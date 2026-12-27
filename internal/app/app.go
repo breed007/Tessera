@@ -46,7 +46,7 @@ import (
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
 // ldflag-injected values, then surfaced to the UI footer via the API.
 var (
-	Version = "2.0.1"
+	Version = "2.1.0"
 	Build   = "dev"
 )
 

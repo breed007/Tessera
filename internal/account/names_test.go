@@ -24,12 +24,16 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameChars", n, err)
 		}
 	}
+	if _, err := account.CleanUsername("za\u0301\u0300\u0302\u0303\u0308lgo"); !errors.Is(err, account.ErrUsernameMarks) {
+		t.Errorf("five marks on one letter (four after NFC) = %v, want ErrUsernameMarks", err)
+	}
 	for _, n := range []string{"\u0430dmin", "p\u0430ypal", "ad\u03bfa"} { // Cyrillic a, Greek omicron
 		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameScripts) {
 			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameScripts", n, err)
 		}
 	}
-	for _, n := range []string{"ada lovelace", "jos\u00e9", "\u0430\u0434\u0430", "\u7530\u4e2d\u305f\u308d\u3046", "kim \ud55c\uad6d", "ops-2", "\uff41\uff44\uff41"} {
+	for _, n := range []string{"ada lovelace", "jos\u00e9", "\u0430\u0434\u0430", "\u7530\u4e2d\u305f\u308d\u3046", "kim \ud55c\uad6d", "ops-2", "\uff41\uff44\uff41",
+		"\u2764\ufe0f ada", "ada \u2600\ufe0e", "vi\u1ec7t", "a\u0301\u0300\u0302"} { // emoji with VS16/VS15, Vietnamese, three marks
 		if _, err := account.CleanUsername(n); err != nil {
 			t.Errorf("CleanUsername(%q) = %v, want it kept", n, err)
 		}

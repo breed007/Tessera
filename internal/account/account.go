@@ -136,6 +136,7 @@ var (
 	ErrUserNotFound       = errors.New("user not found")
 	ErrEmptyUsername      = errors.New("username cannot be empty")
 	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters, or spaces other than an ordinary space")
+	ErrUsernameMarks      = errors.New("user names cannot stack more than three accents or other combining marks on one letter")
 	ErrUsernameScripts    = errors.New("user names cannot mix letters from different scripts, such as Latin and Cyrillic")
 	// ErrAmbiguousName is a sign-in whose password is right for more than
 	// one account its name matches (signInCandidates). It counts as a failed
@@ -320,25 +321,46 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 // Unicode NFC. A name is refused when it is empty after trimming; when it
 // holds a control, format or other default-ignorable character (a zero-width
 // space, a direction mark, the Hangul filler U+3164) or a space other than
-// U+0020 (a no-break space); or when it mixes scripts (Latin with Cyrillic,
-// say). Those make names that look the same as another and are not.
+// U+0020 (a no-break space); when it mixes scripts (Latin with Cyrillic,
+// say); or when one letter carries more than maxMarks combining marks. Those make names that look the same as another and are not.
 // Existing names are not checked again: they sign in as they are.
 func CleanUsername(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", ErrEmptyUsername
 	}
+	var prev rune
 	for _, r := range name {
-		if unicode.In(r, unicode.Cc, unicode.Cf) || ignorable(r) ||
+		// A variation selector after a symbol picks emoji or text
+		// presentation ("❤️"); anywhere else it draws nothing.
+		presentation := (r == '\ufe0e' || r == '\ufe0f') && unicode.Is(unicode.So, prev)
+		if unicode.In(r, unicode.Cc, unicode.Cf) || ignorable(r) && !presentation ||
 			r != ' ' && (unicode.IsSpace(r) || unicode.In(r, unicode.Zs)) || r == '\u2800' {
 			return "", ErrUsernameChars
 		}
+		prev = r
 	}
 	if mixedScripts(name) {
 		return "", ErrUsernameScripts
 	}
-	return norm.NFC.String(name), nil
+	name = norm.NFC.String(name)
+	marks := 0
+	for _, r := range name {
+		if !unicode.In(r, unicode.Mn, unicode.Me) {
+			marks = 0
+			continue
+		}
+		if marks++; marks > maxMarks {
+			return "", ErrUsernameMarks
+		}
+	}
+	return name, nil
 }
+
+// maxMarks is how many combining marks one letter may carry in a new name
+// (after NFC, which folds the common accents into the letter). Vietnamese
+// needs two; a stack of a dozen draws over the names around it.
+const maxMarks = 3
 
 // ignorable reports a default-ignorable code point that is not a format
 // character (Cf is checked on its own): the Hangul fillers, the combining

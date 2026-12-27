@@ -94,8 +94,10 @@ func dispatch(args []string) error {
 		return cmdSetup(args)
 	case "diff":
 		return cmdDiff(args)
+	case "user":
+		return cmdUser(args)
 	default:
-		return fmt.Errorf("unknown command %q (run|setup|migrate|demo|fixture|export|diff|version)", cmd)
+		return fmt.Errorf("unknown command %q (run|setup|migrate|user|demo|fixture|export|diff|version)", cmd)
 	}
 }
 

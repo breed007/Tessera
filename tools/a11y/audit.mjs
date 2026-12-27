@@ -377,7 +377,9 @@ async function measureTiles(theme) {
     const probe = document.createElement("div");
     probe.id = "a11y-tile-probe"; probe.className = "mosaic"; probe.style.cssText = "--cols:9;margin:8px";
     probe.innerHTML = ${JSON.stringify(FAMILY_NAMES)}.map((f) => '<span class="tile f-' + f + ' stale"></span>').join("") +
-      '<span class="tile f-unknown excluded"></span><span class="tile f-unknown stale excluded"></span>';
+      '<span class="tile f-unknown excluded"></span><span class="tile f-unknown stale excluded"></span>' +
+      ${JSON.stringify(FAMILY_NAMES)}.map((f) => '<span class="tile f-' + f + ' reserved"></span>').join("") +
+      '<span class="tile f-unknown reserved excluded"></span>';
     (document.querySelector("#floor-legend") || document.querySelector("main")).after(probe);
     for (const el of probe.children) take(el, "probe");
     return out;
@@ -421,14 +423,15 @@ async function measureTiles(theme) {
     if (/\bdecoy\b/.test(cls)) marks.push(["decoy ring", mark(t.w * 0.25, t.h * 0.25, t.w * 0.75, t.h * 0.75)]);
     if (free && !/netedge|excluded/.test(cls)) marks.push(["free pin-prick", mark(t.w * 0.4, t.h * 0.4, t.w * 0.6, t.h * 0.6)]);
     // Stone carries a dot: centered, or in the upper-left glaze when the cut
-    // runs through the center. Measured on the dot alone against the glaze.
-    if (fam === "unknown" && !/reserved|decoy/.test(cls)) {
+    // runs through the center. Measured on the dot alone against the glaze,
+    // or against the mortar on a reserved tile, which has no glaze.
+    if (fam === "unknown" && !/decoy/.test(cls)) {
       const c = /\bexcluded\b/.test(cls) ? 0.27 : 0.5;
-      let lo = A.luminance(g), hi = lo;
+      let lo = A.luminance(/\breserved\b/.test(cls) ? mortar : g), hi = lo;
       for (let x = c - 0.05; x <= c + 0.05; x += 0.02) for (let y = c - 0.05; y <= c + 0.05; y += 0.02) { const l = A.luminance(P(t.w * x, t.h * y)); if (l < lo) lo = l; if (l > hi) hi = l; }
       const r = (hi + 0.05) / (lo + 0.05);
       marks.push(["stone dot", r]);
-      const state = /\bstale\b/.test(cls) ? "faded" : "active";
+      const state = /\breserved\b/.test(cls) ? "reserved" : /\bstale\b/.test(cls) ? "faded" : "active";
       dot[state] = (dot[state] ?? true) && r + 0.005 >= 3;
     }
     for (const [what, r] of marks) if (r + 0.005 < 3) fail("contrast-tile", S, `${t.where} .${cls.replace(/\s+/g, ".")}`, `${what} ${r.toFixed(2)}:1; needs 3:1`, cfgId);
@@ -460,7 +463,7 @@ function colorVision({ glaze, faded, dot }, theme, report) {
     const n = FAMILY_NAMES.filter((f) => set[f]).length;
     if (n !== FAMILY_NAMES.length) fail(S, S, theme, `only ${n} of ${FAMILY_NAMES.length} ${what} were measured`, theme);
   }
-  for (const state of ["active", "faded"]) if (!dot[state]) fail(S, S, "unknown", `${theme}: the stone dot was not measured at 3:1 on a ${state} tile`, theme);
+  for (const state of ["active", "faded", "reserved"]) if (!dot[state]) fail(S, S, "unknown", `${theme}: the stone dot was not measured at 3:1 on a ${state} tile`, theme);
   const short = new Map();
   for (const [state, set] of [["active", glaze], ["faded", faded]]) {
     const fams = FAMILY_NAMES.filter((f) => set[f]);

@@ -92,8 +92,8 @@ How it is built:
   turning it off (refused for administrators) needs a current code or a
   recovery code; the password alone is not enough, so a stolen password and
   an open session cannot remove the second step. New recovery codes need a
-  current code. Turning it on or off, and a reset, sign the account out of its
-  other sessions.
+  current code from the app, not a recovery code. Turning it on or off, and a
+  reset, sign the account out of its other sessions.
 - **Role changes.** Promoting an account to administrator signs it out
   everywhere, and it sets up two-step sign-in at its next sign-in if it has
   not already. An administrator demoted to operator or viewer keeps two-step

@@ -19,7 +19,8 @@ install it.
   Your account**. API tokens are not affected.
 - **Recovery codes.** Ten single-use codes are shown once when you set it up.
   Each one signs you in once if you lose your phone, and the sign-in tells you
-  how many are left. Make a new set under **Settings → Your account**.
+  how many are left. Make a new set under **Settings → Your account**, with a
+  code from the app.
 - **Changes ask for the second factor.** Once two-step sign-in is on, moving
   it to a new app or turning it off asks for a code from the app or a
   recovery code. Lost your phone? Sign in with a recovery code, then set up
@@ -33,6 +34,22 @@ install it.
   `tessera user reset-2fa`.
 - **First-run setup** now goes from creating the administrator straight to
   setting up the authenticator app, and then to choosing networks.
+
+## Fixes
+
+- **Hidden devices: the known gap from 2.0.1 is closed.** A brand-new
+  device at a hidden address, or inside a hidden range, no longer shows a
+  viewer its hardware address and host name in the observations for up to
+  one reconcile. The same goes the other way: a hidden hardware address no
+  longer shows the address it has just been seen at.
+- **User names that are taken.** Adding a user, or renaming one, to a name
+  another account has now says "that user name is taken" instead of showing
+  a database error. Names are compared without regard to case, as before.
+- **Spaces around user names.** Spaces before and after a new user name, or a
+  new name given in a rename, are removed, and a name that is only spaces is
+  refused. Names saved with spaces by an earlier version are left as they
+  are, so those accounts sign in exactly as before; a role change or password
+  reset does not touch them, and renaming the account removes the spaces.
 
 ## Upgrade notes
 
@@ -65,8 +82,9 @@ install it.
   sign-in lockout as wrong passwords, as well as a per-account one.
 - **New API routes** for the second step and for Your account are listed in
   `/api/openapi.json` under "sign-in" and "account". `/api/v1/me` gains a
-  `two_step` object and `/api/v1/users` a `two_step_state` field. Nothing
-  existing changed.
+  `two_step` object and `/api/v1/users` a `two_step_state` field.
+  `POST /api/v1/users` and `PUT /api/v1/users/{id}` answer 409 instead of
+  400 for a user name that is taken.
 - **New dependency:** `rsc.io/qr` (BSD 3-Clause) draws the QR code. It is
   listed in `NOTICE.md`.
 

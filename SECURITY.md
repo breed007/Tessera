@@ -126,6 +126,22 @@ A panic reachable from network input is a valid report even if it is not
 otherwise exploitable — a collector that can be crashed by a crafted packet is a
 denial of the inventory.
 
+## Known limits
+
+These are known and not treated as vulnerabilities for now.
+
+- **Look-alike user names.** A new user name is trimmed, refused if it holds
+  a control or invisible character, and compared in Unicode NFC without
+  regard to case. NFC does not fold full-width letters, ligatures, letters
+  from different scripts that look alike (Cyrillic "о" and Latin "o"), the
+  Hangul filler U+3164, or a no-break space inside a name, so names that
+  differ only in those can coexist. Only an administrator can add or rename
+  users.
+- **Event text recorded before a device was hidden.** Events are left out
+  for hidden devices by the device they are about. The message text of an
+  event recorded while an address belonged to a hidden device can name that
+  address, and it is shown once the event's device is no longer hidden.
+
 ## Out of scope
 
 - Findings that require an attacker who already has admin access to the host.

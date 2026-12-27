@@ -46,9 +46,12 @@ install it.
   entries), not mDNS answers a sleep proxy gives for other hosts. A gateway
   that answers for a honeypot the controller declared is not hidden with the
   honeypot.
-- **One side effect.** A visible device that takes over an address a hidden
-  device had lately is hidden from viewers for up to 10 minutes, then shown
-  again.
+- **A visible device on a hidden device's old address stays visible.** Its
+  hardware address and host name are shown as usual. The address itself is
+  left out of what viewers see while it still belongs to the hidden device:
+  for 10 minutes after the hidden device was last seen there, and, as in
+  2.0, for as long as it is the last address a hidden hardware address was
+  seen at, which ends when that device turns up at another address.
 - **Faster viewer reads with many hidden devices.** With 2,000 hidden
   devices, a viewer's request for the events list went from 0.31 s to
   0.04 s in our tests.
@@ -63,7 +66,14 @@ install it.
   name as "José" typed with the accented letter. Names saved with spaces by
   an earlier version are left as they are, so those accounts sign in exactly
   as before; a role change or password reset does not touch them, and
-  renaming the account removes the spaces.
+  renaming the account removes the spaces. A new name that matches one of
+  those once trimmed counts as taken.
+- **Signing in matches names the same way.** A user name typed in another
+  case or Unicode form now signs in ("CAFÉ" finds "café"), as it is already
+  counted as taken when adding a user. A name typed exactly as stored always
+  finds that account. If two accounts made by an earlier version match a
+  typed name only this way, the sign-in is refused with a message saying so;
+  type the name exactly, or rename one of them.
 
 ## Upgrade notes
 

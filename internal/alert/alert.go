@@ -374,8 +374,20 @@ func (e *Engine) Process(ctx context.Context) error {
 		}
 	}
 
-	if held > 0 {
-		e.log.Info("offline held: the collectors that saw these devices are collapsed, unreachable or just recovered", "hosts", held)
+	// Log the hold when it starts, when its size changes and when it ends,
+	// not on every run: a hold can last hours, and a line every 30 s for
+	// the whole of it buries the rest of the journal.
+	wasHeld := 0
+	for _, hs := range prev.Hosts {
+		if hs.Held {
+			wasHeld++
+		}
+	}
+	switch {
+	case held > 0 && held != wasHeld:
+		e.log.Info("offline held: the collectors that saw these devices are collapsed, unreachable or just recovered", "hosts", held, "was", wasHeld)
+	case held == 0 && wasHeld > 0 && !firstRun:
+		e.log.Info("offline hold ended", "hosts", wasHeld, "still_offline", len(released))
 	}
 	if !firstRun && len(events) > 0 {
 		// Deterministic order so a burst reads sensibly.

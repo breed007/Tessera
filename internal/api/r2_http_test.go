@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +44,42 @@ func TestAPIResponsesAreNotCached(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 401 || resp.Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("unauthenticated → %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+}
+
+// An unknown API path answers with a JSON 404 that is not cached, like the
+// rest of the API, not with the static UI's plain-text 404.
+func TestUnknownAPIPathIsAJSONNotFound(t *testing.T) {
+	ts, _, _ := u7Server(t)
+	for _, path := range []string{"/api/no-such-route", "/api/v1/no-such-route", "/api/hosts/1/no-such-child"} {
+		for _, method := range []string{"GET", "POST"} {
+			req, _ := http.NewRequest(method, ts.URL+path, nil)
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body map[string]string
+			decErr := json.NewDecoder(resp.Body).Decode(&body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Errorf("%s %s → %d, want 404", method, path, resp.StatusCode)
+			}
+			if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("%s %s Cache-Control = %q, want no-store", method, path, got)
+			}
+			if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") || decErr != nil || body["error"] == "" {
+				t.Errorf("%s %s → Content-Type %q, body %v (%v), want a JSON error", method, path, ct, body, decErr)
+			}
+		}
+	}
+	// The static UI still answers outside /api/.
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET / → %d, want 200", resp.StatusCode)
 	}
 }

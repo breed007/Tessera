@@ -827,6 +827,29 @@ func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]stri
 	return sources, attrs, nil
 }
 
+// RecentAddresses returns the distinct addresses observed since since: each
+// address subject, and each address an ip_binding row binds a MAC to. The
+// read API matches them against hidden ranges, for devices the entity layer
+// has not been rebuilt with yet. It reads by the observed_at index.
+func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT CASE WHEN attribute = ? THEN value ELSE subject END
+		FROM observations WHERE observed_at >= ? AND (subject_type IN ('ipv4', 'ipv6') OR attribute = ?)`,
+		string(observation.AttrIPBinding), ft(since), string(observation.AttrIPBinding))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: recent addresses: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ForSubjects(ctx context.Context, subjects []string) ([]observation.Observation, error) {
 	if len(subjects) == 0 {
 		return nil, nil

@@ -450,7 +450,49 @@ func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
 	if !canSeeHidden(r) {
 		return s.viewerHidden(r.Context(), snap)
 	}
-	return s.exclusions.HiddenSubjects(snap), nil
+	return s.hiddenOf(r.Context(), snap)
+}
+
+// recentAddresses is the store's list of addresses observed lately
+// (sqlite.Store.RecentAddresses).
+type recentAddresses interface {
+	RecentAddresses(ctx context.Context, since time.Time) ([]string, error)
+}
+
+// hiddenWindow is how far back an address seen only in the log is matched
+// against hidden ranges. The entity layer is rebuilt every 30 seconds; an
+// address older than this is in it already, so the snapshot covers it.
+const hiddenWindow = 10 * time.Minute
+
+// hiddenOf is exclusion.HiddenSubjects, plus the addresses observed lately
+// inside a hidden range that the entity layer does not have yet. Without
+// them, a new device in a hidden range would reach a viewer through the
+// observation log until the next reconcile.
+func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
+	hidden := s.exclusions.HiddenSubjects(snap)
+	prefixes := s.exclusions.HiddenPrefixes()
+	ra, ok := s.store.(recentAddresses)
+	if len(prefixes) == 0 || !ok {
+		return hidden, nil
+	}
+	addrs, err := ra.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			continue
+		}
+		ip = ip.Unmap().WithZone("")
+		for _, p := range prefixes {
+			if p.Contains(ip) {
+				hidden[a], hidden["ip:"+a] = true, true
+				break
+			}
+		}
+	}
+	return hidden, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

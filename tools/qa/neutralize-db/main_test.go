@@ -66,6 +66,13 @@ func seedEverythingOn(t *testing.T) string {
 	if err := st.CreateSession(ctx, "example-session", 1, "admin", account.RoleAdmin, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	id, err := st.CreateUser(ctx, account.User{Username: "ada", Role: account.RoleAdmin, PasswordHash: "x", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableTOTP(ctx, id, "sealed-example", 1, []string{"example-hash"}); err != nil {
+		t.Fatal(err)
+	}
 	return path
 }
 
@@ -98,6 +105,12 @@ func TestNeutralizeEverythingOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	if u, _, _ := st.UserByName(ctx, "ada"); u.TwoStep {
+		t.Error("an authenticator key survived neutralizing")
+	}
+	if n, _ := st.RecoveryCodesLeft(ctx, 1); n != 0 {
+		t.Errorf("%d recovery codes survived neutralizing", n)
+	}
 	base := config.Default()
 	base.UniFi.Enabled, base.ActiveProbe.Enabled, base.Sensor.Enabled = true, true, true
 	base.DHCP.Enabled, base.DNS.Enabled, base.Fingerbank.Enabled, base.Alerts.Enabled = true, true, true, true

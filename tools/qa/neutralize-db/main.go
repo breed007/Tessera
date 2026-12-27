@@ -188,11 +188,23 @@ func neutralize(ctx context.Context, db *sql.DB, port int, out io.Writer) error 
 			return err
 		}
 	}
+	// Authenticator keys are stored secrets too (2.1.0). Sealed with the
+	// live host's key they cannot be read on a sandbox anyway, so clearing
+	// them lets the copy's accounts sign in and set up a sandbox app.
+	var twoStep int64
+	if hasTable(ctx, db, "recovery_codes") {
+		if twoStep, err = deleteCount(ctx, tx, `UPDATE users SET totp_secret = '' WHERE totp_secret != ''`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes`); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "neutralized: settings rewritten (%d unknown or non-canonical keys dropped), %d stored secrets, %d API tokens and %d sessions deleted; listening on 127.0.0.1:%d\n",
-		dropped, secrets, tokens, sessions, port)
+	fmt.Fprintf(out, "neutralized: settings rewritten (%d unknown or non-canonical keys dropped), %d stored secrets, %d API tokens and %d sessions deleted, two-step sign-in cleared for %d accounts; listening on 127.0.0.1:%d\n",
+		dropped, secrets, tokens, sessions, twoStep, port)
 	return nil
 }
 

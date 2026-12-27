@@ -261,3 +261,22 @@ func TestFirstRunSetupGoesToEnrollment(t *testing.T) {
 		t.Errorf("welcome step after enrolling → %d", got)
 	}
 }
+
+// The second-step routes refuse a request from another origin, like every
+// other write.
+func TestSecondStepRefusesCrossOrigin(t *testing.T) {
+	ts := authServer(t)
+	for _, path := range []string{"/api/login/code", "/api/login/enroll", "/api/login/enroll/confirm", "/api/me/two-step/setup", "/api/users/1/two-step/reset"} {
+		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(`{"code":"123456"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://attacker.example.com")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("cross-origin POST %s → %d, want 403", path, resp.StatusCode)
+		}
+	}
+}

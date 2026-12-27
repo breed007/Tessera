@@ -141,6 +141,8 @@ func (r *Registry) rebuild(ctx context.Context, resolve bool, arp map[string]str
 		switch e.Kind {
 		case entity.TargetIP:
 			if a, err := netip.ParseAddr(e.Target); err == nil {
+				// A zone is dropped: 2.0.0 stored controller targets with one.
+				a = a.WithZone("")
 				ru.prefix = netip.PrefixFrom(a, a.BitLen())
 			}
 		case entity.TargetCIDR:

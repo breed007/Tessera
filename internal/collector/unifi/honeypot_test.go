@@ -446,3 +446,18 @@ func TestUnreadableHoneypotListIsShown(t *testing.T) {
 		t.Errorf("sync calls = %d, want 1 (only the readable list)", len(rs.calls))
 	}
 }
+
+// A zoned decoy address is read without its zone, and the same address with
+// and without one is listed once.
+func TestParseHoneypotsDropsTheZone(t *testing.T) {
+	body := `{"meta":{"rc":"ok"},"data":[{"key":"device_guard","enabled":true,
+	  "decoys":[{"ip_address":"fe80::5%eth0","network_id":"net-iot"},{"ip_address":"fe80::5","network_id":"net-iot"}]}]}`
+	sections, err := decodeSettingSections([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hps, found := parseHoneypots(sections)
+	if !found || len(hps) != 1 || hps[0].Addr != netip.MustParseAddr("fe80::5") {
+		t.Fatalf("got %+v (found %v), want one fe80::5 without a zone", hps, found)
+	}
+}

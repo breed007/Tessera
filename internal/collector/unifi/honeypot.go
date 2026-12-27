@@ -191,7 +191,9 @@ func parseHoneypots(sections []settingSectionDTO) ([]Honeypot, bool) {
 			if err != nil {
 				continue
 			}
-			a = a.Unmap()
+			// A zone (fe80::1%eth0) names an interface on the controller,
+			// not part of the address Tessera sees on the wire.
+			a = a.Unmap().WithZone("")
 			if i, ok := at[a]; ok {
 				// Declared by both shapes: shown if either says it is on.
 				out[i].Enabled = out[i].Enabled || enabled

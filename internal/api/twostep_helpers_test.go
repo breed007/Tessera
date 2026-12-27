@@ -42,12 +42,17 @@ func nextCode(t *testing.T, sec string) string {
 	return c
 }
 
-// prepTwoStep gives a manager the test cipher and clock.
+// prepTwoStep gives a manager the test cipher and clock, once: setting them
+// again while a server reads them would be a data race.
 func prepTwoStep(m *account.Manager) *account.Manager {
-	m.SetCipher(tsCipher)
-	m.SetClock(testNow)
+	if _, done := prepped.LoadOrStore(m, true); !done {
+		m.SetCipher(tsCipher)
+		m.SetClock(testNow)
+	}
 	return m
 }
+
+var prepped sync.Map
 
 func secretKey(owner any, name string) string {
 	b, _ := json.Marshal([]any{owner, name})

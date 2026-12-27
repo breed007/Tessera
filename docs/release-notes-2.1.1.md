@@ -17,14 +17,18 @@ configuration, and installs over 2.1.0 in place.
   with a host name that a hidden host-name exclusion names (for example
   `cam.example.com`) is hidden from viewers before the next reconcile, and so
   are the addresses it holds. Case and a trailing dot don't matter; a bare
-  first label such as `cam` doesn't match. After the reconcile, the
-  addresses the name resolves to decide, as before.
+  first label such as `cam` doesn't match. A device that announces the name
+  does not take an address the inventory says a visible device holds, so it
+  can't hide that device. After the reconcile, the addresses the name
+  resolves to decide, as before.
 - **Event text no longer names hidden addresses for viewers.** A visible
   device's event could include a hidden address, such as "Offline: name
   (address)" or "New device: name (address)". For viewers, the events list,
   the changes view and its pages now show "[hidden]" in place of hidden
-  addresses, hardware addresses and the hidden devices' host names.
-  Operators and administrators see the text as recorded. Webhook messages
+  addresses and hardware addresses, however they are written (with a port,
+  as `::ffff:` IPv4, or a MAC with dashes or dots). Words are left alone,
+  so a hidden device's host name never changes the text of other devices'
+  events. Operators and administrators see the text as recorded. Webhook messages
   are not changed: they go to the endpoint an administrator set up.
 - **Viewer reads with many hidden devices.** With about 8,000 hidden devices
   or more, a viewer's reads of the observations, events and exclusions could
@@ -42,9 +46,10 @@ configuration, and installs over 2.1.0 in place.
 - **New names that only look like another are refused.** A new name, or a
   new name given in a rename, is refused if it contains an invisible
   character (such as U+3164) or a space other than an ordinary space, or if
-  it mixes scripts, such as Latin letters with Cyrillic ones. Names that
-  combine Latin with Chinese, Japanese or Korean script, as is common, are
-  accepted. Existing names are not checked again. Look-alike names that are
+  it mixes scripts, such as Latin letters with Cyrillic ones, or if one
+  letter carries more than three accents or other combining marks. Names
+  that combine Latin with Chinese, Japanese or Korean script, as is common,
+  are accepted, and so are emoji such as "❤️". Existing names are not checked again. Look-alike names that are
   each written in one script can still coexist; see Known limits in
   SECURITY.md.
 - **Sign-in no longer reveals a shared name before the password.** If a name
@@ -59,12 +64,15 @@ configuration, and installs over 2.1.0 in place.
 
 ### Command line
 
-- **`tessera user reset-2fa` hands every database file back.** Run as root
-  with the service stopped, an error after the database was opened could
-  leave `tessera.db-wal` and `tessera.db-shm` owned by root, which the
-  service then couldn't open. Ownership is now restored on every way out,
-  after the database is closed, including a `-journal` file. A database path
-  followed by options (`tessera.db?_pragma=...`) is also accepted; before,
+- **`tessera user reset-2fa` runs as the database's owner.** Run as root,
+  the command now switches to the user that owns the database (`tessera` on
+  a packaged install) before opening it. Before, root opened SQLite's files
+  in a directory the service account can write to, and could leave
+  `tessera.db-wal` and `tessera.db-shm` owned by root, which the service
+  then couldn't open. On systems other than Linux, where the switch isn't
+  offered, ownership is handed back on every way out, including a
+  `-journal` file. A database path followed by options
+  (`tessera.db?_pragma=...`) and a `file:` URI are also accepted; before,
   the command said there was no database.
 
 ## Checking reset-2fa on a host

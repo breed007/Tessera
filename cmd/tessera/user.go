@@ -5,7 +5,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 	"syscall"
 
 	"github.com/breed007/Tessera/internal/account"
@@ -52,7 +54,7 @@ func cmdResetTwoStep(args []string) error {
 		return fmt.Errorf("user reset-2fa: unsupported storage driver %q", cfg.Storage.Driver)
 	}
 	dsn := cfg.Storage.DSN
-	dbPath, ok := sqlite.FilePath(dsn)
+	dbPath, ok := dbFileOf(dsn)
 	if !ok {
 		return fmt.Errorf("user reset-2fa: storage.dsn must name a database file, not %q", dsn)
 	}
@@ -60,13 +62,29 @@ func cmdResetTwoStep(args []string) error {
 	if !haveOwner {
 		return fmt.Errorf("user reset-2fa: no database at %s; check storage.dsn in the config", dbPath)
 	}
+	// Run as root, the command becomes the database's owner before it opens
+	// anything. The directory is the service account's to write in, so a
+	// -wal or -journal planted there as a symbolic link would otherwise be
+	// followed by root. Where that is not offered (off Linux), the files
+	// are handed back afterward.
+	dropped := false
+	if geteuid() == 0 && owner.uid > 0 {
+		switch err := dropTo(owner.uid, owner.gid); {
+		case err == nil:
+			dropped = true
+		case !errors.Is(err, errDropUnsupported):
+			return fmt.Errorf("user reset-2fa: could not switch to the database owner (uid %d): %w", owner.uid, err)
+		}
+	}
 	u, err := func() (account.User, error) {
-		// Run as root, SQLite may create the -wal, -shm or -journal file
-		// owned by root, which the service could not then open; with the
-		// service stopped none of them exists beforehand. Every way out,
-		// an error included, hands the files back after the database is
-		// closed (the deferred calls run in reverse order).
-		defer restoreOwner(dbPath, owner)
+		// Without the switch, SQLite run as root may create the -wal, -shm
+		// or -journal file owned by root, which the service could not then
+		// open; with the service stopped none of them exists beforehand.
+		// Every way out, an error included, hands the files back after the
+		// database is closed (the deferred calls run in reverse order).
+		if !dropped {
+			defer restoreOwner(dbPath, owner)
+		}
 		st, err := sqlite.Open(dsn)
 		if err != nil {
 			return account.User{}, err
@@ -101,8 +119,47 @@ func fileOwner(path string) (uidGid, bool) {
 	return uidGid{-1, -1}, true
 }
 
-// lchown is os.Lchown; a test records the calls instead.
-var lchown = os.Lchown
+// lchown, geteuid and dropTo are the system calls reset-2fa makes about
+// ownership; a test records them instead.
+var (
+	lchown  = os.Lchown
+	geteuid = os.Geteuid
+	dropTo  = dropPrivileges
+)
+
+// errDropUnsupported is dropPrivileges where the platform does not offer it.
+var errDropUnsupported = errors.New("switching user is not supported on this platform")
+
+// dbFileOf returns the database file a DSN names: a plain path, with or
+// without a query, or a file: URI ("file:/var/lib/tessera/tessera.db?...",
+// "file:///...", "file://localhost/..."). An in-memory database names none.
+func dbFileOf(dsn string) (string, bool) {
+	if p, ok := sqlite.FilePath(dsn); ok {
+		return p, true
+	}
+	rest, ok := strings.CutPrefix(dsn, "file:")
+	if !ok {
+		return "", false
+	}
+	rest, query, _ := strings.Cut(rest, "?")
+	if strings.Contains(query, "mode=memory") {
+		return "", false
+	}
+	if a, ok := strings.CutPrefix(rest, "//"); ok {
+		host, path, _ := strings.Cut(a, "/")
+		if host != "" && host != "localhost" {
+			return "", false
+		}
+		rest = "/" + path
+	}
+	if p, err := url.PathUnescape(rest); err == nil {
+		rest = p
+	}
+	if rest == "" || rest == ":memory:" {
+		return "", false
+	}
+	return rest, true
+}
 
 // dbSidecars are the files SQLite keeps beside a database.
 var dbSidecars = []string{"", "-wal", "-shm", "-journal"}

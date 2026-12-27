@@ -138,11 +138,12 @@ These are known and not treated as vulnerabilities for now.
   written in one script and only look alike, such as Latin "ada" and
   Cyrillic "ада", can still coexist. Only an administrator can add or rename
   users. Names saved by an earlier version are not checked again.
-- **A hidden device's name in event text.** For a viewer, event text has
-  hidden addresses, hardware addresses and host names replaced with
-  "[hidden]". An operator's label with spaces in it, such as "Bench unit",
-  is not matched in the text. Webhook messages go to the administrator's own
-  endpoint and are sent as recorded.
+- **Event text is redacted by address, not by name.** For a viewer, event
+  text has hidden addresses and hardware addresses replaced with "[hidden]".
+  Host names are not matched, because a hidden device's name can be an
+  ordinary word. Events about a hidden device are left out whole, so its
+  name shows only if another device's event happens to mention it. Webhook
+  messages go to the administrator's own endpoint and are sent as recorded.
 
 ## Out of scope
 

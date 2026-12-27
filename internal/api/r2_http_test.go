@@ -51,11 +51,12 @@ func TestAPIResponsesAreNotCached(t *testing.T) {
 // rest of the API, not with the static UI's plain-text 404.
 func TestUnknownAPIPathIsAJSONNotFound(t *testing.T) {
 	ts, _, _ := u7Server(t)
-	for _, path := range []string{"/api/no-such-route", "/api/v1/no-such-route", "/api/hosts/1/no-such-child"} {
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, path := range []string{"/api", "/api/v1", "/api/no-such-route", "/api/v1/no-such-route", "/api/hosts/1/no-such-child"} {
 		for _, method := range []string{"GET", "POST"} {
 			req, _ := http.NewRequest(method, ts.URL+path, nil)
 			req.Header.Set("Authorization", "Bearer "+testToken)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := noRedirect.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}

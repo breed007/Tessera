@@ -282,9 +282,13 @@ func (s *Server) routes() http.Handler {
 	// An unknown API path is a JSON 404 like every other API error. Left to
 	// the static handler below, it would be a plain-text 404 that also drops
 	// the no-store header (http.FileServer clears Cache-Control on errors).
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	// Bare /api gets the same answer directly: without its own pattern the
+	// mux would redirect it to /api/ first.
+	apiNotFound := func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
-	})
+	}
+	mux.HandleFunc("/api", apiNotFound)
+	mux.HandleFunc("/api/", apiNotFound)
 	mux.Handle("/", s.withPrefsCookie(web.Handler()))
 
 	return securityHeaders(logRequests(s.log, limitBody(sameOrigin(v1Alias(s.authGate(mux))))))

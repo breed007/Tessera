@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/breed007/Tessera/internal/account"
 )
@@ -23,27 +22,26 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	token, u, err := s.accounts.Login(r.Context(), req.Username, req.Password)
+	res, err := s.accounts.SignIn(r.Context(), req.Username, req.Password)
 	if err != nil {
 		if errors.Is(err, account.ErrInvalidCredentials) {
 			s.logins.fail(client)
 			writeErr(w, http.StatusUnauthorized, "invalid username or password")
 			return
 		}
+		if errors.Is(err, account.ErrTwoStepUnreadable) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "reason": "two_step_unreadable"})
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.logins.succeed(client)
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.tls.Enabled,
-		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(7 * 24 * time.Hour),
-	})
-	writeJSON(w, http.StatusOK, map[string]string{"username": u.Username, "role": string(u.Role)})
+	// The address's failures are cleared only when the whole sign-in is
+	// done; a right password alone must not reset the count for the codes.
+	if res.Token != "" {
+		s.logins.succeed(client)
+	}
+	s.writeSignIn(w, res)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +49,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = s.accounts.Logout(r.Context(), c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
+	clearChallengeCookie(w)
 	clearPrefsCookie(w)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -60,12 +59,19 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// Interface preferences (2.0): the defaults for anything without an account
 	// behind it, so the UI always has a complete set to apply.
 	prefs := account.DefaultPreferences()
+	var twoStep *account.TwoStepStatus
 	if p.session {
 		var err error
 		if prefs, err = s.accounts.Preferences(r.Context(), p.username); err != nil {
 			writeErr(w, http.StatusInternalServerError, "could not read preferences")
 			return
 		}
+		st, err := s.accounts.TwoStep(r.Context(), p.username)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "could not read two-step sign-in")
+			return
+		}
+		twoStep = &st
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username":          p.username,
@@ -75,6 +81,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"can_store_secrets": s.settings.CanStoreSecrets(),
 		"tls":               s.tls.Enabled,
 		"preferences":       prefs,
+		// Two-step sign-in for a signed-in account; null for a token.
+		"two_step": twoStep,
 	})
 }
 

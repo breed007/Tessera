@@ -233,11 +233,7 @@ func TestSessionRevocation(t *testing.T) {
 	}
 
 	login := func() string {
-		tok, _, err := accounts.Login(ctx, "temp", "temppass123")
-		if err != nil {
-			t.Fatalf("login: %v", err)
-		}
-		return tok
+		return signInFull(t, accounts, "temp", "temppass123")
 	}
 	get := func(cookie, path string) int {
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)

@@ -44,11 +44,7 @@ func TestListenRefusesATakenPort(t *testing.T) {
 
 func u7Login(t *testing.T, accounts *account.Manager, name string) string {
 	t.Helper()
-	tok, _, err := accounts.Login(context.Background(), name, "synthetic-pass-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return tok
+	return signInFull(t, accounts, name, "synthetic-pass-1")
 }
 
 // Changing your password signs out every other session of the account and

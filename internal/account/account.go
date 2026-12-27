@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/breed007/Tessera/internal/secret"
 )
 
 // Role is a user's permission level. Three fixed roles, deliberately not a
@@ -47,6 +49,14 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
+
+	// TwoStep reports whether the account has two-step sign-in set up.
+	TwoStep bool `json:"two_step"`
+	// TOTPSecret is the sealed authenticator key ("" when not set up) and
+	// TOTPLastStep the newest time step a code was accepted for. Neither is
+	// ever serialized.
+	TOTPSecret   string `json:"-"`
+	TOTPLastStep int64  `json:"-"`
 }
 
 // Store is the persistence the account manager needs.
@@ -70,6 +80,15 @@ type Store interface {
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUser(ctx context.Context, userID int64, keepHash string) error
 	PruneSessions(ctx context.Context, now time.Time) error
+
+	// Two-step sign-in (2.1.0). The secret is sealed and recovery codes are
+	// hashed before they reach the store.
+	EnableTOTP(ctx context.Context, userID int64, sealed string, lastStep int64, codeHashes []string) error
+	DisableTOTP(ctx context.Context, userID int64) error
+	ClaimTOTPStep(ctx context.Context, userID, step int64) (bool, error)
+	ReplaceRecoveryCodes(ctx context.Context, userID int64, codeHashes []string) error
+	UseRecoveryCode(ctx context.Context, userID int64, codeHash string, at time.Time) (bool, error)
+	RecoveryCodesLeft(ctx context.Context, userID int64) (int, error)
 
 	Audit(ctx context.Context, username, action, detail string) error
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
@@ -121,6 +140,12 @@ type Manager struct {
 
 	// setupMu serializes first-run setup so its count-then-insert is atomic.
 	setupMu sync.Mutex
+
+	// Two-step sign-in: the master key that seals authenticator keys, the
+	// host name shown in authenticator apps, and pending sign-ins.
+	cipher    *secret.Cipher
+	hostLabel string
+	ts        twoStep
 }
 
 func NewManager(store Store) *Manager {
@@ -178,20 +203,20 @@ func (m *Manager) CreateFirstAdmin(ctx context.Context, username, password strin
 	return nil
 }
 
-// Login verifies credentials and creates a session, returning the cookie token.
+// Login verifies credentials and creates a session, returning the cookie
+// token. An account that needs a second step gets ErrSecondStep and no
+// session; the sign-in page uses SignIn, which carries the sign-in on to that
+// step.
 func (m *Manager) Login(ctx context.Context, username, password string) (string, User, error) {
-	u, ok, err := m.store.UserByName(ctx, username)
+	res, err := m.SignIn(ctx, username, password)
 	if err != nil {
 		return "", User{}, err
 	}
-	if !ok || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
-		return "", User{}, ErrInvalidCredentials
+	if res.Token == "" {
+		m.endChallenge(res.Challenge)
+		return "", res.User, ErrSecondStep
 	}
-	token := randomToken()
-	if err := m.store.CreateSession(ctx, sessionKey(token), u.ID, u.Username, u.Role, m.now().Add(m.sessionTTL)); err != nil {
-		return "", User{}, err
-	}
-	return token, u, nil
+	return res.Token, res.User, nil
 }
 
 // Session resolves a session token to its identity, re-validating against the
@@ -213,6 +238,14 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 	u, found, err := m.store.UserByID(ctx, id)
 	if err != nil || !found {
 		// Account deleted — the session dies with it.
+		_ = m.store.DeleteSession(ctx, sessionKey(token))
+		return "", "", false
+	}
+	// Two-step sign-in is required for administrators. Every way to an
+	// administrator session goes through it, and every change that could
+	// leave one without it (promotion, reset, restore, the upgrade to 2.1)
+	// ends the account's sessions; this refuses whatever is left anyway.
+	if u.Role == RoleAdmin && u.TOTPSecret == "" {
 		_ = m.store.DeleteSession(ctx, sessionKey(token))
 		return "", "", false
 	}

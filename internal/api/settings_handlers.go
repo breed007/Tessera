@@ -110,7 +110,17 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, users)
+	// two_step_state adds "unreadable" to the on/off of two_step: a key
+	// stored but not readable with this server's secret.key.
+	type listed struct {
+		account.User
+		TwoStepState string `json:"two_step_state"`
+	}
+	out := make([]listed, 0, len(users))
+	for _, u := range users {
+		out = append(out, listed{User: u, TwoStepState: s.accounts.UserTwoStep(u)})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {

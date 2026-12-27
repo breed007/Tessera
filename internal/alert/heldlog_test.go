@@ -31,7 +31,7 @@ func (l *lockedBuf) take() string {
 	return s
 }
 
-// The hold is logged when it starts, when its size changes and when it ends,
+// The hold is logged when it starts, when its held set changes and when it ends,
 // not on every evaluation while it lasts.
 func TestOfflineHeldLogsOnChangeOnly(t *testing.T) {
 	ctx := context.Background()
@@ -73,6 +73,16 @@ func TestOfflineHeldLogsOnChangeOnly(t *testing.T) {
 		if out := run(); count(out, "offline held") != 0 {
 			t.Fatalf("unchanged hold logged again on run %d: %q", i, out)
 		}
+	}
+
+	// One held device returns and the other becomes held in the same run:
+	// the count stays at 1 but the hold is a different one.
+	fs.snap.Addresses = addrs(entity.StateActive, entity.StateStale)
+	if out := run(); count(out, "offline held") != 1 || !strings.Contains(out, "hosts=1") {
+		t.Fatalf("swapped held device not logged: %q", out)
+	}
+	if out := run(); count(out, "offline held") != 0 {
+		t.Fatalf("unchanged swapped hold logged again: %q", out)
 	}
 
 	fs.snap.Addresses = addrs(entity.StateStale, entity.StateStale)

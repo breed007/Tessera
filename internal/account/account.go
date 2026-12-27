@@ -128,9 +128,10 @@ type AuditEntry struct {
 var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrLastAdmin          = errors.New("cannot remove the last admin")
-	ErrUserExists         = errors.New("username already exists")
+	ErrUserExists         = errors.New("that user name is taken")
 	ErrNoSession          = errors.New("not a user session")
 	ErrUserNotFound       = errors.New("user not found")
+	ErrEmptyUsername      = errors.New("username cannot be empty")
 	ErrTokenNotFound      = errors.New("API token not found")
 )
 
@@ -161,6 +162,7 @@ func (m *Manager) EnsureBootstrapAdmin(ctx context.Context, username, passwordHa
 	if err != nil || n > 0 {
 		return err
 	}
+	username = strings.TrimSpace(username)
 	if username == "" || passwordHash == "" {
 		return nil // nothing to bootstrap from
 	}
@@ -187,8 +189,9 @@ func (m *Manager) CreateFirstAdmin(ctx context.Context, username, password strin
 	if n > 0 {
 		return errors.New("already configured")
 	}
+	username = strings.TrimSpace(username)
 	if username == "" {
-		return errors.New("username is required")
+		return ErrEmptyUsername
 	}
 	if len(password) < 8 {
 		return errors.New("password must be at least 8 characters")
@@ -279,6 +282,10 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 	if !ValidRole(role) {
 		return fmt.Errorf("invalid role %q", role)
 	}
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return ErrEmptyUsername
+	}
 	if len(password) < 8 {
 		return errors.New("password must be at least 8 characters")
 	}
@@ -313,6 +320,21 @@ func (m *Manager) UpdateUser(ctx context.Context, actor string, id int64, userna
 	}
 	if !ValidRole(role) {
 		return fmt.Errorf("invalid role %q", role)
+	}
+	// A new name is trimmed and must be free. The name the account already
+	// has is kept exactly, spaces and all: an account made before names were
+	// trimmed signs in with the name it has, and a role change or password
+	// reset must not rename it.
+	if username != u.Username {
+		username = strings.TrimSpace(username)
+		if username == "" {
+			return ErrEmptyUsername
+		}
+		if other, exists, err := m.store.UserByName(ctx, username); err != nil {
+			return err
+		} else if exists && other.ID != u.ID {
+			return ErrUserExists
+		}
 	}
 	u.Username, u.Role, u.UpdatedAt = username, role, m.now().UTC()
 	if newPassword != "" {

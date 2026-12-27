@@ -2207,7 +2207,7 @@ const SECTION_RENDER = {
         if (!name) { err.textContent = "Enter a user name."; $("nu-name").focus(); return; }
         if (pass.length < 8) { err.textContent = "The password needs at least 8 characters."; $("nu-pass").focus(); return; }
         try { await post("/api/users", { username: name, password: pass, role }); }
-        catch (e) { err.textContent = /already exists/.test(e.message) ? `There is already a user called ${name}. Choose another name.` : `Not added: ${errText(e)}.`; return; }
+        catch (e) { err.textContent = /is taken/.test(e.message) ? `There is already a user called ${name}. Choose another name.` : `Not added: ${errText(e)}.`; return; }
         setSay(`Added ${name}, ${SET.roleName(role).toLowerCase()}.`);
         await reopenUsers(name);
       });

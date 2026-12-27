@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -410,5 +411,69 @@ func TestUpdateUserKeepsLeftOutFields(t *testing.T) {
 	}
 	if code, _ := u7Do(t, ts, testToken, "", "PUT", "/api/users/99999", map[string]string{"role": "viewer"}); code != 404 {
 		t.Errorf("missing account → %d, want 404", code)
+	}
+}
+
+// A user name that is taken is a clear 409, on create and on rename, not the
+// database's constraint text. New names are trimmed, and one that is empty
+// after trimming is refused. A name stored with spaces before names were
+// trimmed is kept by a change that does not rename the account.
+func TestUserNamesAreTrimmedAndUnique(t *testing.T) {
+	ts, st, accounts := u7Server(t)
+	ctx := context.Background()
+	for _, n := range []string{"otto", "vera"} {
+		if err := accounts.CreateUser(ctx, "seed", n, "synthetic-pass-1", account.RoleViewer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vera, _, _ := st.UserByName(ctx, "vera")
+	for _, c := range []struct {
+		method, path string
+		body         map[string]string
+	}{
+		{"POST", "/api/users", map[string]string{"username": "otto", "password": "synthetic-pass-2", "role": "viewer"}},
+		{"POST", "/api/users", map[string]string{"username": " OTTO ", "password": "synthetic-pass-2", "role": "viewer"}},
+		{"PUT", "/api/users/" + itoa(vera.ID), map[string]string{"username": "otto"}},
+		{"PUT", "/api/users/" + itoa(vera.ID), map[string]string{"username": "Otto "}},
+	} {
+		code, body := u7Do(t, ts, testToken, "", c.method, c.path, c.body)
+		if code != http.StatusConflict || !strings.Contains(body, "that user name is taken") || strings.Contains(body, "UNIQUE") {
+			t.Errorf("%s %s %v → %d %s, want 409 that user name is taken", c.method, c.path, c.body, code, body)
+		}
+	}
+	// The store reports a lost race the same way.
+	if _, err := st.CreateUser(ctx, account.User{Username: "otto", Role: account.RoleViewer, PasswordHash: "x"}); !errors.Is(err, account.ErrUserExists) {
+		t.Errorf("store create of a taken name → %v, want ErrUserExists", err)
+	}
+
+	if code, body := u7Do(t, ts, testToken, "", "POST", "/api/users", map[string]string{"username": "  sam  ", "password": "synthetic-pass-2", "role": "viewer"}); code != 200 {
+		t.Fatalf("create with spaces → %d %s", code, body)
+	}
+	if _, ok, _ := st.UserByName(ctx, "sam"); !ok {
+		t.Error("new user name was not trimmed")
+	}
+	if code, _ := u7Do(t, ts, testToken, "", "POST", "/api/users", map[string]string{"username": "   ", "password": "synthetic-pass-2", "role": "viewer"}); code != 400 {
+		t.Errorf("blank new user name → %d, want 400", code)
+	}
+	if code, body := u7Do(t, ts, testToken, "", "PUT", "/api/users/"+itoa(vera.ID), map[string]string{"username": " vera2 "}); code != 200 {
+		t.Fatalf("rename with spaces → %d %s", code, body)
+	}
+	if got, _, _ := st.UserByID(ctx, vera.ID); got.Username != "vera2" {
+		t.Errorf("rename kept spaces: %q", got.Username)
+	}
+	// Renaming to the same name in another case is the account's own name.
+	if code, body := u7Do(t, ts, testToken, "", "PUT", "/api/users/"+itoa(vera.ID), map[string]string{"username": "Vera2"}); code != 200 {
+		t.Errorf("rename to own name in another case → %d %s", code, body)
+	}
+
+	id, err := st.CreateUser(ctx, account.User{Username: " legacy ", Role: account.RoleViewer, PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := u7Do(t, ts, testToken, "", "PUT", "/api/users/"+itoa(id), map[string]string{"role": "operator"}); code != 200 {
+		t.Fatalf("role change on an old spaced name → %d %s", code, body)
+	}
+	if got, _, _ := st.UserByID(ctx, id); got.Username != " legacy " || got.Role != account.RoleOperator {
+		t.Errorf("old spaced name after a role change: %+v, want \" legacy \" kept", got)
 	}
 }

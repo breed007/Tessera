@@ -140,7 +140,16 @@ These are known and not treated as vulnerabilities for now.
 - **Event text recorded before a device was hidden.** Events are left out
   for hidden devices by the device they are about. The message text of an
   event recorded while an address belonged to a hidden device can name that
-  address, and it is shown once the event's device is no longer hidden.
+  address, and it is shown once the event's device is no longer hidden. The
+  same goes for a visible device that takes over a hidden device's address:
+  its own events, such as "New device: name (address)", name the address.
+- **Sign-in says when a name is ambiguous.** If two accounts created by an
+  older version have names that differ only in letter case or Unicode form,
+  signing in with a third spelling of that name is refused with a message
+  saying it matches more than one account. The message is given before the
+  password is checked, so anyone who can reach the sign-in page can learn
+  that such a pair exists. Accounts created by 2.1.0 or later can't form such
+  a pair; renaming one of the two older accounts removes it.
 
 ## Out of scope
 

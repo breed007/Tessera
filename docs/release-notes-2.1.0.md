@@ -48,10 +48,13 @@ install it.
   honeypot.
 - **A visible device on a hidden device's old address stays visible.** Its
   hardware address and host name are shown as usual. The address itself is
-  left out of what viewers see while it still belongs to the hidden device:
-  for 10 minutes after the hidden device was last seen there, and, as in
-  2.0, for as long as it is the last address a hidden hardware address was
-  seen at, which ends when that device turns up at another address.
+  left out of the observations, devices and changes viewers see while it
+  still belongs to the hidden device: for 10 minutes after the hidden device
+  was last seen there, and, as in 2.0, for as long as it is the last address
+  a hidden hardware address was seen at, which ends when that device turns up
+  at another address. The message text of the visible device's own events,
+  such as "New device: name (address)", can still include the address; see
+  Known limits in SECURITY.md.
 - **Faster viewer reads with many hidden devices.** With 2,000 hidden
   devices, a viewer's request for the events list went from 0.31 s to
   0.04 s in our tests.

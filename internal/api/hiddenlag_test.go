@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +176,57 @@ func TestHiddenBindingsFollowOwnershipOnly(t *testing.T) {
 	for _, v := range []string{honeypot, hiddenProxy, hiddenHost} {
 		if strings.Contains(body, v) {
 			t.Errorf("viewer sees hidden %s: %s", v, body)
+		}
+	}
+}
+
+// A visible device that takes over a hidden MAC's last-known address stays
+// visible (QA's sequence on PR 33). The MAC exclusion keeps that address
+// until the hidden device turns up elsewhere, so the address is hidden in
+// the log for as long; the device now at it is not, for a viewer or for an
+// operator reading without hidden devices.
+func TestVisibleDeviceOnAHiddenMACsLastAddressStaysVisible(t *testing.T) {
+	var reg *exclusion.Registry
+	h := newExclusionHarness(t, func(o *Options) {
+		reg = exclusion.New(o.Store, nil)
+		o.Exclusions = reg
+	})
+	ctx := context.Background()
+	const hiddenMAC, addr, newcomer, name = "02:00:00:00:30:03", "192.0.2.42", "00:00:5e:00:53:d3", "synthetic-newcomer"
+	rec := func(src observation.Source, subject string, attr observation.Attribute, value string) {
+		t.Helper()
+		if _, err := observation.NewSink(string(src), h.st).Record(ctx, src, observation.SubjectMAC, subject, attr, value, 90, observation.At(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(observation.SourceDHCPLeases, hiddenMAC, observation.AttrIPBinding, addr)
+	if _, err := h.recon.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	code, ex := h.create(h.operator, map[string]any{"target": hiddenMAC, "reach": "hidden", "reason": "lab"})
+	if code != http.StatusCreated {
+		t.Fatalf("create → %d", code)
+	}
+	// Another exclusion reloads the registry, which saves the MAC's
+	// last-known address.
+	if code, _ := h.create(h.operator, map[string]any{"target": "198.51.100.200", "reach": "no-probe", "reason": "lab"}); code != http.StatusCreated {
+		t.Fatalf("create unrelated → %d", code)
+	}
+	if got := reg.Addresses(ex.ID); !slices.Contains(got, addr) {
+		t.Fatalf("hidden MAC's addresses = %v, want %s kept", got, addr)
+	}
+	rec(observation.SourcePassiveARP, newcomer, observation.AttrIPBinding, addr)
+	rec(observation.SourcePassiveARP, newcomer, observation.AttrHostname, name)
+
+	for who, tok := range map[string]string{"viewer": h.viewer, "operator": h.operator} {
+		_, body := h.do(tok, "GET", "/api/observations?limit=500", nil)
+		for _, v := range []string{newcomer, name} {
+			if !strings.Contains(body, v) {
+				t.Errorf("%s lost %s, now at the hidden MAC's old address: %s", who, v, body)
+			}
+		}
+		if strings.Contains(body, hiddenMAC) {
+			t.Errorf("%s sees the hidden MAC: %s", who, body)
 		}
 	}
 }

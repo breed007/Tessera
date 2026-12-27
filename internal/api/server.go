@@ -492,11 +492,15 @@ func ownsAddress(src observation.Source) bool {
 // viewer through the observation log and the events (its MAC and host name)
 // until the next reconcile, and so would a hidden MAC's new address.
 //
-// Only bindings that mean ownership carry hiding across (ownsAddress), and
-// never from a controller-declared honeypot address to the MAC that answers
-// ARP for it: that MAC is the gateway hosting the honeypot, and it answers
-// for as long as the honeypot exists, so it would stay hidden for good.
-// Reconcile's ownership guard (currentOwner) skips the same addresses.
+// Only bindings that mean ownership carry hiding across (ownsAddress). From
+// an address to its MAC, only an address hidden in its own right counts: a
+// hidden IP target or one inside a hidden range. A hidden MAC's last-known
+// address is hidden until that device turns up elsewhere, and the visible
+// device that takes it over must not be hidden with it. Nor is hiding
+// carried from a controller-declared honeypot address to the MAC that
+// answers ARP for it: that MAC is the gateway hosting the honeypot, and it
+// answers for as long as the honeypot exists. Reconcile's ownership guard
+// (currentOwner) skips the same addresses.
 func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
 	hidden := s.exclusions.HiddenSubjects(snap)
 	prefixes := s.exclusions.HiddenPrefixes()
@@ -508,6 +512,7 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 		return nil, err
 	}
 	declared := s.exclusions.ControllerAddresses()
+	targets := s.exclusions.HiddenAddressTargets()
 	inRange := func(a string) bool {
 		if len(prefixes) == 0 {
 			return false
@@ -524,14 +529,15 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 		}
 		return false
 	}
-	// First the addresses, and the MACs that own a hidden one; then the
-	// addresses a hidden MAC owns, including one found just now, so a new
-	// device's other addresses go with it.
+	// First the addresses, and the MACs that own one hidden in its own
+	// right; then the addresses a hidden MAC owns, including one found just
+	// now, so a new device's other addresses go with it.
 	for _, b := range seen {
-		if !hidden[b.Addr] && inRange(b.Addr) {
+		ownRight := targets[b.Addr] || inRange(b.Addr)
+		if ownRight {
 			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
 		}
-		if b.MAC != "" && hidden[b.Addr] && ownsAddress(b.Source) && !declared[b.Addr] {
+		if b.MAC != "" && ownRight && ownsAddress(b.Source) && !declared[b.Addr] {
 			hidden[b.MAC], hidden["mac:"+b.MAC] = true, true
 		}
 	}

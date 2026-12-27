@@ -649,7 +649,6 @@ func (s *Store) RecentObservations(ctx context.Context, limit int) ([]observatio
 	return out, rows.Err()
 }
 
-// ForSubjects returns observations for the given subjects, newest first.
 // QueryObservations returns a filtered, paginated page (newest first) and the
 // total matching rows.
 func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter) ([]observation.Observation, int, error) {
@@ -671,6 +670,10 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 	if c, a := excludeSubjects(f.ExcludeSubjects); c != "" {
 		where = append(where, c)
 		args = append(args, a...)
+	}
+	if f.UpToID > 0 {
+		where = append(where, "id <= ?")
+		args = append(args, f.UpToID)
 	}
 	// The spans go in an indexed temporary table on a connection of this
 	// call's own, so each row is matched against its address's spans only.
@@ -743,19 +746,27 @@ func (s *Store) QueryObservations(ctx context.Context, f store.ObservationFilter
 
 // ObservationFacets returns the distinct sources and attributes present.
 // excludeSubjects is the WHERE condition leaving out rows about subjects, or
-// whose value names one (an address bound to a MAC), with its arguments.
+// whose value names one (an address bound to a MAC), with its arguments. The
+// list travels as one JSON parameter: a viewer's hidden set can hold tens of
+// thousands of subjects, past SQLite's limit on bound parameters.
 func excludeSubjects(subjects []string) (string, []any) {
 	if len(subjects) == 0 {
 		return "", nil
 	}
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(subjects)), ",")
-	args := make([]any, 0, 2*len(subjects))
-	for range 2 {
-		for _, s := range subjects {
-			args = append(args, s)
-		}
+	list := jsonList(subjects)
+	return "subject NOT IN (SELECT value FROM json_each(?)) AND value NOT IN (SELECT value FROM json_each(?))", []any{list, list}
+}
+
+// jsonList encodes vals as a JSON array for an IN (SELECT value FROM
+// json_each(?)) list: one bound parameter however many values there are.
+// SQLite caps bound parameters at 32766, and a hidden set or a merged
+// device's subjects can pass that.
+func jsonList(vals []string) string {
+	if vals == nil {
+		vals = []string{}
 	}
-	return "subject NOT IN (" + marks + ") AND value NOT IN (" + marks + ")", args
+	b, _ := json.Marshal(vals) // a []string always encodes
+	return string(b)
 }
 
 // loadSpans fills the connection's temporary foreign_spans table with the
@@ -854,6 +865,37 @@ func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]store.A
 	return out, rows.Err()
 }
 
+// RecentMACHostnames returns the distinct (MAC, host name) pairs recorded
+// since since, by the observed_at index. The read API matches them against
+// hidden host-name targets, for a device the entity layer does not have yet.
+func (s *Store) RecentMACHostnames(ctx context.Context, since time.Time) ([]store.NameSighting, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT subject, value FROM observations
+		WHERE observed_at >= ? AND attribute = ? AND subject_type = ?`,
+		ft(since), string(observation.AttrHostname), string(observation.SubjectMAC))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: recent host names: %w", err)
+	}
+	defer rows.Close()
+	var out []store.NameSighting
+	for rows.Next() {
+		var n store.NameSighting
+		if err := rows.Scan(&n.MAC, &n.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// LastObservationID returns the newest row's id, or 0 for an empty log.
+func (s *Store) LastObservationID(ctx context.Context) (int64, error) {
+	var id int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM observations`).Scan(&id); err != nil {
+		return 0, fmt.Errorf("sqlite: last observation id: %w", err)
+	}
+	return id, nil
+}
+
 // HostnamesFor returns the distinct hostnames observed for subjects. Unlike
 // ForSubjects it reads only the hostname rows, each by the (subject,
 // attribute) index, so a viewer's read with many hidden devices does not
@@ -862,13 +904,8 @@ func (s *Store) HostnamesFor(ctx context.Context, subjects []string) ([]string, 
 	if len(subjects) == 0 {
 		return nil, nil
 	}
-	args := make([]any, 0, len(subjects)+1)
-	args = append(args, string(observation.AttrHostname))
-	for _, sub := range subjects {
-		args = append(args, sub)
-	}
-	q := `SELECT DISTINCT value FROM observations WHERE attribute = ? AND subject IN (` +
-		strings.TrimSuffix(strings.Repeat("?,", len(subjects)), ",") + `)`
+	args := []any{string(observation.AttrHostname), jsonList(subjects)}
+	q := `SELECT DISTINCT value FROM observations WHERE attribute = ? AND subject IN (SELECT value FROM json_each(?))`
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: hostnames for subjects: %w", err)
@@ -885,18 +922,14 @@ func (s *Store) HostnamesFor(ctx context.Context, subjects []string) ([]string, 
 	return out, rows.Err()
 }
 
+// ForSubjects returns observations for the given subjects, newest first.
 func (s *Store) ForSubjects(ctx context.Context, subjects []string) ([]observation.Observation, error) {
 	if len(subjects) == 0 {
 		return nil, nil
 	}
-	placeholders := make([]string, len(subjects))
-	args := make([]any, len(subjects))
-	for i, sub := range subjects {
-		placeholders[i] = "?"
-		args[i] = sub
-	}
+	args := []any{jsonList(subjects)}
 	q := `SELECT id, observed_at, source, collector_id, subject_type, subject, attribute, value, confidence, raw
-		FROM observations WHERE subject IN (` + strings.Join(placeholders, ",") + `)
+		FROM observations WHERE subject IN (SELECT value FROM json_each(?))
 		ORDER BY observed_at DESC, id DESC`
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1371,13 +1404,7 @@ func (s *Store) ForgetSubjects(ctx context.Context, stableID string, subjects []
 
 	var removed int64
 	if len(subjects) > 0 {
-		placeholders := make([]string, len(subjects))
-		args := make([]any, len(subjects))
-		for i, sub := range subjects {
-			placeholders[i] = "?"
-			args[i] = sub
-		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM observations WHERE subject IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		res, err := tx.ExecContext(ctx, `DELETE FROM observations WHERE subject IN (SELECT value FROM json_each(?))`, jsonList(subjects))
 		if err != nil {
 			return 0, fmt.Errorf("sqlite: forget observations: %w", err)
 		}

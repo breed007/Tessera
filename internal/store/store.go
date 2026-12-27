@@ -48,6 +48,13 @@ type ObservationLog interface {
 	// address subject (MAC empty), and each address an ip_binding row bound
 	// a MAC to (with that MAC and the row's source).
 	RecentAddresses(ctx context.Context, since time.Time) ([]AddressSighting, error)
+	// RecentMACHostnames returns the distinct (MAC, host name) pairs that
+	// hostname rows about a MAC recorded since since.
+	RecentMACHostnames(ctx context.Context, since time.Time) ([]NameSighting, error)
+	// LastObservationID returns the id of the newest row in the log, 0 when
+	// it is empty. Writes are serialized, so every row with an id up to it
+	// has been committed: a read can be held to what an earlier read saw.
+	LastObservationID(ctx context.Context) (int64, error)
 	// CompactLog collapses repeated identical observations (same source, subject,
 	// attribute, and value) down to just their first and latest occurrence —
 	// bounding the append-only log's growth while preserving first_seen/last_seen
@@ -62,6 +69,12 @@ type AddressSighting struct {
 	MAC    string
 	Addr   string
 	Source observation.Source
+}
+
+// NameSighting is a host name recorded lately for a MAC.
+type NameSighting struct {
+	MAC  string
+	Name string
 }
 
 // ObservationFilter narrows and pages the observation query. Empty fields are
@@ -82,6 +95,10 @@ type ObservationFilter struct {
 	// device ledger does, so a hidden device's name recorded against an
 	// address it has left is not shown (2.0 B2 follow-up).
 	ExcludeSpans map[string][]entity.Span
+	// UpToID, when above zero, leaves out rows with a higher id: rows
+	// written after the caller worked out what to exclude, which that
+	// decision has not seen yet.
+	UpToID int64
 }
 
 // EntityStore persists the reconciled entity layer (§3.2). Only the reconciler

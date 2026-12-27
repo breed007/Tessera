@@ -129,22 +129,21 @@ var exclusionKinds = []any{entity.EventExclusionAdded, entity.EventExclusionRemo
 // names the hidden device (2.0 U5).
 func visibleEvents(where []string, args []any, exclude []string, hideHidden bool) ([]string, []any) {
 	marks := func(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
-	if n := len(exclude); n > 0 {
-		where = append(where, "stable_id NOT IN ("+marks(n)+")")
-		for _, id := range exclude {
-			args = append(args, id)
-		}
+	// The hidden set goes as one JSON parameter: it can hold more subjects
+	// than SQLite takes bound parameters.
+	list := jsonList(exclude)
+	if len(exclude) > 0 {
+		where = append(where, "stable_id NOT IN (SELECT value FROM json_each(?))")
+		args = append(args, list)
 	}
 	if hideHidden {
 		where = append(where, "NOT (kind IN ("+marks(len(exclusionKinds))+") AND new_value = ?)")
 		args = append(args, exclusionKinds...)
 		args = append(args, string(entity.ReachHidden))
-		if n := len(exclude); n > 0 {
-			where = append(where, "NOT (kind IN ("+marks(len(exclusionKinds))+") AND target IN ("+marks(n)+"))")
+		if len(exclude) > 0 {
+			where = append(where, "NOT (kind IN ("+marks(len(exclusionKinds))+") AND target IN (SELECT value FROM json_each(?)))")
 			args = append(args, exclusionKinds...)
-			for _, id := range exclude {
-				args = append(args, id)
-			}
+			args = append(args, list)
 		}
 	}
 	return where, args

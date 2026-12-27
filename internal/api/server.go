@@ -450,17 +450,41 @@ func (s *Server) entitiesFor(r *http.Request) (entity.Snapshot, error) {
 // request must not see, or nil when it may see them (include_hidden from an
 // operator or admin).
 func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
+	hidden, _, err := s.hiddenSubjectsUpTo(r)
+	return hidden, err
+}
+
+// hiddenSubjectsUpTo is hiddenSubjects with the id of the newest log row it
+// had seen when it started. A read of the log holds itself to that id
+// (store.ObservationFilter.UpToID): a row written while the hidden set was
+// worked out, such as a hidden device's first row at a new address, would
+// otherwise be shown before the set that hides it (2.1.1). The row shows on
+// the next read, with the set that has seen it. The id is 0 when nothing is
+// hidden from the request.
+func (s *Server) hiddenSubjectsUpTo(r *http.Request) (map[string]bool, int64, error) {
 	if includeHidden(r) {
-		return nil, nil
+		return nil, 0, nil
+	}
+	// Read first: every row up to it is committed, so the reads below see
+	// all of them.
+	mark, err := s.store.LastObservationID(r.Context())
+	if err != nil {
+		return nil, 0, err
 	}
 	snap, err := s.entitiesAll(r.Context())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	var hidden map[string]bool
 	if !canSeeHidden(r) {
-		return s.viewerHidden(r.Context(), snap)
+		hidden, err = s.viewerHidden(r.Context(), snap)
+	} else {
+		hidden, err = s.hiddenOf(r.Context(), snap)
 	}
-	return s.hiddenOf(r.Context(), snap)
+	if err != nil {
+		return nil, 0, err
+	}
+	return hidden, mark, nil
 }
 
 // hiddenWindow is how far back the log is read for addresses and bindings
@@ -487,8 +511,8 @@ func ownsAddress(src observation.Source) bool {
 
 // hiddenOf is exclusion.HiddenSubjects, plus what the log saw lately that the
 // entity layer does not have yet: addresses inside a hidden range, the MACs
-// recently bound to a hidden address, and the addresses recently bound to a
-// hidden MAC. Without them, a new device at a hidden address would reach a
+// recently bound to a hidden address, the MACs of new devices seen with a
+// hidden host name, and the addresses recently bound to a hidden MAC. Without them, a new device at a hidden address would reach a
 // viewer through the observation log and the events (its MAC and host name)
 // until the next reconcile, and so would a hidden MAC's new address.
 //
@@ -504,10 +528,12 @@ func ownsAddress(src observation.Source) bool {
 func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
 	hidden := s.exclusions.HiddenSubjects(snap)
 	prefixes := s.exclusions.HiddenPrefixes()
-	if len(hidden) == 0 && len(prefixes) == 0 {
+	names := s.exclusions.HiddenNameTargets()
+	if len(hidden) == 0 && len(prefixes) == 0 && len(names) == 0 {
 		return hidden, nil
 	}
-	seen, err := s.store.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
+	since := time.Now().Add(-hiddenWindow)
+	seen, err := s.store.RecentAddresses(ctx, since)
 	if err != nil {
 		return nil, err
 	}
@@ -529,6 +555,30 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 		}
 		return false
 	}
+	// A device the entity layer does not have yet, seen with a host name a
+	// hidden FQDN exclusion names, is hidden by its MAC (2.1.1). Once the
+	// entity layer has the device, the exclusion's resolved addresses decide,
+	// as they do for every view built from it; a visible device that merely
+	// shares the name is not hidden from the log while it stays visible
+	// everywhere else.
+	if len(names) > 0 {
+		sightings, err := s.store.RecentMACHostnames(ctx, since)
+		if err != nil {
+			return nil, err
+		}
+		var known map[string]bool
+		for _, n := range sightings {
+			if !names[exclusion.NormalizeName(n.Name)] {
+				continue
+			}
+			if known == nil {
+				known = knownMACs(snap)
+			}
+			if mac := strings.ToLower(n.MAC); !known[mac] {
+				hidden[mac], hidden["mac:"+mac] = true, true
+			}
+		}
+	}
 	// First the addresses, and the MACs that own one hidden in its own
 	// right; then the addresses a hidden MAC owns, including one found just
 	// now, so a new device's other addresses go with it.
@@ -547,6 +597,21 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 		}
 	}
 	return hidden, nil
+}
+
+// knownMACs is every MAC the entity layer has a device for: its interfaces
+// and the hosts keyed by MAC.
+func knownMACs(snap entity.Snapshot) map[string]bool {
+	out := make(map[string]bool, len(snap.Interfaces)+len(snap.Hosts))
+	for _, i := range snap.Interfaces {
+		out[strings.ToLower(i.MAC)] = true
+	}
+	for _, h := range snap.Hosts {
+		if v, ok := strings.CutPrefix(h.StableID, "mac:"); ok {
+			out[strings.ToLower(v)] = true
+		}
+	}
+	return out
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

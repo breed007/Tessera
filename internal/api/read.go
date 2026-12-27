@@ -295,7 +295,7 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 	offset := atoiDefault(q.Get("offset"), 0)
 	// The raw log about hidden devices is left out like the devices are,
 	// and a viewer never sees it (2.0 B1).
-	hidden, err := s.hiddenSubjects(r)
+	hidden, upTo, err := s.hiddenSubjectsUpTo(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -321,7 +321,7 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 	}
 	obs, total, err := s.store.QueryObservations(r.Context(), store.ObservationFilter{
 		Source: q.Get("source"), Attribute: q.Get("attribute"), Query: q.Get("q"),
-		Limit: limit, Offset: offset, ExcludeSubjects: exclude, ExcludeSpans: spans,
+		Limit: limit, Offset: offset, ExcludeSubjects: exclude, ExcludeSpans: spans, UpToID: upTo,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

@@ -1,0 +1,151 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/breed007/Tessera/internal/exclusion"
+	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/store"
+)
+
+// writeDuringHide is a store that, once armed, writes rows to the log in the
+// middle of a viewer's read: after the read has started working out what to
+// hide, before it reads the log. It stands in for a collector writing at
+// that moment.
+type writeDuringHide struct {
+	store.Store
+	mu    sync.Mutex
+	write func()
+}
+
+func (w *writeDuringHide) RecentAddresses(ctx context.Context, since time.Time) ([]store.AddressSighting, error) {
+	out, err := w.Store.RecentAddresses(ctx, since)
+	w.mu.Lock()
+	f := w.write
+	w.write = nil
+	w.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return out, err
+}
+
+// A hidden device's first rows at a new address, written while a viewer's
+// read of the log is working out what to hide, are not shown in that read
+// (2.1.1 item 1). The read holds itself to the rows it had seen when it
+// started; the next read shows them hidden.
+func TestObservationsReadHoldsToTheRowsItsHiddenSetSaw(t *testing.T) {
+	ws := &writeDuringHide{}
+	h := newExclusionHarness(t, func(o *Options) {
+		ws.Store = o.Store
+		o.Store = ws
+		o.Exclusions = exclusion.New(ws, nil)
+	})
+	ctx := context.Background()
+	const hiddenMAC, newIP = "02:00:00:00:21:01", "203.0.113.120"
+	if code, _ := h.create(h.operator, map[string]any{"target": hiddenMAC, "reach": "hidden", "reason": "lab"}); code != http.StatusCreated {
+		t.Fatalf("create → %d", code)
+	}
+	sink := observation.NewSink("sensor", h.st)
+	ws.mu.Lock()
+	ws.write = func() {
+		now := time.Now()
+		// The address row first, then its binding: a collector that sees
+		// the address before it learns the MAC behind it.
+		if _, err := sink.Record(ctx, observation.SourceActiveICMP, observation.SubjectIPv4, newIP, observation.AttrLiveness, "up", 90, observation.At(now)); err != nil {
+			t.Error(err)
+		}
+		if _, err := sink.Record(ctx, observation.SourcePassiveARP, observation.SubjectMAC, hiddenMAC, observation.AttrIPBinding, newIP, 90, observation.At(now)); err != nil {
+			t.Error(err)
+		}
+	}
+	ws.mu.Unlock()
+
+	for i, want := range []string{"the read that raced the write", "the next read"} {
+		code, body := h.do(h.viewer, "GET", "/api/observations?limit=500", nil)
+		if code != http.StatusOK {
+			t.Fatalf("read %d → %d", i, code)
+		}
+		if strings.Contains(body, newIP) || strings.Contains(body, hiddenMAC) {
+			t.Errorf("%s shows the hidden device's new address: %s", want, body)
+		}
+	}
+	// An operator asking for hidden devices sees the rows: they were written.
+	if _, body := h.do(h.operator, "GET", "/api/observations?limit=500&include_hidden=1", nil); !strings.Contains(body, newIP) {
+		t.Errorf("operator with include_hidden lost the rows: %s", body)
+	}
+}
+
+type noDNS struct{}
+
+func (noDNS) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return nil, errors.New("no DNS in tests")
+}
+
+// A new device seen with a host name a hidden FQDN exclusion names is hidden
+// from a viewer before the next reconcile, and so are the addresses it owns
+// (2.1.1 item 2). The name is matched as ParseTarget stores a target: case
+// and a trailing dot do not matter. A device the entity layer already has is
+// left to the exclusion's resolved addresses, and a bare first label does
+// not match.
+func TestHiddenHostNameHidesANewDeviceBeforeTheNextReconcile(t *testing.T) {
+	h := newExclusionHarness(t, func(o *Options) {
+		reg := exclusion.New(o.Store, nil)
+		reg.SetResolver(noDNS{})
+		o.Exclusions = reg
+	})
+	ctx := context.Background()
+	const (
+		target            = "cam.example.com"
+		newMAC, newIP     = "02:00:00:00:21:10", "203.0.113.130"
+		mdnsIP            = "203.0.113.131"
+		shortMAC, shortIP = "02:00:00:00:21:11", "203.0.113.132"
+	)
+	if code, _ := h.create(h.operator, map[string]any{"target": target, "reach": "hidden", "reason": "lab"}); code != http.StatusCreated {
+		t.Fatalf("create → %d", code)
+	}
+	sink := observation.NewSink("dhcp", h.st)
+	rec := func(src observation.Source, st observation.SubjectType, subject string, attr observation.Attribute, value string) {
+		t.Helper()
+		if _, err := sink.Record(ctx, src, st, subject, attr, value, 90, observation.At(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(observation.SourceDHCPLeases, observation.SubjectMAC, newMAC, observation.AttrHostname, "CAM.Example.com.")
+	rec(observation.SourceDHCPLeases, observation.SubjectMAC, newMAC, observation.AttrIPBinding, newIP)
+	rec(observation.SourceActiveICMP, observation.SubjectIPv4, newIP, observation.AttrLiveness, "up")
+	// An mDNS binding is not ownership: a sleep proxy answers for others.
+	rec(observation.SourcePassiveMDNS, observation.SubjectMAC, newMAC, observation.AttrIPBinding, mdnsIP)
+	rec(observation.SourceActiveICMP, observation.SubjectIPv4, mdnsIP, observation.AttrLiveness, "up")
+	// Only the first label: not the exclusion's name.
+	rec(observation.SourceDHCPLeases, observation.SubjectMAC, shortMAC, observation.AttrHostname, "cam")
+	rec(observation.SourceDHCPLeases, observation.SubjectMAC, shortMAC, observation.AttrIPBinding, shortIP)
+	// A device the entity layer has (the harness reconciled it) that reports
+	// the name now is not hidden from the log alone.
+	rec(observation.SourceDHCPLeases, observation.SubjectMAC, exMACa, observation.AttrHostname, target)
+
+	code, body := h.do(h.viewer, "GET", "/api/observations?limit=500", nil)
+	if code != http.StatusOK {
+		t.Fatalf("viewer observations → %d", code)
+	}
+	for _, v := range []string{newMAC, newIP} {
+		if strings.Contains(body, v) {
+			t.Errorf("viewer sees %s of the device at the hidden name: %s", v, body)
+		}
+	}
+	for _, v := range []string{mdnsIP, shortMAC, shortIP, exMACa} {
+		if !strings.Contains(body, v) {
+			t.Errorf("viewer lost %s, which the hidden name does not cover: %s", v, body)
+		}
+	}
+	if _, body := h.do(h.operator, "GET", "/api/observations?limit=500&include_hidden=1", nil); !strings.Contains(body, newMAC) {
+		t.Errorf("operator with include_hidden lost the device: %s", body)
+	}
+}

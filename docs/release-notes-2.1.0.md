@@ -1,0 +1,72 @@
+# Tessera 2.1.0
+
+Tessera 2.1 adds two-step sign-in. After the password, an account enters a
+six-digit code from an authenticator app on a phone. **It is required for
+administrators**, so every administrator sets it up at the next sign-in after
+the upgrade. Have a phone with an authenticator app at hand before you
+install it.
+
+## What's new
+
+- **Two-step sign-in with an authenticator app.** Tessera uses standard
+  time-based codes (RFC 6238), so Microsoft Authenticator, Google
+  Authenticator and other common apps all work. Setting it up takes one QR
+  code and one code from the app. The QR code is drawn by Tessera itself;
+  the key is never sent to another service.
+- **Required for administrators, optional for everyone else.** An
+  administrator without it sets it up as part of signing in, before anything
+  else opens. Operators and viewers can turn it on, or off, under **Settings →
+  Your account**. API tokens are not affected.
+- **Recovery codes.** Ten single-use codes are shown once when you set it up.
+  Each one signs you in once if you lose your phone, and the sign-in tells you
+  how many are left. Make a new set under **Settings → Your account**.
+- **Resets.** **Settings → Users** shows who has two-step sign-in on, and an
+  administrator can reset it for someone else. A sole administrator who has
+  lost both the app and the recovery codes can reset it on the host with
+  `tessera user reset-2fa`.
+- **First-run setup** now goes from creating the administrator straight to
+  setting up the authenticator app, and then to choosing networks.
+
+## Upgrade notes
+
+- **Administrators are signed out by the upgrade** (migration 0033) and set
+  up two-step sign-in when they sign in again: password, then a QR code to
+  scan, then the first code from the app, then the recovery codes to save.
+  Operators and viewers stay signed in.
+- **Save the recovery codes somewhere other than the phone.** They are shown
+  only once. Without the app and without a recovery code, another
+  administrator has to reset your two-step sign-in, or, for a sole
+  administrator, someone with root on the host:
+
+  ```sh
+  sudo tessera user reset-2fa -config /etc/tessera/config.yaml -user <name>
+  ```
+
+  This works with the service running. The account is signed out everywhere
+  and sets up a new app at the next sign-in.
+- **The secret is encrypted with `secret.key`**, like stored controller
+  credentials. Keep that file with your backups. A backup restored onto a
+  server with another key still works, but each account with two-step sign-in
+  signs in once with a recovery code and sets up its app again; Tessera never
+  lets an account past the second step because its key cannot be read. An
+  account with no recovery code left needs a reset. The service log at start
+  says how many accounts are affected.
+- **Phone clocks matter.** Codes are accepted 30 seconds either side of the
+  server's clock. If codes are refused, check that the phone and the Tessera
+  host both set their time automatically.
+- **Behind a reverse proxy**, wrong codes count toward the same per-address
+  sign-in lockout as wrong passwords, as well as a per-account one.
+- **New API routes** for the second step and for Your account are listed in
+  `/api/openapi.json` under "sign-in" and "account". `/api/v1/me` gains a
+  `two_step` object and `/api/v1/users` a `two_step_state` field. Nothing
+  existing changed.
+- **New dependency:** `rsc.io/qr` (BSD 3-Clause) draws the QR code. It is
+  listed in `NOTICE.md`.
+
+## Downgrading
+
+Tessera 2.0 knows nothing of two-step sign-in. Pointed at a 2.1 database, it
+starts, but every account, administrators included, signs in with the
+password alone. Restore the backup you took before the upgrade instead. A 2.1
+backup cannot be restored into 2.0: its restore refuses a database from a
+newer version.

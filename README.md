@@ -55,6 +55,10 @@ Screenshots use the built-in demo network (`tessera demo -full`): invented names
 - **Accounts and roles.** Admin, operator and viewer roles, API tokens with an
   optional expiry, and sign-out everywhere else. Viewers never see hidden
   devices.
+- **Two-step sign-in.** A six-digit code from an authenticator app after the
+  password: Microsoft Authenticator, Google Authenticator or any app that
+  supports standard time-based codes. Required for administrators, optional
+  for everyone else, with single-use recovery codes.
 - **Light, dark or system appearance**, plus text size and density, chosen per
   user from the switch in the header.
 - **Exports and diffs.** JSON and CSV exports, NetBox and phpIPAM import files,
@@ -133,15 +137,33 @@ Open `http://<host>:10404`. Tessera listens on all interfaces by default. The
 first-run wizard asks for a one-time setup token, so only someone with access to
 the host can claim a new install. Read it with
 `sudo cat /var/lib/tessera/setup-token` or find it in the service log
-(`journalctl -u tessera`). Then create the admin account and, if you like,
-choose which networks to scan and which sources to connect. Nothing is probed
-until you confirm the ranges.
+(`journalctl -u tessera`). Then create the admin account and set up two-step
+sign-in: scan the QR code with an authenticator app on your phone, enter the
+code it shows, and save the recovery codes. After that, if you like, choose
+which networks to scan and which sources to connect. Nothing is probed until
+you confirm the ranges.
 
 For scripted installs, `tessera setup -non-interactive -admin-user …
 -admin-password … -bind lan …` writes the config and environment file instead
 of using the web wizard. The master key that encrypts stored credentials is
 generated in the data directory (`secret.key`) when `TESSERA_SECRET_KEY` is not
 set.
+
+## Upgrading to 2.1
+
+**Administrators set up two-step sign-in at their next sign-in.** The upgrade
+(migration 0033) signs administrators out. When they sign in again, Tessera
+asks for the password, then shows a QR code to scan with an authenticator app
+(Microsoft Authenticator, Google Authenticator or another standard app), and
+then ten recovery codes to keep. Have a phone at hand before you upgrade.
+Operators and viewers stay signed in and can turn it on under **Settings →
+Your account**. API tokens keep working.
+
+If an administrator loses the app and the recovery codes, another
+administrator can reset it in **Settings → Users**; a sole administrator can
+run `sudo tessera user reset-2fa -config /etc/tessera/config.yaml -user <name>`
+on the host (see [SECURITY.md](SECURITY.md#two-step-sign-in)). The
+[2.1.0 release notes](docs/release-notes-2.1.0.md) have the details.
 
 ## Upgrading from 1.x
 
@@ -257,6 +279,10 @@ go build -tags pcap -o tessera ./cmd/tessera   # passive sensor (needs libpcap)
 # Apply schema migrations and exit.
 ./tessera migrate -config configs/tessera.example.yaml
 
+# Clear one account's two-step sign-in and sign it out everywhere, for an
+# administrator locked out of the app and the recovery codes.
+./tessera user reset-2fa -config configs/tessera.example.yaml -user ada
+
 # Export the inventory (JSON/CSV, or NetBox/phpIPAM import files). Hidden
 # devices are left out unless -include-hidden is given.
 ./tessera export -config configs/tessera.example.yaml -list
@@ -274,7 +300,7 @@ go build -tags pcap -o tessera ./cmd/tessera   # passive sensor (needs libpcap)
 ./tessera run -config configs/tessera.example.yaml
 ```
 
-`run` and `migrate` need `-config`, naming a file that exists. Without one they
+`run`, `migrate` and `user reset-2fa` need `-config`, naming a file that exists. Without one they
 stop with an error that names the path they looked for.
 
 The [Makefile](Makefile) wraps the common tasks: `make build`, `make build-pcap`,
@@ -313,6 +339,17 @@ The UI has a **login page** and **multi-user accounts** with three roles: **admi
 (read-only, and never shown hidden devices).
 On first run the admin account is created with the one-time setup token; add more
 users in **Settings → Users**.
+
+**Two-step sign-in** asks for a six-digit code from an authenticator app after
+the password. It is required for administrators, who set it up at their first
+sign-in, and optional for operators and viewers, who turn it on under
+**Settings → Your account**. Ten single-use recovery codes are shown once when
+it is set up. **Settings → Users** shows who has it on and lets an
+administrator reset someone else's. The secret is encrypted with the same
+master key as stored credentials; restoring a backup onto a server with a
+different `secret.key` means each affected account signs in once with a
+recovery code and sets up its app again. See
+[SECURITY.md](SECURITY.md#two-step-sign-in).
 
 A sign-in lasts seven days. The database keeps only a hash of each session
 token, so a copy of it holds no working sign-in. Backups leave sessions out

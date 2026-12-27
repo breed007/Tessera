@@ -74,6 +74,17 @@ func TestUnknownAPIPathIsAJSONNotFound(t *testing.T) {
 			}
 		}
 	}
+	// Without a session, bare /api is refused like /api/, not answered.
+	for _, path := range []string{"/api", "/api/"} {
+		resp, err := noRedirect.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("unauthenticated GET %s → %d, want 401", path, resp.StatusCode)
+		}
+	}
 	// The static UI still answers outside /api/.
 	resp, err := http.Get(ts.URL + "/")
 	if err != nil {

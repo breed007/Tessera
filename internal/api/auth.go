@@ -69,7 +69,7 @@ func bearerToken(r *http.Request) string {
 // publicPath reports whether a path is reachable without authentication: static
 // UI, login, and (only while unconfigured) the first-run setup endpoints.
 func (s *Server) publicPath(path string) bool {
-	if !strings.HasPrefix(path, "/api/") {
+	if path != "/api" && !strings.HasPrefix(path, "/api/") {
 		return true // static UI assets (hold no data)
 	}
 	switch path {

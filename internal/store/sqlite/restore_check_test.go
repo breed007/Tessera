@@ -29,7 +29,7 @@ func migratedFile(t *testing.T) string {
 		VALUES (1, 'bob', 'x', 'viewer', '2026-11-01T08:00:00.000Z', '2026-11-01T08:00:00.000Z')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.Exec(`INSERT INTO sessions VALUES ('synthetic-hash', 1, 'bob', 'viewer', '2099-01-01T00:00:00.000Z')`); err != nil {
+	if _, err := st.db.Exec(`INSERT INTO sessions (token_hash, user_id, username, role, expires_at) VALUES ('synthetic-hash', 1, 'bob', 'viewer', '2099-01-01T00:00:00.000Z')`); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -89,7 +89,7 @@ func TestCheckRestoreRefusesASessionTrigger(t *testing.T) {
 	p := migratedFile(t)
 	sum := sha256.Sum256([]byte("synthetic-evil-token"))
 	tamper(t, p, `CREATE TRIGGER t AFTER DELETE ON sessions BEGIN
-		INSERT OR IGNORE INTO sessions VALUES ('`+hex.EncodeToString(sum[:])+`', 1, 'bob', 'admin', '2099-01-01T00:00:00.000Z'); END`)
+		INSERT OR IGNORE INTO sessions (token_hash, user_id, username, role, expires_at) VALUES ('`+hex.EncodeToString(sum[:])+`', 1, 'bob', 'admin', '2099-01-01T00:00:00.000Z'); END`)
 	err := CheckRestore(context.Background(), p)
 	if !errors.Is(err, ErrForeignSchema) {
 		t.Fatalf("trigger → %v, want ErrForeignSchema", err)

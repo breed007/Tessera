@@ -428,6 +428,10 @@ it on. When on, Tessera downloads
 Ubiquiti's public device list from static.ui.com to its data directory, at most
 once a week, keeps the last good copy, and uses it for names and port counts;
 using the list is subject to Ubiquiti's terms. Turning it off removes the copy.
+The download honors the standard `HTTPS_PROXY` and `NO_PROXY` environment
+variables. It never connects to a private or local address, with one
+exception: the proxy those variables name. TLS still checks static.ui.com's
+certificate through the proxy.
 Without a port count from either, the patch-panel view shows only the ports in
 use and says so.
 

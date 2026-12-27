@@ -25,20 +25,48 @@ func isFilePath(dsn string) bool {
 	return dsn != "" && !strings.HasPrefix(dsn, ":memory:") && !strings.HasPrefix(dsn, "file:")
 }
 
+// FilePath returns the file a plain-path DSN names, and false for an
+// in-memory database or a file: URI. A plain path may carry a query
+// ("tessera.db?_pragma=busy_timeout(5000)"); the driver opens the file
+// before the first '?', so this drops the query the same way. Every file
+// Tessera keeps beside the database (.restore, .prev, backups) is named from
+// this path, not from the DSN.
+func FilePath(dsn string) (string, bool) {
+	if !isFilePath(dsn) {
+		return "", false
+	}
+	if i := strings.IndexByte(dsn, '?'); i >= 1 {
+		dsn = dsn[:i]
+	}
+	return dsn, true
+}
+
+// ownedSiblings are the files beside the database that Tessera writes: its
+// SQLite sidecars, the database a restore set aside (and that one's
+// sidecars), and a staged restore. They hold the same data, so they get the
+// same treatment.
+var ownedSiblings = []string{"-wal", "-shm", "-journal", ".prev", ".prev-wal", ".prev-shm", ".restore"}
+
 // restrictDBFiles creates the database at path owner-only if it does not
-// exist yet, and removes access for other users from it and its sidecar
-// files if it does. Bits the operator already removed stay removed: it never
-// grants anything.
+// exist yet, and removes access for other users from it and the sibling
+// files it owns if they exist. Bits the operator already removed stay
+// removed: it never grants anything.
 func restrictDBFiles(path string) error {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, newFileMode)
 	switch {
 	case err == nil:
-		return f.Close() // SQLite takes an empty file as a new database
-	case !errors.Is(err, fs.ErrExist):
+		if err := f.Close(); err != nil { // SQLite takes an empty file as a new database
+			return err
+		}
+	case errors.Is(err, fs.ErrExist):
+		if err := stripOther(path); err != nil {
+			return err
+		}
+	default:
 		return err
 	}
-	for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
-		if err := stripOther(p); err != nil {
+	for _, sfx := range ownedSiblings {
+		if err := stripOther(path + sfx); err != nil {
 			return err
 		}
 	}

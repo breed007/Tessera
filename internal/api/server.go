@@ -27,6 +27,7 @@ import (
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/settings"
 	"github.com/breed007/Tessera/internal/store"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 	"github.com/breed007/Tessera/internal/web"
 )
 
@@ -141,7 +142,7 @@ func New(opts Options) *Server {
 		token:         opts.Token,
 		tls:           opts.TLS,
 		dataDir:       opts.DataDir,
-		dsn:           opts.DSN,
+		dsn:           dbPath(opts.DSN),
 		allowInsecure: opts.AllowInsecure,
 		setupToken:    opts.SetupToken,
 		setupFile:     opts.SetupTokenFile,
@@ -533,4 +534,14 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 		log.Debug("api request", "method", r.Method, "path", r.URL.Path)
 	})
+}
+
+// dbPath is the database file the backup, restore and size code works on:
+// the DSN without the query a plain path may carry, or the DSN unchanged
+// when it is not a plain path.
+func dbPath(dsn string) string {
+	if path, ok := sqlite.FilePath(dsn); ok {
+		return path
+	}
+	return dsn
 }

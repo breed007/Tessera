@@ -599,6 +599,11 @@ func buildEnricher(cfg config.Config) (fingerbank.Enricher, error) {
 // discarded, so a bad upload can never replace a working database. The replaced
 // DB is kept as <dsn>.prev for one generation, and is put back if the swap fails.
 func applyPendingRestore(dsn string, log *slog.Logger) {
+	// The swap works on files, so a query on a plain-path DSN is not part
+	// of any name here (the restore endpoint stages under the same path).
+	if path, ok := sqlite.FilePath(dsn); ok {
+		dsn = path
+	}
 	restore := dsn + ".restore"
 	if _, err := os.Stat(restore); err != nil {
 		return // nothing staged

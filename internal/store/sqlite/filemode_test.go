@@ -117,3 +117,86 @@ func countMigrations(path string) (int, error) {
 	defer st.Close()
 	return st.AppliedMigrations(context.Background())
 }
+
+// A plain path with a query opens the file before the '?', like the driver
+// does: the real database is the one made owner-only, and no empty file
+// appears under the literal DSN.
+func TestQueryDSNTightensTheRealFile(t *testing.T) {
+	withUmask(t, 0)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tessera.db")
+	dsn := path + "?_pragma=busy_timeout(5000)"
+	st, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, err := os.Stat(dsn); !os.IsNotExist(err) {
+		t.Errorf("stray file at the literal DSN (%v)", err)
+	}
+	if got := perm(t, path); got != 0o600 {
+		t.Errorf("database mode %o, want 600", got)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := perm(t, path); got != 0o640 {
+		t.Errorf("reopened database mode %o, want 640 (other access removed)", got)
+	}
+}
+
+func TestFilePath(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"/var/lib/tessera/tessera.db":                    "/var/lib/tessera/tessera.db",
+		"/var/lib/tessera/tessera.db?_pragma=foo(1)&x=y": "/var/lib/tessera/tessera.db",
+		"tessera.db?": "tessera.db",
+	} {
+		if got, ok := FilePath(dsn); !ok || got != want {
+			t.Errorf("FilePath(%q) = %q, %v; want %q", dsn, got, ok, want)
+		}
+	}
+	for _, dsn := range []string{"", ":memory:", "file:tessera.db?mode=ro"} {
+		if _, ok := FilePath(dsn); ok {
+			t.Errorf("FilePath(%q) reported a plain file", dsn)
+		}
+	}
+}
+
+// The database a restore set aside, and a staged restore, hold the same data
+// as the live one, so opening the database tightens them too. On Docker and
+// other installs without the package scripts, nothing else would.
+func TestOwnedSiblingsLoseOtherAccess(t *testing.T) {
+	withUmask(t, 0)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tessera.db")
+	for _, sfx := range []string{".prev", ".prev-wal", ".restore"} {
+		if err := os.WriteFile(path+sfx, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unrelated := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(unrelated, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, sfx := range []string{".prev", ".prev-wal", ".restore"} {
+		if got := perm(t, path+sfx); got != 0o640 {
+			t.Errorf("%s mode %o, want 640", sfx, got)
+		}
+	}
+	if got := perm(t, unrelated); got != 0o644 {
+		t.Errorf("a file Tessera does not own changed to %o", got)
+	}
+}

@@ -39,9 +39,9 @@ type Store struct {
 // write, enforced foreign keys, and a busy timeout so the append path and the
 // reconcile transaction don't trip over each other under load.
 func Open(dsn string) (*Store, error) {
-	if isFilePath(dsn) {
-		if err := restrictDBFiles(dsn); err != nil {
-			return nil, fmt.Errorf("sqlite: set the mode of %q: %w", dsn, err)
+	if path, ok := FilePath(dsn); ok {
+		if err := restrictDBFiles(path); err != nil {
+			return nil, fmt.Errorf("sqlite: set the mode of %q: %w", path, err)
 		}
 	}
 	db, err := sql.Open("sqlite", dsn)

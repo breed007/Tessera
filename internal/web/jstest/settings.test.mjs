@@ -252,3 +252,82 @@ test("every section reads as sentence case, with no arrows and no UK spellings",
   const words = all.match(/\b[A-Z]{5,}\b/g) || [];
   assert.deepEqual(words.filter((w) => !["NOTICE", "NTLM", "HTTPS", "UPNP", "SNMP", "ICMP", "DHCP", "ESPHOME"].includes(w)), []);
 });
+
+// ── two-step sign-in (2.1.0) ──
+
+test("a typed code is told apart: six digits from the app, sixteen characters for recovery", () => {
+  assert.equal(S.codeKind("123456"), "app");
+  assert.equal(S.codeKind(" 123 456 "), "app");
+  assert.equal(S.codeKind("12345"), "");
+  assert.equal(S.codeKind("abcd-efgh-jkmn-pqrs"), "recovery");
+  assert.equal(S.codeKind("ABCD EFGH JKMN PQRS"), "recovery");
+  assert.equal(S.codeKind("abcd-efgh"), "");
+  assert.equal(S.codeKind(""), "");
+  assert.equal(S.groupKey("ABCDEFGHIJKLMNOP"), "ABCD EFGH IJKL MNOP");
+});
+
+test("each refused step says what to do next", () => {
+  assert.match(S.stepSaid("bad_code"), /newest code/);
+  assert.match(S.stepSaid("expired"), /password again/);
+  assert.match(S.stepSaid("recovery_only"), /recovery codes/);
+  assert.match(S.stepSaid("two_step_unreadable"), /administrator to reset/);
+  assert.match(S.stepSaid("anything", 429), /Wait a minute/);
+  assert.equal(S.stepSaid("unknown"), "");
+});
+
+test("enrollment shows the QR code, the key in fours, and a one-time-code field", () => {
+  const html = S.enrollHTML({ secret: "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", qr_svg: '<svg role="img" aria-label="QR code"></svg>' }, "en");
+  assert.match(html, /<svg role="img"/);
+  assert.match(html, /ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567/);
+  assert.match(html, /id="en-code"[^>]*inputmode="numeric"[^>]*autocomplete="one-time-code"/);
+  assert.match(html, /<label for="en-code">/);
+  assert.match(text(html), /Microsoft Authenticator, Google Authenticator/);
+  assert.match(html, /id="en-key-result" role="status"/);
+});
+
+test("recovery codes are listed once with a copy button, and the copy names the account", () => {
+  const codes = ["aaaa-bbbb-cccc-dddd", "eeee-ffff-gggg-hhhh"];
+  const html = S.recoveryCodesHTML(codes, "cc");
+  assert.equal((html.match(/<li>/g) || []).length, 2);
+  assert.match(html, /id="cc-copy"/);
+  assert.match(S.recoveryCodesText(codes, "ada"), /^Tessera recovery codes for ada\. Each works once\.\naaaa-bbbb-cccc-dddd\neeee-ffff-gggg-hhhh\n$/);
+});
+
+test("Your account offers two-step sign-in by role and state", () => {
+  const off = text(S.twoStepHTML({ enabled: false }, "operator"));
+  assert.match(off, /^Two-step sign-in Off\./);
+  assert.match(off, /Turn on two-step sign-in/);
+  const adminOff = text(S.twoStepHTML({ enabled: false, required: true }, "admin"));
+  assert.match(adminOff, /Required for administrators/);
+
+  const on = S.twoStepHTML({ enabled: true, recovery_codes_left: 2 }, "operator");
+  assert.match(text(on), /2 recovery codes left\. Make new ones soon\./);
+  assert.match(on, /id="ts-off-form"/);
+  assert.match(on, /id="ts-rc-code"[^>]*inputmode="numeric"[^>]*autocomplete="one-time-code"/);
+
+  const admin = S.twoStepHTML({ enabled: true, required: true, recovery_codes_left: 10 }, "admin");
+  assert.doesNotMatch(admin, /ts-off-form/);
+  assert.match(text(admin), /cannot be turned off/);
+  assert.match(text(S.twoStepHTML({ enabled: true, unreadable: true, recovery_codes_left: 0 }, "admin")), /cannot read your authenticator setup.*no recovery codes left/);
+
+  // The section joins Your account only for a signed-in account.
+  assert.match(S.accountHTML("ada", "admin", { enabled: true }), /id="ts-section"/);
+  assert.doesNotMatch(S.accountHTML("ada", "admin", null), /ts-section/);
+});
+
+test("the Users list says who has two-step sign-in and offers a reset for others", () => {
+  const users = [
+    { id: 1, username: "ada", role: "admin", created_at: iso(48), two_step: true, two_step_state: "on" },
+    { id: 2, username: "bea", role: "admin", created_at: iso(24), two_step: false, two_step_state: "off" },
+    { id: 3, username: "otto", role: "operator", created_at: iso(5), two_step: true, two_step_state: "unreadable" },
+    { id: 4, username: "vic", role: "viewer", created_at: iso(5), two_step: false, two_step_state: "off" },
+  ];
+  const html = S.usersHTML(users, "ada", [], { when });
+  const t = text(html);
+  assert.match(t, /Two-step sign-in on\./);
+  assert.match(t, /not set up yet; required at the next sign-in/);
+  assert.match(t, /this server cannot read it/);
+  assert.match(t, /Two-step sign-in off\./);
+  const resets = html.match(/<li class="ko set-user" id="user-(\d)"[\s\S]*?<\/li>/g).filter((li) => /data-user-act="two-step"/.test(li));
+  assert.deepEqual(resets.map((li) => li.match(/id="user-(\d)"/)[1]), ["3"]);
+});

@@ -313,6 +313,43 @@
       <p id="setup-error" class="setup-error" role="alert"></p>
       <button type="submit" class="button primary">Create the administrator</button>
     </form>
+
+    <!-- Two-step sign-in (2.1.0): the second step after the password. -->
+    <form id="code-form" class="login-card setup-card hidden" aria-labelledby="cf-title" novalidate>
+      <img class="logo-lg" src="icons/tessera-icon.svg" alt="">
+      <h1 id="cf-title" tabindex="-1">Enter your sign-in code</h1>
+      <p class="setup-intro" id="cf-intro">Open your authenticator app and enter the 6-digit code it shows for Tessera.</p>
+      <div class="control">
+        <label for="cf-code" id="cf-label">Code from your app</label>
+        <input class="input" type="text" id="cf-code" autocomplete="one-time-code" inputmode="numeric" spellcheck="false" aria-describedby="cf-intro">
+      </div>
+      <p id="cf-error" class="setup-error" role="alert"></p>
+      <button type="submit" class="button primary">Sign in</button>
+      <div class="step-links">
+        <button type="button" class="button quiet" id="cf-switch">Use a recovery code instead</button>
+        <button type="button" class="button quiet" id="cf-restart">Start over</button>
+      </div>
+    </form>
+
+    <form id="enroll-form" class="login-card setup-card enroll-card hidden" aria-labelledby="ef-title" novalidate>
+      <img class="logo-lg" src="icons/tessera-icon.svg" alt="">
+      <h1 id="ef-title" tabindex="-1">Set up two-step sign-in</h1>
+      <p class="setup-intro" id="ef-intro">Administrators sign in with a password and a code from an authenticator app on their phone. It takes a minute, once.</p>
+      <div id="ef-body"></div>
+      <p id="ef-error" class="setup-error" role="alert"></p>
+      <button type="submit" class="button primary">Turn on two-step sign-in</button>
+      <div class="step-links">
+        <button type="button" class="button quiet" id="ef-restart">Start over</button>
+      </div>
+    </form>
+
+    <section id="codes-card" class="login-card setup-card enroll-card hidden" aria-labelledby="cc-title">
+      <img class="logo-lg" src="icons/tessera-icon.svg" alt="">
+      <h1 id="cc-title" tabindex="-1">Save your recovery codes</h1>
+      <p class="setup-intro" id="cc-intro">Each code signs you in once if you lose your phone. Tessera keeps only a fingerprint of them and cannot show them again. Keep them somewhere safe that is not this device.</p>
+      <div id="cc-body"></div>
+      <button type="button" class="button primary" id="cc-done">I have saved them, continue</button>
+    </section>
   </div>
 
   <script src="icons.js"></script>

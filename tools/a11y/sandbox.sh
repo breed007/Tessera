@@ -7,10 +7,16 @@
 # Every collector, the sweep, alerts and webhooks are off in the config, and
 # the database is new, so no settings stored in it can turn them back on.
 # The devices come from `tessera demo -full` (documentation MACs, private
-# addresses, invented names). The script adds an administrator (ada) and a
-# viewer (vera), two exclusions, an accepted finding and a few changes, and
-# leaves admin.jar and viewer.jar in the work directory. Stop the server with
-# the PID it prints.
+# addresses, invented names). The script adds an administrator (ada), an
+# operator (otto) and a viewer (vera), two exclusions, an accepted finding
+# and a few changes, and leaves admin.jar and viewer.jar in the work
+# directory. Stop the server with the PID it prints.
+#
+# Two-step sign-in is required for administrators, so ada sets up an
+# authenticator as the first-run setup asks; otto turns it on as an
+# operator may, and vera leaves it off. The synthetic TOTP secrets are kept
+# in ada.totp and otto.totp in the work directory; `node tools/a11y/totp.mjs
+# "$(cat ada.totp)"` prints a current code for signing in by hand.
 #
 # -trouble also starts tools/a11y/fakecontroller on 127.0.0.1 (port + 1) and
 # points the UniFi collector at it, so the sources and coverage screens show
@@ -101,9 +107,20 @@ until curl -fs "$base/api/setup/status" > /dev/null 2>&1; do
 done
 
 json='Content-Type: application/json'
+secret_of() { node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{process.stdout.write(JSON.parse(s).secret||"")})'; }
+code_of() { node "$repo/tools/a11y/totp.mjs" "$1"; }
+# Setup creates ada and goes on to the enrollment step; the jar carries the
+# sign-in between the steps.
 curl -fs -c "$dir/admin.jar" -H "$json" -d '{"username":"ada","password":"synthetic-pass-123"}' "$base/api/setup" > /dev/null
+curl -fs -b "$dir/admin.jar" -c "$dir/admin.jar" -H "$json" -d '{}' "$base/api/login/enroll" | secret_of > "$dir/ada.totp"
+curl -fs -b "$dir/admin.jar" -c "$dir/admin.jar" -H "$json" -d "{\"code\":\"$(code_of "$(cat "$dir/ada.totp")")\"}" "$base/api/login/enroll/confirm" > /dev/null
+grep -q tessera_session "$dir/admin.jar" || { echo "sandbox: ada did not finish two-step setup" >&2; kill $pid $fake; exit 1; }
 curl -fs -b "$dir/admin.jar" -H "$json" -d '{"username":"vera","password":"synthetic-pass-456","role":"viewer"}' "$base/api/users" > /dev/null
+curl -fs -b "$dir/admin.jar" -H "$json" -d '{"username":"otto","password":"synthetic-pass-789","role":"operator"}' "$base/api/users" > /dev/null
 curl -fs -c "$dir/viewer.jar" -H "$json" -d '{"username":"vera","password":"synthetic-pass-456"}' "$base/api/login" > /dev/null
+curl -fs -c "$dir/otto.jar" -H "$json" -d '{"username":"otto","password":"synthetic-pass-789"}' "$base/api/login" > /dev/null
+curl -fs -b "$dir/otto.jar" -H "$json" -d '{"password":"synthetic-pass-789"}' "$base/api/me/two-step/setup" | secret_of > "$dir/otto.totp"
+curl -fs -b "$dir/otto.jar" -H "$json" -d "{\"code\":\"$(code_of "$(cat "$dir/otto.totp")")\"}" "$base/api/me/two-step/confirm" > /dev/null
 curl -fs -b "$dir/admin.jar" -H "$json" -d '{"target":"10.10.20.0/28","reach":"no-probe","reason":"Fragile sensors","expires_in_days":30}' "$base/api/exclusions" > /dev/null
 curl -fs -b "$dir/admin.jar" -H "$json" -d '{"target":"00:00:5e:00:53:05","reach":"no-alert","reason":"Lab storage"}' "$base/api/exclusions" > /dev/null
 curl -fs -b "$dir/admin.jar" -H "$json" -d '{"stable_id":"mac:00:00:5e:00:53:05","proto":"tcp","port":2049,"note":"Read-only export for backups"}' "$base/api/security/suppress" > /dev/null

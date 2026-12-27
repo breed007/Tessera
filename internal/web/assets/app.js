@@ -78,6 +78,7 @@ async function showAuth() {
   shellInert(true);
   let st = { first_run: false, token_required: false };
   try { st = await fetch("/api/setup/status").then((r) => r.json()); } catch {}
+  for (const id of ["code-form", "enroll-form", "codes-card"]) $(id).classList.add("hidden");
   $("setup-form").classList.toggle("hidden", !st.first_run);
   $("login-form").classList.toggle("hidden", st.first_run);
   $("su-token-row").classList.toggle("hidden", !st.token_required);
@@ -91,15 +92,178 @@ function hideLogin() { $("login").classList.add("hidden"); shellInert(false); }
 
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
-  $("login-error").textContent = "";
+  const err = $("login-error");
+  err.textContent = "";
+  let r, out;
   try {
-    await fetch("/api/login", {
+    r = await fetch("/api/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: $("login-user").value, password: $("login-pass").value }),
-    }).then((r) => { drain(r); if (!r.ok) throw 0; });
-    location.reload();
-  } catch { $("login-error").textContent = "Invalid username or password"; }
+    });
+    out = await r.json().catch(() => ({}));
+  } catch { err.textContent = "Tessera did not answer. Check that the service is running, then try again."; return; }
+  if (r.status === 429) { err.textContent = window.TesseraSettings.stepSaid("", 429); return; }
+  if (!r.ok) { err.textContent = window.TesseraSettings.stepSaid(out.reason) || "Invalid username or password"; return; }
+  $("login-pass").value = "";
+  if (out.second_step) { showStep(out, false); return; }
+  location.reload();
 };
+
+// ── two-step sign-in (2.1.0) ──
+// After the password: a code from the app (or a recovery code), or, for an
+// administrator who has none yet, setting up the app. The server holds the
+// sign-in in a short-lived cookie between the steps; nothing behind this
+// overlay opens until it answers with a session.
+
+const authCard = (id) => {
+  for (const c of ["login-form", "setup-form", "code-form", "enroll-form", "codes-card"]) $(c).classList.toggle("hidden", c !== id);
+};
+let afterSetup = false; // the first administrator goes on to the guided start
+
+function showStep(out, fromSetup) {
+  afterSetup = afterSetup || fromSetup;
+  if (out.second_step === "enroll") return showEnroll(out);
+  showCode(out.recovery_only);
+}
+
+function codeMode(recovery) {
+  const f = $("code-form");
+  f.dataset.mode = recovery ? "recovery" : "app";
+  $("cf-label").textContent = recovery ? "Recovery code" : "Code from your app";
+  $("cf-code").inputMode = recovery ? "text" : "numeric";
+  $("cf-code").autocomplete = recovery ? "off" : "one-time-code";
+  $("cf-switch").textContent = recovery ? "Use a code from your app instead" : "Use a recovery code instead";
+  $("cf-intro").textContent = recovery
+    ? "Enter one of the recovery codes you saved when you set up two-step sign-in. Each works once."
+    : "Open your authenticator app and enter the 6-digit code it shows for Tessera.";
+}
+
+function showCode(recoveryOnly) {
+  authCard("code-form");
+  $("code-form").dataset.only = recoveryOnly ? "recovery" : "";
+  codeMode(!!recoveryOnly);
+  $("cf-switch").classList.toggle("hidden", !!recoveryOnly);
+  if (recoveryOnly) $("cf-intro").textContent = "This server cannot check codes from your app; it was probably restored from another server's backup. Enter one of your recovery codes, then set up your app again.";
+  $("cf-code").value = "";
+  $("cf-error").textContent = "";
+  $("cf-code").focus();
+}
+
+// stepPost sends a second-step request and sorts the answer: done, a
+// refusal to show, or a sign-in that has to start again.
+async function stepPost(path, body, errEl) {
+  let r, out;
+  try {
+    r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    out = await r.json().catch(() => ({}));
+  } catch { errEl.textContent = "Tessera did not answer. Check that the service is running, then try again."; return null; }
+  if (r.ok) return out;
+  if (out.reason === "expired") { restartSignIn(window.TesseraSettings.stepSaid("expired")); return null; }
+  errEl.textContent = window.TesseraSettings.stepSaid(out.reason, r.status) || `Not signed in: ${out.error || r.statusText}.`;
+  return null;
+}
+
+function restartSignIn(msg) {
+  // The pending sign-in on the server simply runs out; a new password
+  // step replaces its cookie.
+  afterSetup = false;
+  authCard("login-form");
+  $("login-error").textContent = msg || "";
+  $("login-user").focus();
+}
+$("cf-restart").onclick = () => restartSignIn("");
+$("ef-restart").onclick = () => restartSignIn("");
+$("cf-switch").onclick = () => {
+  codeMode($("code-form").dataset.mode !== "recovery");
+  $("cf-error").textContent = "";
+  $("cf-code").value = "";
+  $("cf-code").focus();
+};
+
+$("code-form").onsubmit = (e) => {
+  e.preventDefault();
+  mutate(async () => {
+    const S = window.TesseraSettings, err = $("cf-error");
+    err.textContent = "";
+    const code = $("cf-code").value.trim();
+    const want = $("code-form").dataset.mode === "recovery" ? "recovery" : "app";
+    if (S.codeKind(code) !== want) {
+      err.textContent = want === "app" ? "Enter the 6 digits the app shows." : "A recovery code has 16 letters and digits, like xxxx-xxxx-xxxx-xxxx.";
+      $("cf-code").focus();
+      return;
+    }
+    const out = await stepPost("/api/login/code", { code }, err);
+    if (!out) { $("cf-code").select(); return; }
+    if (out.second_step === "enroll") { showEnroll(out); return; }
+    if (out.recovery_codes_left !== undefined) { showCodesLeft(out.recovery_codes_left); return; }
+    finishSignIn();
+  });
+};
+
+function finishSignIn() {
+  if (afterSetup) location.hash = "#welcome";
+  location.reload();
+}
+
+async function showEnroll(out) {
+  const S = window.TesseraSettings;
+  authCard("enroll-form");
+  $("ef-error").textContent = "";
+  $("ef-intro").textContent = out && out.recovery_codes_left !== undefined
+    ? `Signed in with a recovery code (${out.recovery_codes_left} left). Now set up your authenticator app again; your remaining codes are replaced by new ones.`
+    : afterSetup
+      ? "One more step. Administrators sign in with a password and a code from an authenticator app on their phone. It takes a minute, once."
+      : "Administrators sign in with a password and a code from an authenticator app on their phone. Set it up now; it takes a minute, once.";
+  $("ef-body").innerHTML = "";
+  $("ef-title").focus();
+  const e = await stepPost("/api/login/enroll", {}, $("ef-error"));
+  if (!e) return;
+  $("ef-body").innerHTML = S.enrollHTML(e, "en");
+  $("en-key-copy").onclick = () => copyText(e.secret, $("en-key-result"), "Key copied.");
+}
+
+$("enroll-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  mutate(async () => {
+    const S = window.TesseraSettings, err = $("ef-error");
+    err.textContent = "";
+    const input = $("en-code");
+    if (!input) return;
+    if (S.codeKind(input.value) !== "app") { err.textContent = "Enter the 6 digits the app shows."; input.focus(); return; }
+    const out = await stepPost("/api/login/enroll/confirm", { code: input.value.trim() }, err);
+    if (!out) { input.select(); return; }
+    showCodes(out.recovery_codes || [], out.username);
+  });
+};
+
+function showCodes(codes, username) {
+  const S = window.TesseraSettings;
+  authCard("codes-card");
+  $("cc-title").textContent = "Save your recovery codes";
+  $("cc-intro").textContent = "Two-step sign-in is on. Each code below signs you in once if you lose your phone. Tessera keeps only a fingerprint of them and cannot show them again. Keep them somewhere safe that is not this device.";
+  $("cc-body").innerHTML = S.recoveryCodesHTML(codes, "cc");
+  $("cc-copy").onclick = () => copyText(S.recoveryCodesText(codes, username), $("cc-copy-result"), "Codes copied.");
+  $("cc-done").textContent = "I have saved them, continue";
+  $("cc-title").focus();
+}
+
+function showCodesLeft(left) {
+  authCard("codes-card");
+  $("cc-title").textContent = "Signed in with a recovery code";
+  $("cc-intro").textContent = left > 0
+    ? `That code is now used up. You have ${left} left. If you have lost your phone, set up a new app under Settings, Your account.`
+    : "That was your last recovery code. Make new ones under Settings, Your account, before you sign out.";
+  $("cc-body").innerHTML = "";
+  $("cc-done").textContent = "Continue";
+  $("cc-title").focus();
+}
+$("cc-done").onclick = () => finishSignIn();
+
+// copyText puts text on the clipboard and says whether it worked.
+async function copyText(text, out, said) {
+  try { await navigator.clipboard.writeText(text); out.textContent = said; }
+  catch { out.textContent = "Could not copy. Select the text and copy it by hand."; }
+}
 
 // First-run setup (U7): the one-time token when the install asks for one,
 // then the first administrator. Each refusal says what to do next.
@@ -124,8 +288,12 @@ $("setup-form").onsubmit = async (e) => {
   if (r.status === 401 || r.status === 410) drain(r);
   if (r.status === 401) return stop("That setup token is not the one this server printed. Copy it again from the log or the setup-token file; it changes each time the service restarts before setup.", "su-token");
   if (r.status === 410) { location.reload(); return; } // someone finished setup already: sign in
-  if (!r.ok) return stop(`Not set up: ${(await r.json().catch(() => ({}))).error || r.statusText}.`, "su-user");
-  // Signed in as the new administrator: the guided start comes next.
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) return stop(`Not set up: ${out.error || r.statusText}.`, "su-user");
+  // The administrator exists. Two-step sign-in is required for
+  // administrators, so the authenticator app is set up next, then the
+  // guided start.
+  if (out.second_step) { showStep(out, true); return; }
   location.hash = "#welcome";
   location.reload();
 };
@@ -1887,7 +2055,8 @@ const SECTION_RENDER = {
   },
 
   account(body, head) {
-    body.innerHTML = head + SET.accountHTML(me.username, me.role);
+    body.innerHTML = head + SET.accountHTML(me.username, me.role, me.two_step);
+    if (me.two_step) wireTwoStep(body);
     const form = $("st-password"), err = $("pw-error");
     wireSave(form, async () => {
       err.textContent = "";
@@ -2056,6 +2225,17 @@ const SECTION_RENDER = {
         return;
       }
       const act = b.dataset.userAct;
+      if (act === "two-step") {
+        const admin = li.dataset.role === "admin";
+        if (!confirm(`Reset two-step sign-in for ${name}? They are signed out everywhere${admin ? " and set up an authenticator app again at their next sign-in" : " and sign in with their password alone until they turn it on again"}. Only do this if you know it is really them asking.`)) return;
+        mutate(async () => {
+          try { await post(`/api/users/${id}/two-step/reset`, {}); }
+          catch (e) { setSay(`Not reset: ${errText(e)}.`); return; }
+          setSay(`Reset two-step sign-in for ${name}. They are signed out everywhere.`);
+          await reopenUsers(name);
+        });
+        return;
+      }
       if (act === "remove") {
         if (!confirm(`Remove ${name}? They are signed out at once and can no longer sign in.`)) return;
         mutate(async () => {
@@ -2236,6 +2416,112 @@ const SECTION_RENDER = {
     body.innerHTML = head + SET.aboutHTML(v, st.s, !!me.is_admin);
   },
 };
+
+// ── Your account: two-step sign-in ──
+
+// selfPost sends a Your account change and returns the answer, or null after
+// saying why it was refused.
+async function selfPost(path, body, errEl) {
+  let r, out;
+  try {
+    r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    out = await r.json().catch(() => ({}));
+  } catch { errEl.textContent = "Tessera did not answer. Try again."; return null; }
+  if (r.ok) return out;
+  if (r.status === 401 && !out.reason) { showLogin(); return null; }
+  errEl.textContent = SET.stepSaid(out.reason, r.status) || `Not changed: ${out.error || r.statusText}.`;
+  return null;
+}
+
+async function reopenAccount(say) {
+  try { me = await getJSON("/api/me"); } catch { return; }
+  await openSettings(new URLSearchParams("section=account"));
+  if (say) setSay(say);
+}
+
+function wireTwoStep(body) {
+  const sec = $("ts-section");
+  const slot = $("ts-enroll");
+  const closeForms = () => {
+    for (const f of sec.querySelectorAll(".ko-form")) f.classList.add("hidden");
+    for (const b of sec.querySelectorAll("[aria-expanded]")) b.setAttribute("aria-expanded", "false");
+  };
+  const openForm = (btn, form) => {
+    const open = form.classList.contains("hidden");
+    closeForms();
+    form.classList.toggle("hidden", !open);
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) form.querySelector("input").focus();
+  };
+  const madeCodes = (codes, title, say) => {
+    closeForms();
+    slot.innerHTML = SET.twoStepMadeHTML(codes, title);
+    $("ts-rc-copy").onclick = () => copyText(SET.recoveryCodesText(codes, me.username), $("ts-rc-copy-result"), "Codes copied.");
+    $("ts-made-done").onclick = () => reopenAccount(say);
+    slot.querySelector(".set-made").focus();
+  };
+  // enroll shows the QR code and key for a new app, then confirms it.
+  const enroll = (e) => {
+    closeForms();
+    slot.innerHTML = `<form class="set-made" id="ts-enroll-form" role="region" aria-labelledby="ts-enroll-h" tabindex="-1" novalidate><h4 id="ts-enroll-h">Add Tessera to your authenticator app</h4>` +
+      SET.enrollHTML(e, "ts-en") +
+      `<p class="ko-error" id="ts-enroll-error" role="alert"></p><div class="actions"><button type="submit" class="button primary">Turn on two-step sign-in</button><button type="button" class="button quiet" id="ts-enroll-cancel">Cancel</button></div></form>`;
+    $("ts-en-key-copy").onclick = () => copyText(e.secret, $("ts-en-key-result"), "Key copied.");
+    $("ts-enroll-cancel").onclick = () => { slot.innerHTML = ""; sec.querySelector("button").focus(); };
+    $("ts-enroll-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      mutate(async () => {
+        const err = $("ts-enroll-error"), input = $("ts-en-code");
+        err.textContent = "";
+        if (SET.codeKind(input.value) !== "app") { err.textContent = "Enter the 6 digits the app shows."; input.focus(); return; }
+        const out = await selfPost("/api/me/two-step/confirm", { code: input.value.trim() }, err);
+        if (!out) { input.select(); return; }
+        madeCodes(out.recovery_codes || [], "Two-step sign-in is on. Save your recovery codes now",
+          "Two-step sign-in is on. Your other sessions were signed out; this one stays signed in.");
+      });
+    };
+    $("ts-enroll-form").focus();
+  };
+  sec.addEventListener("click", (ev) => {
+    const b = ev.target.closest("#ts-on, [data-ts-open], [data-ts-cancel]");
+    if (!b) return;
+    if (b.hasAttribute("data-ts-cancel")) {
+      const form = b.closest("form");
+      form.classList.add("hidden");
+      const opener = sec.querySelector(`[aria-controls="${form.id}"]`);
+      if (opener) { opener.setAttribute("aria-expanded", "false"); opener.focus(); }
+      return;
+    }
+    openForm(b, $(b.id === "ts-on" ? "ts-on-form" : b.dataset.tsOpen));
+  });
+  sec.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (form.id === "ts-enroll-form") return;
+    ev.preventDefault();
+    const err = form.querySelector(".ko-error");
+    const input = form.querySelector("input");
+    err.textContent = "";
+    mutate(async () => {
+      if (form.id === "ts-on-form" || form.id === "ts-new-form") {
+        if (!input.value) { err.textContent = "Enter your current password."; input.focus(); return; }
+        const e = await selfPost("/api/me/two-step/setup", { password: input.value }, err);
+        if (e) enroll(e);
+        return;
+      }
+      if (form.id === "ts-rc-form") {
+        if (SET.codeKind(input.value) !== "app") { err.textContent = "Enter the 6 digits your app shows."; input.focus(); return; }
+        const out = await selfPost("/api/me/two-step/recovery-codes", { code: input.value.trim() }, err);
+        if (out) madeCodes(out.recovery_codes || [], "Save your new recovery codes now", "New recovery codes made. The old ones no longer work.");
+        return;
+      }
+      if (form.id === "ts-off-form") {
+        if (!input.value) { err.textContent = "Enter your current password."; input.focus(); return; }
+        const out = await selfPost("/api/me/two-step/disable", { password: input.value }, err);
+        if (out) await reopenAccount("Two-step sign-in is off. Your other sessions were signed out; this one stays signed in.");
+      }
+    });
+  });
+}
 
 async function reopenUsers(focusName) {
   await openSettings(new URLSearchParams("section=users"));

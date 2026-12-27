@@ -189,7 +189,7 @@
 
   // ── your account ──
 
-  function accountHTML(username, role) {
+  function accountHTML(username, role, twoStep) {
     return `<p class="set-intro">Signed in as <b>${esc(username)}</b>, ${esc(roleName(role).toLowerCase())}. ${esc(ROLES[role] ? ROLES[role].what : "")}</p>` +
       `<form id="st-password" class="set-form" novalidate><h3>Change your password</h3>` +
       field("pw-cur", "Current password", "", { type: "password", autocomplete: "current-password" }) +
@@ -199,7 +199,122 @@
       `<section class="set-form" aria-labelledby="so-h"><h3 id="so-h">Other sessions</h3>` +
       `<p class="hint" id="so-hint">Signed in on another device or browser you no longer use? Sign it out here. This session stays signed in. Changing your password does this too.</p>` +
       `<div class="set-actions"><button type="button" class="button" id="so-go" aria-describedby="so-hint">Sign out everywhere else</button></div>` +
-      `<p class="set-result" id="so-result" role="status" aria-live="polite"></p></section>`;
+      `<p class="set-result" id="so-result" role="status" aria-live="polite"></p></section>` +
+      (twoStep ? twoStepHTML(twoStep, role) : "");
+  }
+
+  // ── two-step sign-in (2.1.0) ──
+  //
+  // A six-digit code from an authenticator app, or a single-use recovery
+  // code, after the password. Required for administrators. These helpers
+  // serve both the sign-in cards in index.html and Your account.
+
+  // codeKind tells an authenticator code from a recovery code by its shape,
+  // ignoring spaces and dashes: "app", "recovery", or "" for neither.
+  function codeKind(value) {
+    const v = String(value || "").replace(/[\s-]/g, "");
+    if (/^\d{6}$/.test(v)) return "app";
+    if (/^[0-9a-z]{16}$/i.test(v)) return "recovery";
+    return "";
+  }
+
+  // groupKey spaces a key in fours, the way it is easiest to type into an
+  // app by hand. Apps ignore the spaces.
+  const groupKey = (key) => String(key || "").replace(/(.{4})(?=.)/g, "$1 ");
+
+  // stepSaid is what to tell someone whose code was refused, by the reason
+  // the server gave. A wrong code says what most often causes one.
+  function stepSaid(reason, status) {
+    if (status === 429) return "Too many tries. Wait a minute, then try again.";
+    switch (reason) {
+      case "expired": return "That sign-in took too long or had too many tries. Enter your password again.";
+      case "bad_code": return "That code is not right. Use the newest code the app shows for Tessera, and check that your phone's clock is set automatically.";
+      case "recovery_only": return "This server cannot check codes from your app. Enter one of your recovery codes instead.";
+      case "bad_proof": return "The password or code is not right. Try again.";
+      case "two_step_unreadable": return "This server cannot read your two-step sign-in setup, and you have no recovery codes left. Ask an administrator to reset it.";
+      default: return "";
+    }
+  }
+
+  // recoveryCodesHTML lists new recovery codes once, with a way to copy them.
+  // prefix keeps the ids apart between the sign-in card and Your account.
+  function recoveryCodesHTML(codes, prefix) {
+    const p = prefix || "rc";
+    return `<ul class="rc-list" id="${p}-list" aria-label="Recovery codes">${(codes || []).map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ul>` +
+      `<div class="set-copy"><button type="button" class="button" id="${p}-copy">Copy the codes</button></div>` +
+      `<p class="set-result" id="${p}-copy-result" role="status" aria-live="polite"></p>`;
+  }
+
+  // recoveryCodesText is what Copy puts on the clipboard.
+  const recoveryCodesText = (codes, username) =>
+    `Tessera recovery codes for ${username}. Each works once.\n` + (codes || []).join("\n") + "\n";
+
+  // enrollHTML is the QR code, the key for typing in, and the field for the
+  // first code. qrSVG comes from the server, drawn there from the module grid.
+  function enrollHTML(e, prefix) {
+    const p = prefix || "en";
+    return `<ol class="enroll-steps">` +
+      `<li><p>In your authenticator app, add an account and scan this code. Microsoft Authenticator, Google Authenticator and other standard apps work.</p><div class="qr" id="${p}-qr">${e.qr_svg || ""}</div></li>` +
+      `<li><p id="${p}-key-label">Cannot scan it? Choose to enter a key, and type this one. It is time-based.</p>` +
+      `<p class="enroll-key"><code id="${p}-key">${esc(groupKey(e.secret))}</code> <button type="button" class="button quiet" id="${p}-key-copy">Copy the key</button></p>` +
+      `<p class="set-result" id="${p}-key-result" role="status" aria-live="polite"></p></li>` +
+      `<li>` + field(`${p}-code`, "The 6-digit code the app shows", "", { autocomplete: "one-time-code", inputmode: "numeric", hint: "Codes change every 30 seconds. Any current one works." }) + `</li>` +
+      `</ol>`;
+  }
+
+  // twoStepHTML is the Your account section for two-step sign-in.
+  function twoStepHTML(st, role) {
+    const s = st || {};
+    const admin = role === "admin";
+    const head = `<section class="set-form" id="ts-section" aria-labelledby="ts-h"><h3 id="ts-h">Two-step sign-in</h3>`;
+    const proof = (id, label) => field(id, "Current password", "", { type: "password", autocomplete: "current-password", hint: label });
+    if (!s.enabled) {
+      return head +
+        `<p>${admin ? "Required for administrators, and not set up yet." : "Off."} With two-step sign-in, you sign in with your password and a 6-digit code from an authenticator app on your phone, such as Microsoft Authenticator or Google Authenticator. Someone who learns your password still cannot sign in.</p>` +
+        `<div class="set-actions"><button type="button" class="button primary" id="ts-on" aria-expanded="false" aria-controls="ts-on-form">Turn on two-step sign-in</button></div>` +
+        `<form class="ko-form hidden" id="ts-on-form" novalidate>` + proof("ts-on-pass", "To make sure it is you.") +
+        `<p class="ko-error" id="ts-on-error" role="alert"></p><div class="actions"><button type="submit" class="button primary">Continue</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>` +
+        `<div id="ts-enroll"></div></section>`;
+    }
+    const left = Number(s.recovery_codes_left || 0);
+    const leftWords = left === 0
+      ? "You have no recovery codes left. Make new ones now, in case you lose your phone."
+      : `${plural(left, "recovery code", "recovery codes")} left.${left <= 3 ? " Make new ones soon." : ""}`;
+    return head +
+      `<p>On. You sign in with your password and a code from your authenticator app.${admin ? " It is required for administrators, so it cannot be turned off; you can move it to a new app." : ""}</p>` +
+      (s.unreadable ? `<p class="set-warn" role="note">This server cannot read your authenticator setup. It was probably restored from another server's backup. Set up your app again below.</p>` : "") +
+      `<p class="hint" id="ts-left">${esc(leftWords)}</p>` +
+      `<div class="set-actions">` +
+      `<button type="button" class="button" data-ts-open="ts-new-form" aria-expanded="false" aria-controls="ts-new-form">Set up a new app</button>` +
+      `<button type="button" class="button" data-ts-open="ts-rc-form" aria-expanded="false" aria-controls="ts-rc-form">Make new recovery codes</button>` +
+      (admin ? "" : `<button type="button" class="button danger" data-ts-open="ts-off-form" aria-expanded="false" aria-controls="ts-off-form">Turn off</button>`) +
+      `</div>` +
+      `<form class="ko-form hidden" id="ts-new-form" novalidate><h4>Set up a new app</h4>` + proof("ts-new-pass", "Your current app keeps working until the new one is confirmed.") +
+      `<p class="ko-error" role="alert"></p><div class="actions"><button type="submit" class="button primary">Continue</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>` +
+      `<form class="ko-form hidden" id="ts-rc-form" novalidate><h4>Make new recovery codes</h4>` +
+      field("ts-rc-code", "Code from your app", "", { autocomplete: "one-time-code", inputmode: "numeric", hint: "Your old recovery codes stop working." }) +
+      `<p class="ko-error" role="alert"></p><div class="actions"><button type="submit" class="button primary">Make new codes</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>` +
+      (admin ? "" : `<form class="ko-form hidden" id="ts-off-form" novalidate><h4>Turn off two-step sign-in</h4>` + proof("ts-off-pass", "You then sign in with your password alone. Your other sessions are signed out.") +
+        `<p class="ko-error" role="alert"></p><div class="actions"><button type="submit" class="button danger">Turn off</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>`) +
+      `<div id="ts-enroll"></div></section>`;
+  }
+
+  // twoStepMadeHTML shows new recovery codes once, in Your account.
+  function twoStepMadeHTML(codes, title) {
+    return `<div class="set-made" role="region" aria-labelledby="ts-made-h" tabindex="-1">` +
+      `<h4 id="ts-made-h">${esc(title)}</h4>` +
+      `<p>Each code signs you in once if you lose your phone. Tessera keeps only a fingerprint of them and cannot show them again. Keep them somewhere safe that is not this device.</p>` +
+      recoveryCodesHTML(codes, "ts-rc") +
+      `<div class="set-actions"><button type="button" class="button primary" id="ts-made-done">I have saved them</button></div></div>`;
+  }
+
+  // userTwoStepWords is the Users list's line about an account's two-step
+  // sign-in.
+  function userTwoStepWords(u) {
+    const state = u.two_step_state || (u.two_step ? "on" : "off");
+    if (state === "unreadable") return "Two-step sign-in is set up, but this server cannot read it. Reset it so they can set it up again.";
+    if (state === "on") return "Two-step sign-in on.";
+    return u.role === "admin" ? "Two-step sign-in not set up yet; required at the next sign-in." : "Two-step sign-in off.";
   }
 
   const PASSWORD_SAID = "Password changed. Any other sessions of yours were signed out; this one stays signed in.";
@@ -472,11 +587,12 @@
     const id = u.id;
     return `<li class="ko set-user" id="user-${id}" tabindex="-1" data-id="${id}" data-name="${esc(u.username)}" data-role="${esc(u.role)}">` +
       `<h3>${esc(u.username)}${L.self ? ' <span class="ko-kind">you</span>' : ""} <span class="ko-kind">${esc(roleName(u.role))}</span></h3>` +
-      `<p class="ko-meta">Added ${timeHTML(u.created_at, when)}.</p>` +
+      `<p class="ko-meta">Added ${timeHTML(u.created_at, when)}. ${esc(userTwoStepWords(u))}</p>` +
       (L.why ? `<p class="ko-meta">${esc(L.why)}</p>` : "") +
       `<div class="actions">` +
       (L.canChangeRole ? `<button type="button" class="button" data-user-act="role" aria-expanded="false" aria-controls="user-role-${id}">Change role</button>` : "") +
       `<button type="button" class="button" data-user-act="password" aria-expanded="false" aria-controls="user-pw-${id}">Reset password</button>` +
+      (!L.self && (u.two_step || u.two_step_state === "unreadable") ? `<button type="button" class="button" data-user-act="two-step">Reset two-step sign-in</button>` : "") +
       (L.canRemove ? `<button type="button" class="button danger" data-user-act="remove">Remove</button>` : "") +
       `</div>` +
       (L.canChangeRole ? `<form class="ko-form hidden" id="user-role-${id}" data-form="role" novalidate><h4>Role for ${esc(u.username)}</h4>` +
@@ -683,6 +799,7 @@
     SECRET_WORDS, SETUP_TOKEN_HINT, TOKEN_ENDS,
     sectionsFor, sectionFor, navHTML, roleName, rolesHTML,
     secretHTML, secretStates, appearanceHTML, prefSaid, accountHTML, PASSWORD_SAID, OTHERS_SAID,
+    codeKind, groupKey, stepSaid, recoveryCodesHTML, recoveryCodesText, enrollHTML, twoStepHTML, twoStepMadeHTML, userTwoStepWords,
     ranges, rangeBits, usable, scanCheck, scanSentence, scanWarnings, savedWarningsHTML, intervalWords, scanningHTML,
     sourcesHTML, testSaid, notificationsHTML,
     adminCount, userLimits, usersHTML, tokenState, tokensHTML, tokenMadeHTML,

@@ -561,6 +561,11 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 	// as they do for every view built from it; a visible device that merely
 	// shares the name is not hidden from the log while it stays visible
 	// everywhere else.
+	// byName holds the MACs hidden only by a name they announced. Anyone
+	// can announce a name, so such a MAC does not take an address a
+	// visible device holds in the entity layer: a new device calling
+	// itself by a hidden name would otherwise hide that device's rows.
+	byName := map[string]bool{}
 	if len(names) > 0 {
 		sightings, err := s.store.RecentMACHostnames(ctx, since)
 		if err != nil {
@@ -576,6 +581,7 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 			}
 			if mac := strings.ToLower(n.MAC); !known[mac] {
 				hidden[mac], hidden["mac:"+mac] = true, true
+				byName[mac] = true
 			}
 		}
 	}
@@ -591,12 +597,34 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 			hidden[b.MAC], hidden["mac:"+b.MAC] = true, true
 		}
 	}
+	var visibleOwned map[string]bool
+	if len(byName) > 0 {
+		visibleOwned = visibleAddresses(snap, hidden)
+	}
 	for _, b := range seen {
-		if b.MAC != "" && hidden[b.MAC] && ownsAddress(b.Source) {
+		if b.MAC != "" && hidden[b.MAC] && ownsAddress(b.Source) && !(byName[b.MAC] && visibleOwned[b.Addr]) {
 			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
 		}
 	}
 	return hidden, nil
+}
+
+// visibleAddresses is every address the entity layer gives a device that is
+// not hidden (hidden being the subjects hidden so far).
+func visibleAddresses(snap entity.Snapshot, hidden map[string]bool) map[string]bool {
+	shown := map[int64]bool{}
+	for _, h := range snap.Hosts {
+		if !(h.Exclusion != nil && h.Exclusion.Reach.Hidden()) && !hidden[h.StableID] {
+			shown[h.ID] = true
+		}
+	}
+	out := map[string]bool{}
+	for _, a := range snap.Addresses {
+		if a.HostID != nil && a.State != entity.StateFree && shown[*a.HostID] {
+			out[a.IP] = true
+		}
+	}
+	return out
 }
 
 // knownMACs is every MAC the entity layer has a device for: its interfaces

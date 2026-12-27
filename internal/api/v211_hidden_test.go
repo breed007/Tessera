@@ -94,8 +94,8 @@ func (noDNS) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) 
 // from a viewer before the next reconcile, and so are the addresses it owns
 // (2.1.1 item 2). The name is matched as ParseTarget stores a target: case
 // and a trailing dot do not matter. A device the entity layer already has is
-// left to the exclusion's resolved addresses, and a bare first label does
-// not match.
+// left to the exclusion's resolved addresses, a bare first label does not
+// match, and a name-matched device does not take a visible device's address.
 func TestHiddenHostNameHidesANewDeviceBeforeTheNextReconcile(t *testing.T) {
 	h := newExclusionHarness(t, func(o *Options) {
 		reg := exclusion.New(o.Store, nil)
@@ -125,6 +125,10 @@ func TestHiddenHostNameHidesANewDeviceBeforeTheNextReconcile(t *testing.T) {
 	// An mDNS binding is not ownership: a sleep proxy answers for others.
 	rec(observation.SourcePassiveMDNS, observation.SubjectMAC, newMAC, observation.AttrIPBinding, mdnsIP)
 	rec(observation.SourceActiveICMP, observation.SubjectIPv4, mdnsIP, observation.AttrLiveness, "up")
+	// It also claims a visible device's address by ARP: a name anyone can
+	// announce does not take that address from the device the entity layer
+	// says holds it.
+	rec(observation.SourcePassiveARP, observation.SubjectMAC, newMAC, observation.AttrIPBinding, exIPa)
 	// Only the first label: not the exclusion's name.
 	rec(observation.SourceDHCPLeases, observation.SubjectMAC, shortMAC, observation.AttrHostname, "cam")
 	rec(observation.SourceDHCPLeases, observation.SubjectMAC, shortMAC, observation.AttrIPBinding, shortIP)
@@ -141,7 +145,7 @@ func TestHiddenHostNameHidesANewDeviceBeforeTheNextReconcile(t *testing.T) {
 			t.Errorf("viewer sees %s of the device at the hidden name: %s", v, body)
 		}
 	}
-	for _, v := range []string{mdnsIP, shortMAC, shortIP, exMACa} {
+	for _, v := range []string{mdnsIP, shortMAC, shortIP, exMACa, exIPa} {
 		if !strings.Contains(body, v) {
 			t.Errorf("viewer lost %s, which the hidden name does not cover: %s", v, body)
 		}
@@ -151,30 +155,38 @@ func TestHiddenHostNameHidesANewDeviceBeforeTheNextReconcile(t *testing.T) {
 	}
 }
 
-// Event text of a visible device that names a hidden address, a hidden MAC
-// or a hidden device's host name has them replaced for a viewer, alike in
-// the change history, the summary and its pages (2.1.1 item 4). Operators
-// and admins read the text as recorded.
+// Event text of a visible device that names a hidden address or a hidden
+// MAC has them replaced for a viewer, alike in the change history, the
+// summary and its pages (2.1.1 item 4). Words are left alone, even when a
+// hidden device has reported one of them as its host name (QA's sequence:
+// a hidden MAC calling itself "offline", "nas" and "printer" must not turn
+// "Offline: gw-lab" or "server → nas" into "[hidden]"). Operators and
+// admins read the text as recorded.
 func TestEventTextRedactsHiddenAddressesForViewers(t *testing.T) {
 	h := newExclusionHarness(t, func(o *Options) { o.Exclusions = exclusion.New(o.Store, nil) })
 	ctx := context.Background()
 	const (
-		hiddenIP, hiddenMAC, hiddenName = "192.0.2.90", "02:00:00:00:21:20", "synthetic-hiddenname"
-		shownMAC, shownIP, shownName    = "02:00:00:00:21:21", "203.0.113.140", "synthetic-taker"
+		hiddenIP, hiddenMAC          = "192.0.2.90", "02:00:00:00:21:20"
+		shownMAC, shownIP, shownName = "02:00:00:00:21:21", "203.0.113.140", "gw-lab"
 	)
 	for _, target := range []string{hiddenIP, hiddenMAC} {
 		if code, _ := h.create(h.operator, map[string]any{"target": target, "reach": "hidden", "reason": "lab"}); code != http.StatusCreated {
 			t.Fatalf("create %s → %d", target, code)
 		}
 	}
-	if _, err := observation.NewSink("dhcp", h.st).Record(ctx, observation.SourceDHCPLeases, observation.SubjectMAC, hiddenMAC,
-		observation.AttrHostname, hiddenName, 90, observation.At(time.Now())); err != nil {
-		t.Fatal(err)
+	sink := observation.NewSink("dhcp", h.st)
+	for _, n := range []string{"offline", "nas", "printer"} {
+		if _, err := sink.Record(ctx, observation.SourceDHCPLeases, observation.SubjectMAC, hiddenMAC,
+			observation.AttrHostname, n, 90, observation.At(time.Now())); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := h.st.AppendEvents(ctx, []entity.Event{
 		{Kind: entity.EventNewDevice, StableID: "mac:" + shownMAC, Message: "🆕 New device: " + shownName + " (" + hiddenIP + ")"},
+		{Kind: entity.EventOffline, StableID: "mac:" + shownMAC, Message: "🔴 Offline: " + shownName + " (" + hiddenIP + ")", Old: "online", New: "offline"},
 		{Kind: entity.EventIPChanged, StableID: "mac:" + shownMAC, Message: "🔀 " + shownName + ": IP changed " + hiddenIP + " → " + shownIP, Old: hiddenIP, New: shownIP},
-		{Kind: entity.EventNameChanged, StableID: "mac:" + shownMAC, Message: shownName + ": name changed from " + hiddenName + ". Seen beside " + hiddenMAC + ".", Old: hiddenName, New: shownName},
+		{Kind: entity.EventKindChanged, StableID: "mac:" + shownMAC, Message: shownName + ": kind changed from server to nas", Old: "server", New: "nas"},
+		{Kind: entity.EventNameChanged, StableID: "mac:" + shownMAC, Message: shownName + ": printer seen beside " + hiddenMAC + ".", Old: "printer", New: shownName},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +196,7 @@ func TestEventTextRedactsHiddenAddressesForViewers(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("viewer %s → %d", path, code)
 		}
-		for _, v := range []string{hiddenIP, hiddenMAC, hiddenName} {
+		for _, v := range []string{hiddenIP, hiddenMAC} {
 			if strings.Contains(body, v) {
 				t.Errorf("viewer %s names hidden %s: %s", path, v, body)
 			}
@@ -198,18 +210,26 @@ func TestEventTextRedactsHiddenAddressesForViewers(t *testing.T) {
 			t.Errorf("operator %s lost the recorded text: %s", path, body)
 		}
 	}
+	_, body := h.do(h.viewer, "GET", "/api/events", nil)
+	for _, v := range []string{"Offline: " + shownName, "kind changed from server to nas", `"new":"nas"`, `"new":"offline"`, `"old":"printer"`, shownName + ": printer seen", shownIP} {
+		if !strings.Contains(body, v) {
+			t.Errorf("viewer events lost %q: a word was redacted: %s", v, body)
+		}
+	}
 }
 
 func TestEventRedactorTokens(t *testing.T) {
-	er := eventRedactor{hidden: map[string]bool{"192.0.2.9": true, "2001:db8::9": true, "02:00:00:00:21:30": true, "cam.example.com": true},
-		names: map[string]bool{"synthetic-cam": true}}
+	er := eventRedactor{hidden: map[string]bool{"192.0.2.9": true, "2001:db8::9": true, "02:00:00:00:21:30": true}}
 	for in, want := range map[string]string{
-		"Offline: x (192.0.2.9)":                 "Offline: x ([hidden])",
-		"moved 192.0.2.9 → 192.0.2.90":           "moved [hidden] → 192.0.2.90",
-		"at 2001:DB8::9.":                        "at [hidden].",
-		"MAC 02:00:00:00:21:30: seen":            "MAC [hidden]: seen",
-		"Synthetic-Cam and cam.example.com.":     "[hidden] and [hidden].",
-		"synthetic-camera at 192.0.2.91 is fine": "synthetic-camera at 192.0.2.91 is fine",
+		"Offline: x (192.0.2.9)":                          "Offline: x ([hidden])",
+		"moved 192.0.2.9 → 192.0.2.90":                    "moved [hidden] → 192.0.2.90",
+		"at 2001:DB8::9.":                                 "at [hidden].",
+		"MAC 02:00:00:00:21:30: seen":                     "MAC [hidden]: seen",
+		"port 192.0.2.9:443 open":                         "port [hidden] open",
+		"v6 [2001:db8::9]:22 and ::ffff:192.0.2.9":        "v6 [hidden] and [hidden]",
+		"dashed 02-00-00-00-21-30, dotted 0200.0000.2130": "dashed [hidden], dotted [hidden]",
+		"key ip:192.0.2.9 and mac:02:00:00:00:21:30":      "key [hidden] and [hidden]",
+		"offline nas printer 192.0.2.91 is fine":          "offline nas printer 192.0.2.91 is fine",
 	} {
 		if got := er.text(in); got != want {
 			t.Errorf("text(%q) = %q, want %q", in, got, want)

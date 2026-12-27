@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/store"
@@ -147,5 +148,74 @@ func TestHiddenHostNameHidesANewDeviceBeforeTheNextReconcile(t *testing.T) {
 	}
 	if _, body := h.do(h.operator, "GET", "/api/observations?limit=500&include_hidden=1", nil); !strings.Contains(body, newMAC) {
 		t.Errorf("operator with include_hidden lost the device: %s", body)
+	}
+}
+
+// Event text of a visible device that names a hidden address, a hidden MAC
+// or a hidden device's host name has them replaced for a viewer, alike in
+// the change history, the summary and its pages (2.1.1 item 4). Operators
+// and admins read the text as recorded.
+func TestEventTextRedactsHiddenAddressesForViewers(t *testing.T) {
+	h := newExclusionHarness(t, func(o *Options) { o.Exclusions = exclusion.New(o.Store, nil) })
+	ctx := context.Background()
+	const (
+		hiddenIP, hiddenMAC, hiddenName = "192.0.2.90", "02:00:00:00:21:20", "synthetic-hiddenname"
+		shownMAC, shownIP, shownName    = "02:00:00:00:21:21", "203.0.113.140", "synthetic-taker"
+	)
+	for _, target := range []string{hiddenIP, hiddenMAC} {
+		if code, _ := h.create(h.operator, map[string]any{"target": target, "reach": "hidden", "reason": "lab"}); code != http.StatusCreated {
+			t.Fatalf("create %s → %d", target, code)
+		}
+	}
+	if _, err := observation.NewSink("dhcp", h.st).Record(ctx, observation.SourceDHCPLeases, observation.SubjectMAC, hiddenMAC,
+		observation.AttrHostname, hiddenName, 90, observation.At(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.AppendEvents(ctx, []entity.Event{
+		{Kind: entity.EventNewDevice, StableID: "mac:" + shownMAC, Message: "🆕 New device: " + shownName + " (" + hiddenIP + ")"},
+		{Kind: entity.EventIPChanged, StableID: "mac:" + shownMAC, Message: "🔀 " + shownName + ": IP changed " + hiddenIP + " → " + shownIP, Old: hiddenIP, New: shownIP},
+		{Kind: entity.EventNameChanged, StableID: "mac:" + shownMAC, Message: shownName + ": name changed from " + hiddenName + ". Seen beside " + hiddenMAC + ".", Old: hiddenName, New: shownName},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/api/events", "/api/events/summary?since=7d", "/api/events/summary?since=7d&group=moved", "/api/events/summary?since=7d&group=changed"}
+	for _, path := range paths {
+		code, body := h.do(h.viewer, "GET", path, nil)
+		if code != http.StatusOK {
+			t.Fatalf("viewer %s → %d", path, code)
+		}
+		for _, v := range []string{hiddenIP, hiddenMAC, hiddenName} {
+			if strings.Contains(body, v) {
+				t.Errorf("viewer %s names hidden %s: %s", path, v, body)
+			}
+		}
+		for _, v := range []string{shownName, redactedToken} {
+			if !strings.Contains(body, v) {
+				t.Errorf("viewer %s lost %s: %s", path, v, body)
+			}
+		}
+		if _, body := h.do(h.operator, "GET", path, nil); !strings.Contains(body, hiddenMAC) && !strings.Contains(body, hiddenIP) || strings.Contains(body, redactedToken) {
+			t.Errorf("operator %s lost the recorded text: %s", path, body)
+		}
+	}
+}
+
+func TestEventRedactorTokens(t *testing.T) {
+	er := eventRedactor{hidden: map[string]bool{"192.0.2.9": true, "2001:db8::9": true, "02:00:00:00:21:30": true, "cam.example.com": true},
+		names: map[string]bool{"synthetic-cam": true}}
+	for in, want := range map[string]string{
+		"Offline: x (192.0.2.9)":                 "Offline: x ([hidden])",
+		"moved 192.0.2.9 → 192.0.2.90":           "moved [hidden] → 192.0.2.90",
+		"at 2001:DB8::9.":                        "at [hidden].",
+		"MAC 02:00:00:00:21:30: seen":            "MAC [hidden]: seen",
+		"Synthetic-Cam and cam.example.com.":     "[hidden] and [hidden].",
+		"synthetic-camera at 192.0.2.91 is fine": "synthetic-camera at 192.0.2.91 is fine",
+	} {
+		if got := er.text(in); got != want {
+			t.Errorf("text(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := (eventRedactor{}).text("192.0.2.9"); got != "192.0.2.9" {
+		t.Errorf("zero redactor changed text: %q", got)
 	}
 }

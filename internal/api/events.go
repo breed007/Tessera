@@ -34,7 +34,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// viewer never sees them (2.0 B1). The store leaves them out before the
 	// limit, so the cursor is the last event the reader was shown and says
 	// nothing about any it was not.
-	hidden, err := s.hiddenSubjects(r)
+	hidden, red, err := s.hiddenForEvents(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -56,7 +56,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		evs = []entity.Event{}
 	}
 	for i := range evs {
-		evs[i] = eventFor(r, evs[i])
+		evs[i] = red.event(eventFor(r, evs[i]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": evs, "cursor": cursor})
 }

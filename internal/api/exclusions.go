@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -122,39 +123,65 @@ func (sc exclusionScope) visible(e entity.Exclusion, addrs []string) ([]string, 
 // when it is the device's name, so a name whose lookup fails is caught too.
 // Exclusion lists and change history filter on it alike (2.0 U5).
 func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[string]bool, error) {
+	hidden, _, err := s.viewerHiddenNames(ctx, all)
+	return hidden, err
+}
+
+// viewerHiddenNames is viewerHidden, and the host names the hidden devices
+// go by (normalized, whole names only), for taking them out of event text.
+func (s *Server) viewerHiddenNames(ctx context.Context, all entity.Snapshot) (map[string]bool, map[string]bool, error) {
 	hidden, err := s.hiddenOf(ctx, all)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(hidden) == 0 {
-		return hidden, nil
+		return hidden, nil, nil
 	}
-	names := map[string]bool{}
-	addName := func(v string) {
+	names, whole := map[string]bool{}, map[string]bool{}
+	addName := func(v string, own bool) {
 		if n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), ".")); n != "" && !strings.ContainsAny(n, " \t") {
 			names[n] = true
 			names[firstLabel(n)] = true
+			if own {
+				whole[n] = true
+			}
 		}
 	}
 	for _, h := range all.Hosts {
 		if h.Exclusion != nil && h.Exclusion.Reach.Hidden() {
-			addName(h.DisplayName)
+			addName(h.DisplayName, true)
 		}
 	}
 	// The hostnames the hidden devices were seen with too, not only the
 	// name shown: an operator's label ("Bench unit") replaces the hostname
 	// as the display name, and an FQDN target that names the hostname must
-	// still stay out of a viewer's list (2.0 B2).
-	seenNames, err := s.store.HostnamesFor(ctx, setKeys(hidden))
-	if err != nil {
-		return nil, err
+	// still stay out of a viewer's list (2.0 B2). Only the names recorded
+	// against a device's own keys (MAC, stable id) are taken out of event
+	// text: a name recorded against a hidden address may be the visible
+	// device that holds it now.
+	var own, addrs []string
+	for k := range hidden {
+		if _, err := netip.ParseAddr(strings.TrimPrefix(k, "ip:")); err == nil {
+			addrs = append(addrs, k)
+		} else {
+			own = append(own, k)
+		}
 	}
-	for _, n := range seenNames {
-		addName(n)
+	for _, set := range []struct {
+		subjects []string
+		own      bool
+	}{{own, true}, {addrs, false}} {
+		seenNames, err := s.store.HostnamesFor(ctx, set.subjects)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, n := range seenNames {
+			addName(n, set.own)
+		}
 	}
 	rows, err := s.store.ListExclusions(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, e := range rows {
 		if e.Kind != entity.TargetFQDN {
@@ -171,7 +198,7 @@ func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[str
 			}
 		}
 	}
-	return hidden, nil
+	return hidden, whole, nil
 }
 
 func firstLabel(name string) string {

@@ -46,7 +46,7 @@ type ObservationLog interface {
 	HostnamesFor(ctx context.Context, subjects []string) ([]string, error)
 	// RecentAddresses returns the addresses observed since since: each
 	// address subject (MAC empty), and each address an ip_binding row bound
-	// a MAC to (with that MAC).
+	// a MAC to (with that MAC and the row's source).
 	RecentAddresses(ctx context.Context, since time.Time) ([]AddressSighting, error)
 	// CompactLog collapses repeated identical observations (same source, subject,
 	// attribute, and value) down to just their first and latest occurrence —
@@ -56,10 +56,12 @@ type ObservationLog interface {
 }
 
 // AddressSighting is one address seen in the log lately, with the MAC an
-// ip_binding row bound to it, or no MAC when the address was the subject.
+// ip_binding row bound to it and that row's source, or no MAC when the
+// address was the subject.
 type AddressSighting struct {
-	MAC  string
-	Addr string
+	MAC    string
+	Addr   string
+	Source observation.Source
 }
 
 // ObservationFilter narrows and pages the observation query. Empty fields are

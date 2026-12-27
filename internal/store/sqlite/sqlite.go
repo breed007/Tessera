@@ -829,15 +829,16 @@ func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]stri
 
 // RecentAddresses returns the distinct addresses observed since since: each
 // address subject, and each address an ip_binding row binds a MAC to, with
-// the MAC. The read API matches them against hidden targets, for devices the
+// the MAC and the row's source. The read API matches them against hidden targets, for devices the
 // entity layer has not been rebuilt with yet. It reads by the observed_at
 // index.
 func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]store.AddressSighting, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT
 			CASE WHEN attribute = ? THEN subject ELSE '' END,
-			CASE WHEN attribute = ? THEN value ELSE subject END
+			CASE WHEN attribute = ? THEN value ELSE subject END,
+			CASE WHEN attribute = ? THEN source ELSE '' END
 		FROM observations WHERE observed_at >= ? AND (subject_type IN ('ipv4', 'ipv6') OR attribute = ?)`,
-		string(observation.AttrIPBinding), string(observation.AttrIPBinding), ft(since), string(observation.AttrIPBinding))
+		string(observation.AttrIPBinding), string(observation.AttrIPBinding), string(observation.AttrIPBinding), ft(since), string(observation.AttrIPBinding))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: recent addresses: %w", err)
 	}
@@ -845,7 +846,7 @@ func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]store.A
 	var out []store.AddressSighting
 	for rows.Next() {
 		var a store.AddressSighting
-		if err := rows.Scan(&a.MAC, &a.Addr); err != nil {
+		if err := rows.Scan(&a.MAC, &a.Addr, &a.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

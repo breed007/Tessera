@@ -469,12 +469,34 @@ func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
 // it.
 const hiddenWindow = 10 * time.Minute
 
+// ownsAddress reports whether an ip_binding from src means the MAC holds the
+// address, not that it answered for it. mDNS is left out: a Bonjour sleep
+// proxy answers A records for the hosts it stands in for, so a hidden proxy
+// would hide them, and a visible one would be hidden with a hidden host.
+// SSDP and NetBIOS bindings are weaker evidence than these and are left out
+// too; a new device is seen by ARP or DHCP within seconds anyway.
+func ownsAddress(src observation.Source) bool {
+	switch src {
+	case observation.SourcePassiveARP, observation.SourceActiveARP, observation.SourcePassiveDHCP,
+		observation.SourcePassiveDHCP6, observation.SourceDHCPLeases, observation.SourceUniFi,
+		observation.SourceProxmox, observation.SourceManual:
+		return true
+	}
+	return false
+}
+
 // hiddenOf is exclusion.HiddenSubjects, plus what the log saw lately that the
 // entity layer does not have yet: addresses inside a hidden range, the MACs
 // recently bound to a hidden address, and the addresses recently bound to a
 // hidden MAC. Without them, a new device at a hidden address would reach a
 // viewer through the observation log and the events (its MAC and host name)
 // until the next reconcile, and so would a hidden MAC's new address.
+//
+// Only bindings that mean ownership carry hiding across (ownsAddress), and
+// never from a controller-declared honeypot address to the MAC that answers
+// ARP for it: that MAC is the gateway hosting the honeypot, and it answers
+// for as long as the honeypot exists, so it would stay hidden for good.
+// Reconcile's ownership guard (currentOwner) skips the same addresses.
 func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
 	hidden := s.exclusions.HiddenSubjects(snap)
 	prefixes := s.exclusions.HiddenPrefixes()
@@ -485,6 +507,7 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 	if err != nil {
 		return nil, err
 	}
+	declared := s.exclusions.ControllerAddresses()
 	inRange := func(a string) bool {
 		if len(prefixes) == 0 {
 			return false
@@ -501,19 +524,19 @@ func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string
 		}
 		return false
 	}
-	// First the addresses, and the MACs bound to a hidden one; then the
-	// addresses bound to a hidden MAC, including one found just now, so a
-	// new device's other addresses go with it.
+	// First the addresses, and the MACs that own a hidden one; then the
+	// addresses a hidden MAC owns, including one found just now, so a new
+	// device's other addresses go with it.
 	for _, b := range seen {
 		if !hidden[b.Addr] && inRange(b.Addr) {
 			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
 		}
-		if b.MAC != "" && hidden[b.Addr] {
+		if b.MAC != "" && hidden[b.Addr] && ownsAddress(b.Source) && !declared[b.Addr] {
 			hidden[b.MAC], hidden["mac:"+b.MAC] = true, true
 		}
 	}
 	for _, b := range seen {
-		if b.MAC != "" && hidden[b.MAC] {
+		if b.MAC != "" && hidden[b.MAC] && ownsAddress(b.Source) {
 			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
 		}
 	}

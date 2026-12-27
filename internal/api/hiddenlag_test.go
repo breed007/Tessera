@@ -126,3 +126,55 @@ func TestHiddenDeviceBindingsAreHiddenBeforeTheNextReconcile(t *testing.T) {
 		}
 	}
 }
+
+// Hiding crosses a binding only when the binding means ownership. The
+// gateway that answers ARP for a controller-declared honeypot at a hidden
+// address is not hidden with it (it would be for as long as it answers), and
+// a Bonjour sleep proxy's mDNS answers for other hosts neither hide those
+// hosts when the proxy is hidden nor hide the proxy when a host is.
+func TestHiddenBindingsFollowOwnershipOnly(t *testing.T) {
+	var reg *exclusion.Registry
+	h := newExclusionHarness(t, func(o *Options) {
+		reg = exclusion.New(o.Store, nil)
+		o.Exclusions = reg
+	})
+	ctx := context.Background()
+	const (
+		honeypot, gateway, gwName = "192.0.2.250", "00:00:5e:00:53:01", "synthetic-gateway"
+		hiddenProxy, servedIP     = "02:00:00:00:20:60", "203.0.113.70"
+		hiddenHost, shownProxy    = "192.0.2.71", "02:00:00:00:20:61"
+	)
+	if err := reg.SyncController(ctx, h.st, "unifi", []exclusion.ControllerTarget{{Addr: netip.MustParseAddr(honeypot), Reason: "honeypot"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{honeypot, hiddenProxy, hiddenHost} {
+		if code, _ := h.create(h.operator, map[string]any{"target": target, "reach": "hidden", "reason": "lab"}); code != http.StatusCreated {
+			t.Fatalf("create %s → %d", target, code)
+		}
+	}
+	rec := func(src observation.Source, st observation.SubjectType, subject string, attr observation.Attribute, value string) {
+		t.Helper()
+		if _, err := observation.NewSink(string(src), h.st).Record(ctx, src, st, subject, attr, value, 90, observation.At(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(observation.SourceUniFi, observation.SubjectIPv4, honeypot, observation.AttrDeviceClass, "honeypot")
+	rec(observation.SourcePassiveARP, observation.SubjectMAC, gateway, observation.AttrIPBinding, honeypot)
+	rec(observation.SourceUniFi, observation.SubjectMAC, gateway, observation.AttrHostname, gwName)
+	rec(observation.SourcePassiveMDNS, observation.SubjectMAC, hiddenProxy, observation.AttrIPBinding, servedIP)
+	rec(observation.SourceActiveTCP, observation.SubjectIPv4, servedIP, observation.AttrDeviceClass, "printer")
+	rec(observation.SourcePassiveMDNS, observation.SubjectMAC, shownProxy, observation.AttrIPBinding, hiddenHost)
+	rec(observation.SourcePassiveMDNS, observation.SubjectMAC, shownProxy, observation.AttrHostname, "synthetic-proxy")
+
+	_, body := h.do(h.viewer, "GET", "/api/observations?limit=500", nil)
+	for _, v := range []string{gateway, gwName, servedIP, shownProxy, "synthetic-proxy"} {
+		if !strings.Contains(body, v) {
+			t.Errorf("viewer lost %s, which only answers for a hidden target: %s", v, body)
+		}
+	}
+	for _, v := range []string{honeypot, hiddenProxy, hiddenHost} {
+		if strings.Contains(body, v) {
+			t.Errorf("viewer sees hidden %s: %s", v, body)
+		}
+	}
+}

@@ -179,6 +179,25 @@ func (r *Registry) HiddenPrefixes() []netip.Prefix {
 	return out
 }
 
+// ControllerAddresses returns the addresses a controller has declared (its
+// honeypots) with the exclusion in effect. Whatever answers ARP for one, the
+// gateway that hosts it, does not own it, so the read API does not hide that
+// MAC with the address (as reconcile's ownership guard does not give it the
+// address).
+func (r *Registry) ControllerAddresses() map[string]bool {
+	out := map[string]bool{}
+	if r == nil {
+		return out
+	}
+	now := r.now()
+	for _, ru := range r.view.Load().rules {
+		if ru.ex.Origin == entity.OriginController && ru.ex.Kind == entity.TargetIP && ru.prefix.IsValid() && ru.ex.InEffect(now) {
+			out[ru.prefix.Addr().String()] = true
+		}
+	}
+	return out
+}
+
 func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool) {
 	subjects := map[string]bool{}
 	if r == nil {

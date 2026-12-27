@@ -43,7 +43,7 @@ func TestRecentAddressesAndHostnamesFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []store.AddressSighting{{MAC: "02:00:00:00:20:4f", Addr: "192.0.2.79"}, {MAC: "", Addr: "192.0.2.80"}}
+	want := []store.AddressSighting{{MAC: "02:00:00:00:20:4f", Addr: "192.0.2.79", Source: observation.SourceDHCPLeases}, {MAC: "", Addr: "192.0.2.80"}}
 	slices.SortFunc(got, func(a, b store.AddressSighting) int { return strings.Compare(a.MAC+a.Addr, b.MAC+b.Addr) })
 	if !slices.Equal(got, want) {
 		t.Errorf("RecentAddresses = %v, want %v", got, want)

@@ -316,7 +316,7 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	targets, excluded := p.withoutExcluded(targets)
 	p.log.Info("active sweep starting", "targets", len(targets), "excluded", excluded)
 
-	live := p.probeTargets(ctx, targets, sink)
+	live, probed := p.probeTargets(ctx, targets, sink)
 
 	// Thorough Wake (opt-in, default ON): aggressively power-saving devices
 	// (wired cameras, thermostats, smart plugs, TVs, sleeping phones) often miss
@@ -326,20 +326,26 @@ func (p *Prober) sweep(ctx context.Context, sink *observation.Sink) {
 	if p.thoroughWake && p.pinger != nil && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			return
 		case <-time.After(2 * time.Second):
-		}
-		p.log.Info("active sweep: thorough-wake pass", "targets", len(targets))
-		p.wakePass(ctx, targets)
-		if p.arpTableOn {
-			p.harvestARP(ctx, targets, sink)
+			p.log.Info("active sweep: thorough-wake pass", "targets", len(targets))
+			p.wakePass(ctx, targets)
+			if p.arpTableOn {
+				p.harvestARP(ctx, targets, sink)
+			}
 		}
 	}
 
-	p.log.Info("active sweep complete", "targets", len(targets), "live", live, "refused_mid_sweep", p.send.refused.Swap(0))
-	// Only a sweep that ran to the end is a cycle; one cut short by shutdown
-	// would read as a collapse on the next start.
-	if p.cycle != nil && ctx.Err() == nil {
+	refused := p.send.refused.Swap(0)
+	if ctx.Err() != nil {
+		// Shutdown cut the sweep short. Its live count covers only the
+		// addresses probed so far, so it is not reported as complete and is
+		// not a cycle: a partial count would read as a collapse on the next
+		// start. What it did see is still a real sighting.
+		p.log.Info("active sweep canceled before it finished", "targets", len(targets), "probed", probed, "live_so_far", live, "refused_mid_sweep", refused)
+		return
+	}
+	p.log.Info("active sweep complete", "targets", len(targets), "live", live, "refused_mid_sweep", refused)
+	if p.cycle != nil {
 		p.cycle(p.Name(), collector.Cycle{Devices: live})
 	}
 }
@@ -402,15 +408,17 @@ func (p *Prober) withoutExcluded(targets []netip.Addr) ([]netip.Addr, int) {
 // probeTargets probes every address with bounded concurrency, then harvests the
 // kernel ARP cache for the L2 bindings the probing populated. Shared by the
 // scheduled sweep and the on-demand ProbeOnce. It returns how many targets
-// answered.
-func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *observation.Sink) int {
+// answered and how many were probed, which is fewer than len(targets) only
+// when ctx ended first.
+func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *observation.Sink) (live, probed int) {
 	sem := make(chan struct{}, p.concurrency)
 	var wg sync.WaitGroup
-	var live atomic.Int64
+	var answered atomic.Int64
 	for _, ip := range targets {
 		if ctx.Err() != nil {
 			break
 		}
+		probed++
 		sem <- struct{}{}
 		wg.Add(1)
 		go func(ip netip.Addr) {
@@ -422,7 +430,7 @@ func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *o
 				}
 			}()
 			if p.probeHost(ctx, ip, sink) {
-				live.Add(1)
+				answered.Add(1)
 			}
 		}(ip)
 	}
@@ -431,7 +439,7 @@ func (p *Prober) probeTargets(ctx context.Context, targets []netip.Addr, sink *o
 	if p.arpTableOn {
 		p.harvestARP(ctx, targets, sink)
 	}
-	return int(live.Load())
+	return int(answered.Load()), probed
 }
 
 // ProbeOnce probes an explicit set of addresses a single time — the engine
@@ -462,7 +470,7 @@ func (p *Prober) ProbeOnce(ctx context.Context, targets []netip.Addr, sink *obse
 	p.refreshGuard(ctx)
 	targets, excluded := p.withoutExcluded(targets)
 	p.log.Info("rescan starting", "targets", len(targets), "excluded", excluded)
-	p.probeTargets(ctx, targets, sink)
+	_, _ = p.probeTargets(ctx, targets, sink)
 	p.log.Info("rescan complete", "targets", len(targets), "refused_mid_rescan", p.send.refused.Swap(0))
 }
 

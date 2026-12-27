@@ -45,6 +45,11 @@ RestrictNamespaces=true
 LockPersonality=true
 StateDirectory=tessera
 ReadWritePaths=/var/lib/tessera
+# The data directory holds the password hashes and the inventory. Without a
+# mode, systemd resets it to 0755 at every start; keep it and every file the
+# service creates out of reach of other local users.
+StateDirectoryMode=0750
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target

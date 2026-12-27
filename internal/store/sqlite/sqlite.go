@@ -39,6 +39,11 @@ type Store struct {
 // write, enforced foreign keys, and a busy timeout so the append path and the
 // reconcile transaction don't trip over each other under load.
 func Open(dsn string) (*Store, error) {
+	if isFilePath(dsn) {
+		if err := restrictDBFiles(dsn); err != nil {
+			return nil, fmt.Errorf("sqlite: set the mode of %q: %w", dsn, err)
+		}
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %q: %w", dsn, err)
@@ -1515,14 +1520,24 @@ func (s *Store) AvailabilityForHost(ctx context.Context, stableID string) ([]ent
 }
 
 // Backup writes a consistent snapshot of the database to destPath using
-// SQLite's VACUUM INTO (safe to run on a live DB; destPath must not exist).
+// SQLite's VACUUM INTO (safe to run on a live DB; a file at destPath is replaced).
 // Sign-in sessions are left out: the copy is emptied of them and vacuumed
 // again, so not even their freed pages remain in the file.
 func (s *Store) Backup(ctx context.Context, destPath string) error {
 	if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	// Create the copy owner-only before SQLite writes it (VACUUM INTO takes
+	// an empty file), so it is never readable by other users, even briefly.
+	f, err := os.OpenFile(destPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, newFileMode)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, destPath); err != nil {
+		_ = os.Remove(destPath)
 		return err
 	}
 	if err := dropSessions(ctx, destPath); err != nil {

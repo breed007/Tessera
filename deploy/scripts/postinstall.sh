@@ -18,6 +18,11 @@ fi
 mkdir -p /var/lib/tessera
 chown -R tessera:tessera /var/lib/tessera
 chmod 0750 /var/lib/tessera
+# Files an earlier version created while the directory was world-readable
+# (the database and its -wal/-shm, a pending restore) were 0644. Take other
+# users' access away from everything in it; this only removes permissions,
+# so files that are stricter today (secret.key, 0600) stay as they are.
+chmod -R o-rwx /var/lib/tessera
 
 # Config directory is root-owned, group-readable by the service.
 if [ -d /etc/tessera ]; then

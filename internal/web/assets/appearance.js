@@ -114,6 +114,23 @@
   var CHOSEN = "tessera.chosenSignedOut";
   function markChosenSignedOut() {
     try { window.sessionStorage.setItem(CHOSEN, "1"); } catch (e) { /* best effort */ }
+    setFromAccount(false);
+  }
+
+  // FROM_ACCOUNT records that this browser's copy came from a signed-in
+  // account rather than from the sign-in page. When the server ends that
+  // session (it expired, or was signed out elsewhere), the copy is the
+  // account's and is dropped like on sign-out; a choice made on the sign-in
+  // page is the browser's own and stays.
+  var FROM_ACCOUNT = "tessera.prefsFromAccount";
+  function setFromAccount(on) {
+    try {
+      if (on) window.localStorage.setItem(FROM_ACCOUNT, "1");
+      else window.localStorage.removeItem(FROM_ACCOUNT);
+    } catch (e) { /* best effort */ }
+  }
+  function fromAccount() {
+    try { return window.localStorage.getItem(FROM_ACCOUNT) === "1"; } catch (e) { return false; }
   }
   function forgetChoice() {
     try { window.sessionStorage.removeItem(CHOSEN); } catch (e) { /* best effort */ }
@@ -132,6 +149,7 @@
   function reconcile(server) {
     var carry = chosenSignedOut();
     forgetChoice();
+    setFromAccount(true);
     if (server && server.updated_at) { apply(server); return null; }
     if (carry) return get();
     apply(DEFAULTS);
@@ -142,6 +160,7 @@
   // the defaults (System) rather than the last user's theme and text size.
   function signOut() {
     forgetChoice();
+    setFromAccount(false);
     for (var f in KEYS) {
       try { window.localStorage.removeItem(KEYS[f]); } catch (e) { /* best effort */ }
     }
@@ -149,8 +168,15 @@
     paint(current);
   }
 
+  // sessionEnded is for a sign-in page reached without signing out: the
+  // server no longer knows the session. An account's choice is reset to the
+  // defaults as on sign-out; a sign-in page choice is kept.
+  function sessionEnded() {
+    if (fromAccount()) signOut();
+  }
+
   window.TesseraAppearance = {
     get: get, apply: apply, renderSwitch: renderSwitch, defaults: DEFAULTS,
-    reconcile: reconcile, forgetChoice: forgetChoice, signOut: signOut,
+    reconcile: reconcile, forgetChoice: forgetChoice, signOut: signOut, sessionEnded: sessionEnded,
   };
 })();

@@ -84,7 +84,9 @@ async function showAuth() {
   $("su-token-hint").innerHTML = window.TesseraSettings.SETUP_TOKEN_HINT;
   (st.first_run ? (st.token_required ? $("su-token") : $("su-user")) : $("login-user")).focus();
 }
-function showLogin() { showAuth(); }
+// showLogin is reached when the server answers 401: the session ended
+// without a sign-out here, so the account's theme goes with it.
+function showLogin() { window.TesseraAppearance.sessionEnded(); showAuth(); }
 function hideLogin() { $("login").classList.add("hidden"); shellInert(false); }
 
 $("login-form").onsubmit = async (e) => {

@@ -41,11 +41,27 @@ type ObservationLog interface {
 	// ForSubjects returns observations whose subject is in subjects, newest
 	// first — the provenance trail behind an entity (§1 honest confidence).
 	ForSubjects(ctx context.Context, subjects []string) ([]observation.Observation, error)
+	// HostnamesFor returns the distinct hostname values observed for
+	// subjects. It reads only the hostname rows, by the subject index.
+	HostnamesFor(ctx context.Context, subjects []string) ([]string, error)
+	// RecentAddresses returns the addresses observed since since: each
+	// address subject (MAC empty), and each address an ip_binding row bound
+	// a MAC to (with that MAC and the row's source).
+	RecentAddresses(ctx context.Context, since time.Time) ([]AddressSighting, error)
 	// CompactLog collapses repeated identical observations (same source, subject,
 	// attribute, and value) down to just their first and latest occurrence —
 	// bounding the append-only log's growth while preserving first_seen/last_seen
 	// and the reconciled result. Returns the number of rows removed (§M9).
 	CompactLog(ctx context.Context) (removed int64, err error)
+}
+
+// AddressSighting is one address seen in the log lately, with the MAC an
+// ip_binding row bound to it and that row's source, or no MAC when the
+// address was the subject.
+type AddressSighting struct {
+	MAC    string
+	Addr   string
+	Source observation.Source
 }
 
 // ObservationFilter narrows and pages the observation query. Empty fields are

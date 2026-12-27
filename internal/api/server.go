@@ -463,43 +463,87 @@ func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
 	return s.hiddenOf(r.Context(), snap)
 }
 
-// recentAddresses is the store's list of addresses observed lately
-// (sqlite.Store.RecentAddresses).
-type recentAddresses interface {
-	RecentAddresses(ctx context.Context, since time.Time) ([]string, error)
-}
-
-// hiddenWindow is how far back an address seen only in the log is matched
-// against hidden ranges. The entity layer is rebuilt every 30 seconds; an
-// address older than this is in it already, so the snapshot covers it.
+// hiddenWindow is how far back the log is read for addresses and bindings
+// the entity layer does not have yet. The entity layer is rebuilt every 30
+// seconds; anything older than this is in it already, so the snapshot covers
+// it.
 const hiddenWindow = 10 * time.Minute
 
-// hiddenOf is exclusion.HiddenSubjects, plus the addresses observed lately
-// inside a hidden range that the entity layer does not have yet. Without
-// them, a new device in a hidden range would reach a viewer through the
-// observation log until the next reconcile.
+// ownsAddress reports whether an ip_binding from src means the MAC holds the
+// address, not that it answered for it. mDNS is left out: a Bonjour sleep
+// proxy answers A records for the hosts it stands in for, so a hidden proxy
+// would hide them, and a visible one would be hidden with a hidden host.
+// SSDP and NetBIOS bindings are weaker evidence than these and are left out
+// too; a new device is seen by ARP or DHCP within seconds anyway.
+func ownsAddress(src observation.Source) bool {
+	switch src {
+	case observation.SourcePassiveARP, observation.SourceActiveARP, observation.SourcePassiveDHCP,
+		observation.SourcePassiveDHCP6, observation.SourceDHCPLeases, observation.SourceUniFi,
+		observation.SourceProxmox, observation.SourceManual:
+		return true
+	}
+	return false
+}
+
+// hiddenOf is exclusion.HiddenSubjects, plus what the log saw lately that the
+// entity layer does not have yet: addresses inside a hidden range, the MACs
+// recently bound to a hidden address, and the addresses recently bound to a
+// hidden MAC. Without them, a new device at a hidden address would reach a
+// viewer through the observation log and the events (its MAC and host name)
+// until the next reconcile, and so would a hidden MAC's new address.
+//
+// Only bindings that mean ownership carry hiding across (ownsAddress). From
+// an address to its MAC, only an address hidden in its own right counts: a
+// hidden IP target or one inside a hidden range. A hidden MAC's last-known
+// address is hidden until that device turns up elsewhere, and the visible
+// device that takes it over must not be hidden with it. Nor is hiding
+// carried from a controller-declared honeypot address to the MAC that
+// answers ARP for it: that MAC is the gateway hosting the honeypot, and it
+// answers for as long as the honeypot exists. Reconcile's ownership guard
+// (currentOwner) skips the same addresses.
 func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
 	hidden := s.exclusions.HiddenSubjects(snap)
 	prefixes := s.exclusions.HiddenPrefixes()
-	ra, ok := s.store.(recentAddresses)
-	if len(prefixes) == 0 || !ok {
+	if len(hidden) == 0 && len(prefixes) == 0 {
 		return hidden, nil
 	}
-	addrs, err := ra.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
+	seen, err := s.store.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range addrs {
+	declared := s.exclusions.ControllerAddresses()
+	targets := s.exclusions.HiddenAddressTargets()
+	inRange := func(a string) bool {
+		if len(prefixes) == 0 {
+			return false
+		}
 		ip, err := netip.ParseAddr(a)
 		if err != nil {
-			continue
+			return false
 		}
 		ip = ip.Unmap().WithZone("")
 		for _, p := range prefixes {
 			if p.Contains(ip) {
-				hidden[a], hidden["ip:"+a] = true, true
-				break
+				return true
 			}
+		}
+		return false
+	}
+	// First the addresses, and the MACs that own one hidden in its own
+	// right; then the addresses a hidden MAC owns, including one found just
+	// now, so a new device's other addresses go with it.
+	for _, b := range seen {
+		ownRight := targets[b.Addr] || inRange(b.Addr)
+		if ownRight {
+			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
+		}
+		if b.MAC != "" && ownRight && ownsAddress(b.Source) && !declared[b.Addr] {
+			hidden[b.MAC], hidden["mac:"+b.MAC] = true, true
+		}
+	}
+	for _, b := range seen {
+		if b.MAC != "" && hidden[b.MAC] && ownsAddress(b.Source) {
+			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
 		}
 	}
 	return hidden, nil

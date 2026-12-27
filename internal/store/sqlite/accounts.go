@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/account"
@@ -17,6 +18,9 @@ func (s *Store) CreateUser(ctx context.Context, u account.User) (int64, error) {
 		INSERT INTO users (username, password_hash, role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)`,
 		u.Username, u.PasswordHash, string(u.Role), ft(u.CreatedAt), ft(u.UpdatedAt))
+	if isUniqueUsername(err) {
+		return 0, account.ErrUserExists
+	}
 	if err != nil {
 		return 0, fmt.Errorf("sqlite: create user: %w", err)
 	}
@@ -81,7 +85,16 @@ func (s *Store) UpdateUser(ctx context.Context, u account.User) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE users SET username = ?, password_hash = ?, role = ?, updated_at = ? WHERE id = ?`,
 		u.Username, u.PasswordHash, string(u.Role), ft(u.UpdatedAt), u.ID)
+	if isUniqueUsername(err) {
+		return account.ErrUserExists
+	}
 	return err
+}
+
+// isUniqueUsername reports whether err is the users.username UNIQUE
+// constraint: two requests that both found a name free, and the second lost.
+func isUniqueUsername(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: users.username")
 }
 
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {

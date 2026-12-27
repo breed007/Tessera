@@ -92,8 +92,8 @@ How it is built:
   turning it off (refused for administrators) needs a current code or a
   recovery code; the password alone is not enough, so a stolen password and
   an open session cannot remove the second step. New recovery codes need a
-  current code. Turning it on or off, and a reset, sign the account out of its
-  other sessions.
+  current code from the app, not a recovery code. Turning it on or off, and a
+  reset, sign the account out of its other sessions.
 - **Role changes.** Promoting an account to administrator signs it out
   everywhere, and it sets up two-step sign-in at its next sign-in if it has
   not already. An administrator demoted to operator or viewer keeps two-step
@@ -125,6 +125,31 @@ confirmed, and change the password too if it may be known to someone else.
 A panic reachable from network input is a valid report even if it is not
 otherwise exploitable — a collector that can be crashed by a crafted packet is a
 denial of the inventory.
+
+## Known limits
+
+These are known and not treated as vulnerabilities for now.
+
+- **Look-alike user names.** A new user name is trimmed, refused if it holds
+  a control or invisible character, and compared in Unicode NFC without
+  regard to case. NFC does not fold full-width letters, ligatures, letters
+  from different scripts that look alike (Cyrillic "о" and Latin "o"), the
+  Hangul filler U+3164, or a no-break space inside a name, so names that
+  differ only in those can coexist. Only an administrator can add or rename
+  users.
+- **Event text recorded before a device was hidden.** Events are left out
+  for hidden devices by the device they are about. The message text of an
+  event recorded while an address belonged to a hidden device can name that
+  address, and it is shown once the event's device is no longer hidden. The
+  same goes for a visible device that takes over a hidden device's address:
+  its own events, such as "New device: name (address)", name the address.
+- **Sign-in says when a name is ambiguous.** If two accounts created by an
+  older version have names that differ only in letter case or Unicode form,
+  signing in with a third spelling of that name is refused with a message
+  saying it matches more than one account. The message is given before the
+  password is checked, so anyone who can reach the sign-in page can learn
+  that such a pair exists. Accounts created by 2.1.0 or later can't form such
+  a pair; renaming one of the two older accounts removes it.
 
 ## Out of scope
 

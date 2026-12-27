@@ -135,7 +135,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	if err := s.accounts.CreateUser(r.Context(), p.username, req.Username, req.Password, account.Role(req.Role)); err != nil {
+	if err := s.accounts.CreateUser(r.Context(), p.username, req.Username, req.Password, account.Role(req.Role)); errors.Is(err, account.ErrUserExists) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -180,15 +183,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	name, role := cur.Username, cur.Role
 	if req.Username != nil {
 		name = *req.Username
-		if strings.TrimSpace(name) == "" {
-			writeErr(w, http.StatusBadRequest, "username cannot be empty")
-			return
-		}
 	}
 	if req.Role != nil {
 		role = account.Role(*req.Role)
 	}
-	if err := s.accounts.UpdateUser(r.Context(), p.username, id, name, role, req.Password); err != nil {
+	if err := s.accounts.UpdateUser(r.Context(), p.username, id, name, role, req.Password); errors.Is(err, account.ErrUserExists) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

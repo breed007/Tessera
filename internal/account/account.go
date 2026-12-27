@@ -16,8 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/breed007/Tessera/internal/secret"
 )
@@ -128,10 +130,15 @@ type AuditEntry struct {
 var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrLastAdmin          = errors.New("cannot remove the last admin")
-	ErrUserExists         = errors.New("username already exists")
+	ErrUserExists         = errors.New("that user name is taken")
 	ErrNoSession          = errors.New("not a user session")
 	ErrUserNotFound       = errors.New("user not found")
-	ErrTokenNotFound      = errors.New("API token not found")
+	ErrEmptyUsername      = errors.New("username cannot be empty")
+	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters")
+	// ErrAmbiguousName is a sign-in name that matches more than one account
+	// (userForSignIn). It counts as a failed sign-in.
+	ErrAmbiguousName = fmt.Errorf("%w: the user name matches more than one account", ErrInvalidCredentials)
+	ErrTokenNotFound = errors.New("API token not found")
 )
 
 // Manager is the account service.
@@ -161,8 +168,13 @@ func (m *Manager) EnsureBootstrapAdmin(ctx context.Context, username, passwordHa
 	if err != nil || n > 0 {
 		return err
 	}
-	if username == "" || passwordHash == "" {
+	if passwordHash == "" {
 		return nil // nothing to bootstrap from
+	}
+	if username, err = CleanUsername(username); errors.Is(err, ErrEmptyUsername) {
+		return nil // nothing to bootstrap from
+	} else if err != nil {
+		return err
 	}
 	now := m.now().UTC()
 	_, err = m.store.CreateUser(ctx, User{
@@ -187,8 +199,8 @@ func (m *Manager) CreateFirstAdmin(ctx context.Context, username, password strin
 	if n > 0 {
 		return errors.New("already configured")
 	}
-	if username == "" {
-		return errors.New("username is required")
+	if username, err = CleanUsername(username); err != nil {
+		return err
 	}
 	if len(password) < 8 {
 		return errors.New("password must be at least 8 characters")
@@ -279,11 +291,15 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 	if !ValidRole(role) {
 		return fmt.Errorf("invalid role %q", role)
 	}
+	username, err := CleanUsername(username)
+	if err != nil {
+		return err
+	}
 	if len(password) < 8 {
 		return errors.New("password must be at least 8 characters")
 	}
-	if _, exists, _ := m.store.UserByName(ctx, username); exists {
-		return ErrUserExists
+	if err := m.nameFree(ctx, username, 0); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -295,6 +311,76 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 	}
 	_ = m.store.Audit(ctx, actor, "user.create", username+" ("+string(role)+")")
 	return nil
+}
+
+// CleanUsername is the form a new user name is stored in: trimmed and in
+// Unicode NFC. A name that is empty after trimming, or that holds a control
+// or format character (a zero-width space, a direction mark), is refused:
+// those make names that look the same as another and are not.
+func CleanUsername(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ErrEmptyUsername
+	}
+	for _, r := range name {
+		if unicode.In(r, unicode.Cc, unicode.Cf) {
+			return "", ErrUsernameChars
+		}
+	}
+	return norm.NFC.String(name), nil
+}
+
+// nameKey is the form two user names are compared in: NFC, compared with
+// strings.EqualFold (Unicode simple case folding).
+func nameKey(name string) string { return norm.NFC.String(name) }
+
+// nameFree reports ErrUserExists when an account other than self has name,
+// comparing trimmed NFC forms without regard to case. Accounts made before
+// names were cleaned may be stored untrimmed or in another form, so this
+// reads the list rather than the database's ASCII-only NOCASE match; there
+// are few users.
+func (m *Manager) nameFree(ctx context.Context, name string, self int64) error {
+	users, err := m.store.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		if u.ID != self && strings.EqualFold(nameKey(strings.TrimSpace(u.Username)), name) {
+			return ErrUserExists
+		}
+	}
+	return nil
+}
+
+// userForSignIn finds the account a typed sign-in name means. A name typed
+// exactly as stored wins, so every account that signed in before 2.1 still
+// does. Otherwise the NFC forms are compared without regard to case, as a new
+// name is checked: "CAFÉ", or "café" with a combining accent, finds "café".
+// Two accounts that both match only that way (possible only for names made
+// before 2.1) are refused with ErrAmbiguousName rather than guessed between.
+// Spaces are not trimmed: an account stored with them signs in as before.
+func (m *Manager) userForSignIn(ctx context.Context, name string) (User, bool, error) {
+	users, err := m.store.ListUsers(ctx)
+	if err != nil {
+		return User{}, false, err
+	}
+	key := nameKey(name)
+	var match []User
+	for _, u := range users {
+		if u.Username == name {
+			return u, true, nil
+		}
+		if strings.EqualFold(nameKey(u.Username), key) {
+			match = append(match, u)
+		}
+	}
+	switch len(match) {
+	case 0:
+		return User{}, false, nil
+	case 1:
+		return match[0], true, nil
+	}
+	return User{}, false, ErrAmbiguousName
 }
 
 func (m *Manager) ListUsers(ctx context.Context) ([]User, error) { return m.store.ListUsers(ctx) }
@@ -313,6 +399,18 @@ func (m *Manager) UpdateUser(ctx context.Context, actor string, id int64, userna
 	}
 	if !ValidRole(role) {
 		return fmt.Errorf("invalid role %q", role)
+	}
+	// A new name is cleaned (CleanUsername) and must be free. The name the
+	// account already has is kept exactly, spaces and all: an account made
+	// before names were cleaned signs in with the name it has, and a role
+	// change or password reset must not rename it.
+	if username != u.Username {
+		if username, err = CleanUsername(username); err != nil {
+			return err
+		}
+		if err := m.nameFree(ctx, username, u.ID); err != nil {
+			return err
+		}
 	}
 	u.Username, u.Role, u.UpdatedAt = username, role, m.now().UTC()
 	if newPassword != "" {

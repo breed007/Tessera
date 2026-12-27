@@ -828,24 +828,59 @@ func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]stri
 }
 
 // RecentAddresses returns the distinct addresses observed since since: each
-// address subject, and each address an ip_binding row binds a MAC to. The
-// read API matches them against hidden ranges, for devices the entity layer
-// has not been rebuilt with yet. It reads by the observed_at index.
-func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT CASE WHEN attribute = ? THEN value ELSE subject END
+// address subject, and each address an ip_binding row binds a MAC to, with
+// the MAC and the row's source. The read API matches them against hidden targets, for devices the
+// entity layer has not been rebuilt with yet. It reads by the observed_at
+// index.
+func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]store.AddressSighting, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT
+			CASE WHEN attribute = ? THEN subject ELSE '' END,
+			CASE WHEN attribute = ? THEN value ELSE subject END,
+			CASE WHEN attribute = ? THEN source ELSE '' END
 		FROM observations WHERE observed_at >= ? AND (subject_type IN ('ipv4', 'ipv6') OR attribute = ?)`,
-		string(observation.AttrIPBinding), ft(since), string(observation.AttrIPBinding))
+		string(observation.AttrIPBinding), string(observation.AttrIPBinding), string(observation.AttrIPBinding), ft(since), string(observation.AttrIPBinding))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: recent addresses: %w", err)
 	}
 	defer rows.Close()
-	var out []string
+	var out []store.AddressSighting
 	for rows.Next() {
-		var a string
-		if err := rows.Scan(&a); err != nil {
+		var a store.AddressSighting
+		if err := rows.Scan(&a.MAC, &a.Addr, &a.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// HostnamesFor returns the distinct hostnames observed for subjects. Unlike
+// ForSubjects it reads only the hostname rows, each by the (subject,
+// attribute) index, so a viewer's read with many hidden devices does not
+// load their whole history.
+func (s *Store) HostnamesFor(ctx context.Context, subjects []string) ([]string, error) {
+	if len(subjects) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(subjects)+1)
+	args = append(args, string(observation.AttrHostname))
+	for _, sub := range subjects {
+		args = append(args, sub)
+	}
+	q := `SELECT DISTINCT value FROM observations WHERE attribute = ? AND subject IN (` +
+		strings.TrimSuffix(strings.Repeat("?,", len(subjects)), ",") + `)`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: hostnames for subjects: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
 	return out, rows.Err()
 }

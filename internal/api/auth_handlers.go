@@ -25,6 +25,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	res, err := s.accounts.SignIn(r.Context(), req.Username, req.Password)
 	if err != nil {
 		a.settle(err)
+		if errors.Is(err, account.ErrAmbiguousName) {
+			writeErr(w, http.StatusUnauthorized, "this user name matches more than one account; type it exactly as it was created, or ask an administrator to rename one")
+			return
+		}
 		if errors.Is(err, account.ErrInvalidCredentials) {
 			writeErr(w, http.StatusUnauthorized, "invalid username or password")
 			return

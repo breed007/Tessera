@@ -463,43 +463,58 @@ func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
 	return s.hiddenOf(r.Context(), snap)
 }
 
-// recentAddresses is the store's list of addresses observed lately
-// (sqlite.Store.RecentAddresses).
-type recentAddresses interface {
-	RecentAddresses(ctx context.Context, since time.Time) ([]string, error)
-}
-
-// hiddenWindow is how far back an address seen only in the log is matched
-// against hidden ranges. The entity layer is rebuilt every 30 seconds; an
-// address older than this is in it already, so the snapshot covers it.
+// hiddenWindow is how far back the log is read for addresses and bindings
+// the entity layer does not have yet. The entity layer is rebuilt every 30
+// seconds; anything older than this is in it already, so the snapshot covers
+// it.
 const hiddenWindow = 10 * time.Minute
 
-// hiddenOf is exclusion.HiddenSubjects, plus the addresses observed lately
-// inside a hidden range that the entity layer does not have yet. Without
-// them, a new device in a hidden range would reach a viewer through the
-// observation log until the next reconcile.
+// hiddenOf is exclusion.HiddenSubjects, plus what the log saw lately that the
+// entity layer does not have yet: addresses inside a hidden range, the MACs
+// recently bound to a hidden address, and the addresses recently bound to a
+// hidden MAC. Without them, a new device at a hidden address would reach a
+// viewer through the observation log and the events (its MAC and host name)
+// until the next reconcile, and so would a hidden MAC's new address.
 func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
 	hidden := s.exclusions.HiddenSubjects(snap)
 	prefixes := s.exclusions.HiddenPrefixes()
-	ra, ok := s.store.(recentAddresses)
-	if len(prefixes) == 0 || !ok {
+	if len(hidden) == 0 && len(prefixes) == 0 {
 		return hidden, nil
 	}
-	addrs, err := ra.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
+	seen, err := s.store.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range addrs {
+	inRange := func(a string) bool {
+		if len(prefixes) == 0 {
+			return false
+		}
 		ip, err := netip.ParseAddr(a)
 		if err != nil {
-			continue
+			return false
 		}
 		ip = ip.Unmap().WithZone("")
 		for _, p := range prefixes {
 			if p.Contains(ip) {
-				hidden[a], hidden["ip:"+a] = true, true
-				break
+				return true
 			}
+		}
+		return false
+	}
+	// First the addresses, and the MACs bound to a hidden one; then the
+	// addresses bound to a hidden MAC, including one found just now, so a
+	// new device's other addresses go with it.
+	for _, b := range seen {
+		if !hidden[b.Addr] && inRange(b.Addr) {
+			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
+		}
+		if b.MAC != "" && hidden[b.Addr] {
+			hidden[b.MAC], hidden["mac:"+b.MAC] = true, true
+		}
+	}
+	for _, b := range seen {
+		if b.MAC != "" && hidden[b.MAC] {
+			hidden[b.Addr], hidden["ip:"+b.Addr] = true, true
 		}
 	}
 	return hidden, nil

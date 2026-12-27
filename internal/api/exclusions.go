@@ -145,14 +145,12 @@ func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[str
 	// name shown: an operator's label ("Bench unit") replaces the hostname
 	// as the display name, and an FQDN target that names the hostname must
 	// still stay out of a viewer's list (2.0 B2).
-	obs, err := s.store.ForSubjects(ctx, setKeys(hidden))
+	seenNames, err := s.store.HostnamesFor(ctx, setKeys(hidden))
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range obs {
-		if o.Attribute == observation.AttrHostname {
-			addName(o.Value)
-		}
+	for _, n := range seenNames {
+		addName(n)
 	}
 	rows, err := s.store.ListExclusions(ctx)
 	if err != nil {

@@ -70,3 +70,59 @@ func TestHiddenAddressIsHiddenBeforeTheNextReconcile(t *testing.T) {
 		t.Errorf("operator list lost the controller exclusion: %s", body)
 	}
 }
+
+// A brand-new device at a hidden address, or in a hidden range, keeps its MAC
+// and host name from a viewer before the next reconcile, and a hidden MAC
+// keeps the address it was just bound to (the 2.0.1 known gap). Only the log
+// has any of it: no reconcile runs.
+func TestHiddenDeviceBindingsAreHiddenBeforeTheNextReconcile(t *testing.T) {
+	h := newExclusionHarness(t, func(o *Options) { o.Exclusions = exclusion.New(o.Store, nil) })
+	ctx := context.Background()
+	const (
+		hiddenIP, rng, inRange   = "192.0.2.79", "198.51.100.0/24", "198.51.100.33"
+		hiddenMAC, macNewIP      = "02:00:00:00:20:50", "203.0.113.80"
+		atIP, atRange            = "02:00:00:00:20:4f", "02:00:00:00:20:51"
+		nameAtIP, nameAtRange    = "synthetic-ipleak", "synthetic-rangeleak"
+		shownMAC, shownIP, shown = "02:00:00:00:20:52", "203.0.113.90", "synthetic-shown"
+	)
+	for _, target := range []string{hiddenIP, rng, hiddenMAC} {
+		if code, _ := h.create(h.operator, map[string]any{"target": target, "reach": "hidden", "reason": "lab"}); code != http.StatusCreated {
+			t.Fatalf("create %s → %d", target, code)
+		}
+	}
+	sink := observation.NewSink("dhcp", h.st)
+	rec := func(st observation.SubjectType, subject string, attr observation.Attribute, value string) {
+		t.Helper()
+		if _, err := sink.Record(ctx, observation.SourceDHCPLeases, st, subject, attr, value, 90, observation.At(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(observation.SubjectMAC, atIP, observation.AttrIPBinding, hiddenIP)
+	rec(observation.SubjectMAC, atIP, observation.AttrHostname, nameAtIP)
+	rec(observation.SubjectMAC, atRange, observation.AttrIPBinding, inRange)
+	rec(observation.SubjectMAC, atRange, observation.AttrHostname, nameAtRange)
+	rec(observation.SubjectMAC, hiddenMAC, observation.AttrIPBinding, macNewIP)
+	rec(observation.SubjectIPv4, macNewIP, observation.AttrDeviceClass, "camera")
+	rec(observation.SubjectMAC, shownMAC, observation.AttrIPBinding, shownIP)
+	rec(observation.SubjectMAC, shownMAC, observation.AttrHostname, shown)
+
+	for _, path := range []string{"/api/observations?limit=500", "/api/events", "/api/events/summary"} {
+		code, body := h.do(h.viewer, "GET", path, nil)
+		if code != http.StatusOK {
+			t.Errorf("viewer %s → %d", path, code)
+			continue
+		}
+		for _, v := range []string{atIP, nameAtIP, atRange, nameAtRange, hiddenMAC, macNewIP} {
+			if strings.Contains(body, v) {
+				t.Errorf("viewer %s names %s before the reconcile: %s", path, v, body)
+			}
+		}
+	}
+	// A device on no hidden target is still shown.
+	_, body := h.do(h.viewer, "GET", "/api/observations?limit=500", nil)
+	for _, v := range []string{shownMAC, shownIP, shown} {
+		if !strings.Contains(body, v) {
+			t.Errorf("viewer lost %s, which nothing hides: %s", v, body)
+		}
+	}
+}

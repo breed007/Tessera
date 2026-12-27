@@ -1355,8 +1355,14 @@ function ledgerExclusions(h, canEdit) {
     const by = x.origin === "controller" ? "the controller" : x.origin === "suggested" ? "Tessera, as a suspected decoy" : "an operator";
     const del = canEdit && x.origin !== "controller"
       ? ` <button type="button" class="button quiet" data-excl-del="${x.id}">Remove</button>` : "";
-    return `<p class="note kept-out"><b>${esc(KO.reachLabel(x.reach))}.</b> ${esc((KO.REACH[x.reach] || {}).line || "")} Set by ${esc(by)} on ${esc(x.target)}${x.reason ? ": " + esc(x.reason) : ""}.${see}${del}</p>`;
+    return `<p class="note kept-out"><b>${esc(KO.reachLabel(x.reach))}.</b> ${esc((KO.REACH[x.reach] || {}).line || "")} Set by ${esc(by)} for ${esc(x.target)}.${x.reason ? " Reason: " + esc(sentence(x.reason)) : ""}${see}${del}</p>`;
   }).join("");
+}
+
+// sentence ends free text with a period unless it already ends a sentence.
+function sentence(s) {
+  s = String(s).trim();
+  return /[.!?]$/.test(s) ? s : s + ".";
 }
 
 // noProbeReason says why a rescan would be refused (E2), or "" if it would not.

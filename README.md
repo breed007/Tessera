@@ -18,6 +18,19 @@ passive and active signals, which you then annotate and correct.
   outside lookups are ones you turn on: Fingerbank and the Ubiquiti device list,
   both off by default.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mosaic-dark.png">
+  <img alt="The Tessera network view: a /24 drawn as a mosaic of 256 tiles, one per address, colored by device family, with the network rail on the left and the change summary across the top." src="docs/screenshots/mosaic-light.png">
+</picture>
+
+The network view. Each tile is one address, colored by what kind of device holds it. A notched corner marks a device that sources disagree about.
+
+<img alt="A device panel for a NAS showing where each claim came from: kind, model, maker and operating system with confidence and sources, a disagreement between two sources with buttons to keep either answer, and the actions to correct, rename, tag, keep out or rescan." src="docs/screenshots/device.png">
+
+A device page shows the evidence behind every claim, and lets you settle a disagreement or correct a claim directly.
+
+Screenshots use the built-in demo network (`tessera demo -full`): invented names, documentation-range hardware addresses and made-up private subnets.
+
 ## What it does
 
 - **The network as a mosaic.** Each IPv4 network is drawn as one tile per

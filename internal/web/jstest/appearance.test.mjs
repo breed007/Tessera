@@ -131,3 +131,31 @@ test("a sign-in page choice is carried once, then forgotten", () => {
   assert.ok(load(local, session).A.reconcile({}));
   assert.equal(load(local, session).A.reconcile({}), null);
 });
+
+test("a session the server ended returns the sign-in page to the defaults", () => {
+  const local = storage(), session = storage();
+  // Signed in with dark saved on the account.
+  let { A } = load(local, session);
+  A.reconcile({ appearance: "dark", text_size: "large", density: "compact", updated_at: "2026-12-01T00:00:00Z" });
+  // The session expires; the next page load gets a 401 and shows sign-in.
+  const next = load(local, session);
+  assert.equal(next.root.attrs["data-theme"], "dark", "first paint still has the browser's copy");
+  next.A.sessionEnded();
+  assert.equal(next.root.attrs["data-theme"], undefined, "System, not the expired account's dark");
+  assert.equal(next.root.attrs["data-text-size"], undefined);
+  assert.deepEqual(local.dump(), {}, "nothing of the expired account's choice left in this browser");
+});
+
+test("a choice made on the sign-in page survives the sign-in page showing again", () => {
+  const local = storage(), session = storage();
+  let { A } = load(local, session);
+  A.reconcile({ appearance: "dark", text_size: "default", density: "comfortable", updated_at: "2026-12-01T00:00:00Z" });
+  A.signOut();
+  const signedOut = load(local, session);
+  const sw = element();
+  signedOut.A.renderSwitch(sw);
+  click(sw, "light");
+  const again = load(local, storage()); // a new browser session, still signed out
+  again.A.sessionEnded();
+  assert.equal(again.root.attrs["data-theme"], "light", "the sign-in page choice is the browser's own");
+});

@@ -69,7 +69,7 @@ func bearerToken(r *http.Request) string {
 // publicPath reports whether a path is reachable without authentication: static
 // UI, login, and (only while unconfigured) the first-run setup endpoints.
 func (s *Server) publicPath(path string) bool {
-	if !strings.HasPrefix(path, "/api/") {
+	if path != "/api" && !strings.HasPrefix(path, "/api/") {
 		return true // static UI assets (hold no data)
 	}
 	switch path {
@@ -88,7 +88,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 		// API answers (inventory, settings, the backup file) are never kept
 		// by the browser or a proxy cache, where the next user of a shared
 		// machine could read them after sign-out.
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if s.allowInsecure || s.publicPath(r.URL.Path) {

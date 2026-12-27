@@ -19,8 +19,16 @@ import (
 )
 
 func TestOps(t *testing.T) {
+	// A plain path, and one carrying a query the driver strips: backup and
+	// restore work on the file either way.
+	t.Run("path", func(t *testing.T) { testOps(t, "") })
+	t.Run("path with query", func(t *testing.T) { testOps(t, "?_pragma=busy_timeout(5000)") })
+}
+
+func testOps(t *testing.T, query string) {
 	ctx := context.Background()
-	dsn := filepath.Join(t.TempDir(), "ops.db")
+	path := filepath.Join(t.TempDir(), "ops.db")
+	dsn := path + query
 	st, err := sqlite.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -75,8 +83,8 @@ func TestOps(t *testing.T) {
 	if good.StatusCode != 200 {
 		t.Fatalf("valid restore → %d, want 200", good.StatusCode)
 	}
-	if _, err := os.Stat(dsn + ".restore"); err != nil {
-		t.Errorf("restore should have staged %s.restore", dsn)
+	if _, err := os.Stat(path + ".restore"); err != nil {
+		t.Errorf("restore should have staged %s.restore", path)
 	}
 }
 

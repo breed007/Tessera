@@ -122,7 +122,10 @@ func (sc exclusionScope) visible(e entity.Exclusion, addrs []string) ([]string, 
 // when it is the device's name, so a name whose lookup fails is caught too.
 // Exclusion lists and change history filter on it alike (2.0 U5).
 func (s *Server) viewerHidden(ctx context.Context, all entity.Snapshot) (map[string]bool, error) {
-	hidden := s.exclusions.HiddenSubjects(all)
+	hidden, err := s.hiddenOf(ctx, all)
+	if err != nil {
+		return nil, err
+	}
 	if len(hidden) == 0 {
 		return hidden, nil
 	}

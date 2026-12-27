@@ -146,3 +146,25 @@ func TestRestoreRefusesNewerSchema(t *testing.T) {
 		t.Error("refused file left staged; it would be retried on every start")
 	}
 }
+
+// A plain-path DSN with a query stages and swaps under the file's own name,
+// the one the restore endpoint writes, not under the literal DSN.
+func TestRestoreWithQueryDSN(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tessera.db")
+	dsn := path + "?_pragma=busy_timeout(5000)"
+	tesseraDB(t, path, 3)
+	tesseraDB(t, path+".restore", 5)
+
+	applyPendingRestore(dsn, quiet)
+
+	if got := observationCount(t, path); got != 5 {
+		t.Errorf("live database has %d observations after restore, want the staged 5", got)
+	}
+	if got := observationCount(t, path+".prev"); got != 3 {
+		t.Errorf(".prev has %d observations, want the replaced database's 3", got)
+	}
+	if _, err := os.Stat(dsn); !os.IsNotExist(err) {
+		t.Errorf("file created at the literal DSN (%v)", err)
+	}
+}

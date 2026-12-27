@@ -27,6 +27,7 @@ import (
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/settings"
 	"github.com/breed007/Tessera/internal/store"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 	"github.com/breed007/Tessera/internal/web"
 )
 
@@ -141,7 +142,7 @@ func New(opts Options) *Server {
 		token:         opts.Token,
 		tls:           opts.TLS,
 		dataDir:       opts.DataDir,
-		dsn:           opts.DSN,
+		dsn:           dbPath(opts.DSN),
 		allowInsecure: opts.AllowInsecure,
 		setupToken:    opts.SetupToken,
 		setupFile:     opts.SetupTokenFile,
@@ -282,9 +283,13 @@ func (s *Server) routes() http.Handler {
 	// An unknown API path is a JSON 404 like every other API error. Left to
 	// the static handler below, it would be a plain-text 404 that also drops
 	// the no-store header (http.FileServer clears Cache-Control on errors).
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	// Bare /api gets the same answer directly: without its own pattern the
+	// mux would redirect it to /api/ first.
+	apiNotFound := func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
-	})
+	}
+	mux.HandleFunc("/api", apiNotFound)
+	mux.HandleFunc("/api/", apiNotFound)
 	mux.Handle("/", s.withPrefsCookie(web.Handler()))
 
 	return securityHeaders(logRequests(s.log, limitBody(sameOrigin(v1Alias(s.authGate(mux))))))
@@ -445,7 +450,49 @@ func (s *Server) hiddenSubjects(r *http.Request) (map[string]bool, error) {
 	if !canSeeHidden(r) {
 		return s.viewerHidden(r.Context(), snap)
 	}
-	return s.exclusions.HiddenSubjects(snap), nil
+	return s.hiddenOf(r.Context(), snap)
+}
+
+// recentAddresses is the store's list of addresses observed lately
+// (sqlite.Store.RecentAddresses).
+type recentAddresses interface {
+	RecentAddresses(ctx context.Context, since time.Time) ([]string, error)
+}
+
+// hiddenWindow is how far back an address seen only in the log is matched
+// against hidden ranges. The entity layer is rebuilt every 30 seconds; an
+// address older than this is in it already, so the snapshot covers it.
+const hiddenWindow = 10 * time.Minute
+
+// hiddenOf is exclusion.HiddenSubjects, plus the addresses observed lately
+// inside a hidden range that the entity layer does not have yet. Without
+// them, a new device in a hidden range would reach a viewer through the
+// observation log until the next reconcile.
+func (s *Server) hiddenOf(ctx context.Context, snap entity.Snapshot) (map[string]bool, error) {
+	hidden := s.exclusions.HiddenSubjects(snap)
+	prefixes := s.exclusions.HiddenPrefixes()
+	ra, ok := s.store.(recentAddresses)
+	if len(prefixes) == 0 || !ok {
+		return hidden, nil
+	}
+	addrs, err := ra.RecentAddresses(ctx, time.Now().Add(-hiddenWindow))
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			continue
+		}
+		ip = ip.Unmap().WithZone("")
+		for _, p := range prefixes {
+			if p.Contains(ip) {
+				hidden[a], hidden["ip:"+a] = true, true
+				break
+			}
+		}
+	}
+	return hidden, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -529,4 +576,14 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 		log.Debug("api request", "method", r.Method, "path", r.URL.Path)
 	})
+}
+
+// dbPath is the database file the backup, restore and size code works on:
+// the DSN without the query a plain path may carry, or the DSN unchanged
+// when it is not a plain path.
+func dbPath(dsn string) string {
+	if path, ok := sqlite.FilePath(dsn); ok {
+		return path
+	}
+	return dsn
 }

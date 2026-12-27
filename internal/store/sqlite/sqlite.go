@@ -39,9 +39,9 @@ type Store struct {
 // write, enforced foreign keys, and a busy timeout so the append path and the
 // reconcile transaction don't trip over each other under load.
 func Open(dsn string) (*Store, error) {
-	if isFilePath(dsn) {
-		if err := restrictDBFiles(dsn); err != nil {
-			return nil, fmt.Errorf("sqlite: set the mode of %q: %w", dsn, err)
+	if path, ok := FilePath(dsn); ok {
+		if err := restrictDBFiles(path); err != nil {
+			return nil, fmt.Errorf("sqlite: set the mode of %q: %w", path, err)
 		}
 	}
 	db, err := sql.Open("sqlite", dsn)
@@ -171,15 +171,30 @@ func schemaObjects(ctx context.Context, db *sql.DB) (map[string]schemaObject, er
 // text and identifiers, so two definitions compare equal only when SQLite
 // reads them the same. Joining a "--" comment with the next line comments
 // that line out, which a plain whitespace collapse would hide.
+//
+// Two differences SQLite does not see are also evened out, both outside
+// quotes only: whitespace (or a comment) beside a parenthesis or comma, and
+// the case of ASCII letters, since keywords, type names and unquoted
+// identifiers are case-insensitive. A schema reformatted by a database
+// browser then still compares equal; quoted text is compared exactly.
 func normalizeSQL(q string) string {
 	var b strings.Builder
 	space := false
+	var last byte
+	tight := func(c byte) bool { return c == '(' || c == ')' || c == ',' }
+	write := func(c byte) {
+		b.WriteByte(c)
+		last = c
+	}
 	emit := func(c byte) {
-		if space && b.Len() > 0 {
+		if space && b.Len() > 0 && !tight(last) && !tight(c) {
 			b.WriteByte(' ')
 		}
 		space = false
-		b.WriteByte(c)
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		write(c)
 	}
 	for i := 0; i < len(q); i++ {
 		c := q[i]
@@ -206,12 +221,12 @@ func normalizeSQL(q string) string {
 			}
 			emit(c)
 			for i++; i < len(q); i++ {
-				b.WriteByte(q[i])
+				write(q[i])
 				if q[i] == closer {
 					// A doubled quote is an escaped quote, not the end.
 					if closer != ']' && i+1 < len(q) && q[i+1] == closer {
 						i++
-						b.WriteByte(q[i])
+						write(q[i])
 						continue
 					}
 					break
@@ -261,7 +276,9 @@ func tableShape(ctx context.Context, db *sql.DB, table string) (string, error) {
 		}
 		return rows.Err()
 	}
-	if err := dump(`SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid`, table); err != nil {
+	// The declared type as written, without its letter case, which SQLite
+	// ignores when it derives the column's affinity.
+	if err := dump(`SELECT cid, name, lower(type), "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid`, table); err != nil {
 		return "", err
 	}
 	b.WriteString("fk\n")
@@ -291,7 +308,8 @@ func tableShape(ctx context.Context, db *sql.DB, table string) (string, error) {
 	}
 	for _, n := range idx {
 		fmt.Fprintf(&b, "idx %s\n", n)
-		if err := dump(`SELECT seqno, cid, name, "desc", coll, key FROM pragma_index_xinfo(?) ORDER BY seqno`, n); err != nil {
+		// Collation names are case-insensitive too.
+		if err := dump(`SELECT seqno, cid, name, "desc", lower(coll), key FROM pragma_index_xinfo(?) ORDER BY seqno`, n); err != nil {
 			return "", err
 		}
 	}
@@ -369,7 +387,7 @@ func (s *Store) checkSchemaObjects(ctx context.Context) error {
 	for k, o := range got {
 		w, ok := want[k]
 		switch {
-		case !ok && o.kind == "table" && sqliteStatTables[o.name] != "" && o.sql.String == sqliteStatTables[o.name]:
+		case !ok && o.kind == "table" && sqliteStatTables[o.name] != "" && o.sql.String == normalizeSQL(sqliteStatTables[o.name]):
 			// planner statistics from ANALYZE
 		case !ok:
 			diffs = append(diffs, "unexpected "+k)
@@ -807,6 +825,29 @@ func (s *Store) ObservationFacets(ctx context.Context, exclude []string) ([]stri
 		return nil, nil, fmt.Errorf("sqlite: distinct attributes: %w", err)
 	}
 	return sources, attrs, nil
+}
+
+// RecentAddresses returns the distinct addresses observed since since: each
+// address subject, and each address an ip_binding row binds a MAC to. The
+// read API matches them against hidden ranges, for devices the entity layer
+// has not been rebuilt with yet. It reads by the observed_at index.
+func (s *Store) RecentAddresses(ctx context.Context, since time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT CASE WHEN attribute = ? THEN value ELSE subject END
+		FROM observations WHERE observed_at >= ? AND (subject_type IN ('ipv4', 'ipv6') OR attribute = ?)`,
+		string(observation.AttrIPBinding), ft(since), string(observation.AttrIPBinding))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: recent addresses: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ForSubjects(ctx context.Context, subjects []string) ([]observation.Observation, error) {

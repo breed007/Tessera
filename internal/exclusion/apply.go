@@ -152,12 +152,31 @@ func (r *Registry) Hide(snap entity.Snapshot) entity.Snapshot {
 }
 
 // HiddenSubjects returns every observation subject that belongs to a hidden
-// device: its stable id, MACs, addresses and device identifiers. Reads that
+// device: its stable id, MACs, addresses and device identifiers, and the
+// targets of hidden exclusions whether or not a device is on them yet. Reads that
 // are not built from the entity layer (the observation log, events,
 // conflict resolutions) filter on it. Call it after Apply.
 func (r *Registry) HiddenSubjects(snap entity.Snapshot) map[string]bool {
 	_, subjects := r.hide(snap)
 	return subjects
+}
+
+// HiddenPrefixes returns the ranges of the hidden CIDR exclusions in effect.
+// A subject address inside one belongs to a hidden device even before the
+// entity layer has it, so a read of the observation log matches recent
+// addresses against these.
+func (r *Registry) HiddenPrefixes() []netip.Prefix {
+	if r == nil {
+		return nil
+	}
+	now := r.now()
+	var out []netip.Prefix
+	for _, ru := range r.view.Load().rules {
+		if ru.ex.Kind == entity.TargetCIDR && ru.prefix.IsValid() && ru.ex.Reach.Hidden() && ru.ex.InEffect(now) {
+			out = append(out, ru.prefix)
+		}
+	}
+	return out
 }
 
 func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool) {
@@ -180,6 +199,40 @@ func (r *Registry) hide(snap entity.Snapshot) (entity.Snapshot, map[string]bool)
 	}
 	if len(hidden) == 0 && len(hiddenRules) == 0 {
 		return snap, subjects
+	}
+	// The targets themselves are hidden subjects, whether or not the entity
+	// layer has a device or address for them yet: it is rebuilt every
+	// reconcile, and until then a new device on a hidden address (or the
+	// controller's own exclusion of it) would reach a viewer through the
+	// observation log, the change history and the exclusion list.
+	for _, ru := range hiddenRules {
+		switch ru.ex.Kind {
+		case entity.TargetIP:
+			if ru.prefix.IsValid() {
+				ip := ru.prefix.Addr().String()
+				subjects[ip], subjects["ip:"+ip] = true, true
+			}
+		case entity.TargetMAC:
+			subjects[ru.mac], subjects["mac:"+ru.mac] = true, true
+		}
+		for a := range ru.addrs {
+			subjects[a.String()], subjects["ip:"+a.String()] = true, true
+		}
+	}
+	// An address another exclusion names inside a hidden range is hidden
+	// too: the controller's no-probe exclusion of a decoy there would
+	// otherwise name it. Addresses seen only in the log are matched by the
+	// read API (HiddenPrefixes).
+	for _, ru := range r.view.Load().rules {
+		if ru.ex.Kind != entity.TargetIP || !ru.prefix.IsValid() {
+			continue
+		}
+		ip := ru.prefix.Addr()
+		for _, h := range hiddenRules {
+			if h.ex.Kind == entity.TargetCIDR && h.prefix.IsValid() && h.prefix.Contains(ip) {
+				subjects[ip.String()], subjects["ip:"+ip.String()] = true, true
+			}
+		}
 	}
 	addrHidden := func(a entity.Address) bool {
 		if a.HostID != nil && hidden[*a.HostID] {

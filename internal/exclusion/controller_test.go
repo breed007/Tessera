@@ -125,3 +125,29 @@ func TestControllerSyncReportsAStoreFailure(t *testing.T) {
 		t.Error("a failed read was reported as a successful sync")
 	}
 }
+
+// A zoned honeypot address keeps no zone in its exclusion, so the exclusion
+// names the address Tessera sees; one stored with a zone by 2.0.0 still
+// blocks and is replaced by the plain form on the next sync.
+func TestControllerTargetDropsTheZone(t *testing.T) {
+	ctx := context.Background()
+	st := &memStore{rows: []entity.Exclusion{
+		{ID: 1, Kind: entity.TargetIP, Target: "fe80::5%eth0", Reach: entity.ReachNoProbe, Origin: entity.OriginController, CreatedBy: "controller:unifi"},
+	}}
+	reg := New(st, nil)
+	if err := reg.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.Blocked(netip.MustParseAddr("fe80::5")) {
+		t.Error("a stored zoned target does not block its address")
+	}
+	if err := reg.SyncController(ctx, st, "unifi", []ControllerTarget{hp("fe80::5%eth0")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.rows) != 1 || st.rows[0].Target != "fe80::5" {
+		t.Fatalf("want one exclusion on fe80::5, got %+v", st.rows)
+	}
+	if !reg.Blocked(netip.MustParseAddr("fe80::5")) {
+		t.Error("the plain target does not block its address")
+	}
+}

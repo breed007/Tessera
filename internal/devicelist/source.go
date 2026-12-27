@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -85,15 +86,78 @@ func (s *Source) client() *http.Client {
 }
 
 // publicClient is the production client: TLS verified (the default), a
-// timeout, no proxy, and a dialer that refuses loopback, private, link-local,
-// multicast and unspecified addresses, so the download can only reach a
-// public server whatever the name resolves to.
+// timeout, the standard proxy environment (HTTPS_PROXY, NO_PROXY), and a
+// dialer that refuses loopback, private, link-local, multicast and
+// unspecified addresses, so the download can only reach a public server
+// whatever the name resolves to.
 func publicClient() *http.Client {
-	d := &net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}
-	return &http.Client{Timeout: fetchLimit, Transport: &http.Transport{
-		Proxy: nil, DialContext: d.DialContext, TLSHandshakeTimeout: 15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second, ForceAttemptHTTP2: true,
-	}}
+	return guardedClient(func(u *url.URL) (*url.URL, error) {
+		return http.ProxyFromEnvironment(&http.Request{URL: u})
+	})
+}
+
+// guardedClient builds the download client around proxy (nil: none).
+//
+// A proxy is often on the local network, and through one Tessera never
+// dials the list's server itself, so the public-only guard cannot apply to
+// that hop. The rule is: the one connection the guard lets through to a
+// non-public address is to a proxy the environment names, at the address
+// it names; every other dial, including a direct one for a host NO_PROXY
+// exempts, must reach a public address. Through the proxy, TLS still
+// verifies the list's server (the proxy only relays the tunnel), and
+// redirects still stay on the list's host, so a proxy cannot substitute
+// another source.
+func guardedClient(proxy func(*url.URL) (*url.URL, error)) *http.Client {
+	guarded := &net.Dialer{Timeout: 15 * time.Second, Control: publicOnly}
+	plain := &net.Dialer{Timeout: 15 * time.Second}
+	var named sync.Map // proxy host:port the environment named
+	tr := &http.Transport{
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			if proxy == nil {
+				return nil, nil
+			}
+			u, err := proxy(req.URL)
+			if err != nil || u == nil {
+				return u, err
+			}
+			addr, err := proxyAddr(u)
+			if err != nil {
+				return nil, err
+			}
+			named.Store(addr, true)
+			return u, nil
+		},
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if _, ok := named.Load(addr); ok {
+				return plain.DialContext(ctx, network, addr)
+			}
+			return guarded.DialContext(ctx, network, addr)
+		},
+		TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second, ForceAttemptHTTP2: true,
+	}
+	return &http.Client{Timeout: fetchLimit, Transport: tr}
+}
+
+// proxyAddr is the host:port the transport dials for proxy u, with the
+// scheme's default port when u has none.
+func proxyAddr(u *url.URL) (string, error) {
+	port := u.Port()
+	if port == "" {
+		switch u.Scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		case "socks5", "socks5h":
+			port = "1080"
+		default:
+			return "", fmt.Errorf("unsupported proxy scheme %q", u.Scheme)
+		}
+	}
+	if u.Hostname() == "" {
+		return "", errors.New("the proxy has no host")
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
 }
 
 // nonPublic is every special-purpose block in the IANA IPv4 and IPv6

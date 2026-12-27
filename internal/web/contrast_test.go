@@ -220,5 +220,7 @@ func TestTokenContrast(t *testing.T) {
 		stone := col("--t-unknown")
 		check("mark", "stone dot (--fresh) vs stone", ratio(fresh, stone), 3)
 		check("mark", "stone dot (--ink) vs faded stone", ratio(col("--ink"), mix(stone, stale, mortar)), 3)
+		// A reserved tile has no fill; its dot sits on the mortar.
+		check("mark", "stone dot (--ink) vs reserved stone (mortar)", ratio(col("--ink"), mortar), 3)
 	}
 }

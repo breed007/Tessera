@@ -70,11 +70,13 @@ button.tile:hover:not(.free), .bed .tile:hover:not(.free) { transform: translate
    keeps it at 3:1 or more in both themes (contrast_test.go). When the cut
    runs through the center, the dot moves into the upper-left glaze, clear of
    the cut, the chip (upper right) and the new rim (inner edge). A reserved
-   stone tile has no fill, so it has no dot. */
+   stone tile has no fill, only an outline whose hue sits close to umber and
+   porphyry under red-green color blindness, so it keeps the dot too, in ink
+   on the bare mortar. */
 .tile.f-unknown { --dot: var(--fresh); --dot-at: 50%; }
-.tile.f-unknown.stale { --dot: var(--ink); }
+.tile.f-unknown.stale, .tile.f-unknown.reserved { --dot: var(--ink); }
 .tile.f-unknown.excluded { --dot-at: 27%; }
-.tile.f-unknown:not(.reserved):not(.free)::after {
+.tile.f-unknown:not(.free)::after {
   content: ""; position: absolute; left: var(--dot-at); top: var(--dot-at);
   width: 26%; height: 26%; min-width: 5px; min-height: 5px;
   transform: translate(-50%, -50%);

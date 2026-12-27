@@ -239,15 +239,68 @@ func TestCheckRestoreRefusesChangedColumns(t *testing.T) {
 // default string is text.
 func TestNormalizeSQL(t *testing.T) {
 	for in, want := range map[string]string{
-		"a  INT, -- note\n  b INT":        "a INT, b INT",
-		"a INT, -- note b INT":            "a INT,",
-		"a /* x */ INT":                   "a INT",
-		"d TEXT DEFAULT '-- not a  note'": "d TEXT DEFAULT '-- not a  note'",
-		"d TEXT DEFAULT 'it''s  x'":       "d TEXT DEFAULT 'it''s  x'",
-		`"col  name" [other  one]`:        `"col  name" [other  one]`,
+		"a  INT, -- note\n  b INT":        "a int,b int",
+		"a INT, -- note b INT":            "a int,",
+		"a /* x */ INT":                   "a int",
+		"d TEXT DEFAULT '-- not a  note'": "d text default '-- not a  note'",
+		"d TEXT DEFAULT 'it''s  X'":       "d text default 'it''s  X'",
+		`"Col  name" [Other  one]`:        `"Col  name" [Other  one]`,
+		"t ( a INT , b INT )":             "t(a int,b int)",
+		"t(a INT/* x */,b INT)":           "t(a int,b int)",
+		"a INT NOT NULL":                  "a int not null",
 	} {
 		if got := normalizeSQL(in); got != want {
 			t.Errorf("normalizeSQL(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// A definition reformatted without changing what SQLite reads (letter case
+// outside quotes, whitespace and comments beside parentheses and commas) is
+// accepted, as a database browser's rewrite would be. Quoted text is still
+// compared exactly.
+func TestCheckRestoreAcceptsAReformattedDefinition(t *testing.T) {
+	lowerOutsideQuotes := func(s string) string {
+		var b strings.Builder
+		quoted := false
+		for _, r := range s {
+			if r == '\'' {
+				quoted = !quoted
+			}
+			if !quoted {
+				r = []rune(strings.ToLower(string(r)))[0]
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	reformat := func(def string) string {
+		lines := strings.Split(def, "\n")
+		for i, l := range lines {
+			if j := strings.LastIndex(l, "--"); j >= 0 && !strings.Contains(l[j:], "'") {
+				lines[i] = l[:j]
+			}
+		}
+		out := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+		for _, r := range [][2]string{{", ", ","}, {"( ", "("}, {" )", ")"}, {" (", "("}} {
+			out = strings.ReplaceAll(out, r[0], r[1])
+		}
+		return "CREATE TABLE " + lowerOutsideQuotes(strings.TrimPrefix(out, "CREATE TABLE "))
+	}
+	for _, table := range []string{"users", "observations"} {
+		t.Run(table, func(t *testing.T) {
+			p := migratedFile(t)
+			rewriteSchema(t, p, table, reformat)
+			if err := CheckRestore(context.Background(), p); err != nil {
+				t.Errorf("a reformatted %s definition was refused: %v", table, err)
+			}
+		})
+	}
+	t.Run("quoted text changed", func(t *testing.T) {
+		p := migratedFile(t)
+		rewriteSchema(t, p, "observations", func(def string) string { return strings.Replace(def, "'%Y-", "'%y-", 1) })
+		if err := CheckRestore(context.Background(), p); !errors.Is(err, ErrForeignSchema) {
+			t.Errorf("→ %v, want ErrForeignSchema", err)
+		}
+	})
 }

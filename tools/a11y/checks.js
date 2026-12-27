@@ -571,6 +571,8 @@
           // (design §3, as built in U2). The list view is the full-size
           // alternative. Checked against the AA floor instead.
           if (r.width + 0.5 < 24 || r.height + 0.5 < 24) add("target-size", el, `tile ${Math.round(r.width)}x${Math.round(r.height)}px; below 24px`);
+          // A stretched tile turns stone's dot into an oval and breaks the row.
+          else if (el.matches(".tile") && Math.abs(r.width - r.height) > 0.5) add("target-size", el, `tile ${Math.round(r.width)}x${Math.round(r.height)}px; not square`);
           continue;
         }
         if (r.height + 0.5 < o.targets || r.width + 0.5 < o.targets) {

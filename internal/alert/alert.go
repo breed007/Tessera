@@ -374,17 +374,26 @@ func (e *Engine) Process(ctx context.Context) error {
 		}
 	}
 
-	// Log the hold when it starts, when its size changes and when it ends,
-	// not on every run: a hold can last hours, and a line every 30 s for
-	// the whole of it buries the rest of the journal.
+	// Log the hold when it starts, when the set of held devices changes and
+	// when it ends, not on every run: a hold can last hours, and a line every
+	// 30 s for the whole of it buries the rest of the journal. The set, not
+	// the count, decides: one device returning while another is held in the
+	// same run leaves the count alone but is still a different hold.
 	wasHeld := 0
-	for _, hs := range prev.Hosts {
+	setChanged := false
+	for sid, hs := range prev.Hosts {
 		if hs.Held {
 			wasHeld++
+			if !cur.Hosts[sid].Held {
+				setChanged = true
+			}
 		}
 	}
+	if held != wasHeld {
+		setChanged = true
+	}
 	switch {
-	case held > 0 && held != wasHeld:
+	case held > 0 && setChanged:
 		e.log.Info("offline held: the collectors that saw these devices are collapsed, unreachable or just recovered", "hosts", held, "was", wasHeld)
 	case held == 0 && wasHeld > 0 && !firstRun:
 		e.log.Info("offline hold ended", "hosts", wasHeld, "still_offline", len(released))

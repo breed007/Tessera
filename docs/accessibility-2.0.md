@@ -121,7 +121,8 @@ Then, once per run:
   cut, chipped, new or glazed tile says so in words; the tooltip of every
   device in use has a line naming its family, whether or not it has a name.
 - **Tiles in pixels**: every legend tile, every kind of tile on the floor, and
-  a probe row with every family not seen lately and stone with the cut, are
+  a probe row with every family not seen lately, every family reserved, and
+  stone with the cut, are
   screenshotted at 4x in both themes. A tile's edge must reach 3:1 against the
   mortar beside it, and each mark (the chip, the cut, the rim, the decoy ring,
   the pin-prick, stone's dot) must hold a 3:1 boundary of its own.
@@ -131,7 +132,7 @@ Then, once per run:
   themes. Every pair must differ by a CIE76 ΔE of at least 10; full glazes
   must also differ by a lightness ratio of at least 1.4:1. A pair with stone
   may fall short only where stone's dot was measured at 3:1 on that state of
-  the tile. The two pairs that share a lightness band by design are listed in
+  the tile, and the dot must also measure 3:1 on a reserved stone tile. The two pairs that share a lightness band by design are listed in
   `AWAITING_CUE` in `audit.mjs` and reported as open rather than failed (see
   Decisions); they still fail below ΔE 10, and an entry fails as stale once
   its pair passes on lightness.
@@ -210,9 +211,11 @@ bands fit, with every glaze close to its old color:
 Each band is at least 1.4:1 from the next in every simulation. Stone, the
 family not yet identified, carries a dot at its center, which fits an
 unglazed tile and clears every other mark: the chip is in the upper right,
-the new rim on the inner edge, a reserved tile has no fill (and no dot), and
-on a cut stone tile (a hidden device) the dot moves to the upper-left glaze,
-off the cut. That settles umber and stone. Lapis and porphyry, and verdigris
+the new rim on the inner edge, and on a cut stone tile (a hidden device) the dot moves to the upper-left glaze,
+off the cut. A reserved stone tile has no fill, and its outline alone sat
+about ΔE 8 from umber and porphyry under protanopia and deuteranopia, so it
+carries the dot as well, in ink on the mortar (2.0.1). That settles umber and
+stone. Lapis and porphyry, and verdigris
 and ochre, still share a band and differ by color alone, by ΔE 24 or more in
 every simulation; the user chose not to mark them. The words are always there
 (each tile's label and tooltip, the selection, the list's kind column and

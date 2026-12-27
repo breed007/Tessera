@@ -54,7 +54,7 @@ func (r *Registry) SyncController(ctx context.Context, st ControllerStore, sourc
 		if !t.Addr.IsValid() {
 			continue
 		}
-		target := t.Addr.Unmap().String()
+		target := t.Addr.Unmap().WithZone("").String()
 		wanted[target] = true
 		if _, ok := have[target]; ok {
 			continue

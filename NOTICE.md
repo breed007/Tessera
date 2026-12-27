@@ -103,6 +103,17 @@ Tessera's MIT license; neither copies a third-party data file. Their sources:
   companies are included, not any text from those sites.
 - **License:** Tessera's own (MIT).
 
+## OUI table (`table` in `internal/oui/bundled.go`)
+
+- **Contents:** 39 MAC address prefixes (OUIs) mapped to the name of the
+  company each is assigned to, under 14 vendor names common on home and lab
+  networks. It gives a device a vendor name when no other source offers one.
+- **Source:** written by hand for Tessera, as Go source, from assignments
+  listed in the IEEE Registration Authority's public MA-L registry
+  (<https://regauth.standards.ieee.org/>). The table records only which
+  prefix belongs to which company; Tessera ships no IEEE or third-party file.
+- **License:** Tessera's own (MIT).
+
 ## Typeface
 
 ### `internal/web/assets/fonts/atkinson-hyperlegible-next-wght.woff2`

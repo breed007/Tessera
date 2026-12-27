@@ -41,15 +41,29 @@ install it.
   device at a hidden address, or inside a hidden range, no longer shows a
   viewer its hardware address and host name in the observations for up to
   one reconcile. The same goes the other way: a hidden hardware address no
-  longer shows the address it has just been seen at.
+  longer shows the address it has just been seen at. Only sightings that show
+  a device holds an address count (ARP, DHCP, the controller, Proxmox, manual
+  entries), not mDNS answers a sleep proxy gives for other hosts. A gateway
+  that answers for a honeypot the controller declared is not hidden with the
+  honeypot.
+- **One side effect.** A visible device that takes over an address a hidden
+  device had lately is hidden from viewers for up to 10 minutes, then shown
+  again.
+- **Faster viewer reads with many hidden devices.** With 2,000 hidden
+  devices, a viewer's request for the events list went from 0.31 s to
+  0.04 s in our tests.
 - **User names that are taken.** Adding a user, or renaming one, to a name
   another account has now says "that user name is taken" instead of showing
   a database error. Names are compared without regard to case, as before.
-- **Spaces around user names.** Spaces before and after a new user name, or a
-  new name given in a rename, are removed, and a name that is only spaces is
-  refused. Names saved with spaces by an earlier version are left as they
-  are, so those accounts sign in exactly as before; a role change or password
-  reset does not touch them, and renaming the account removes the spaces.
+- **Spaces and invisible characters in user names.** Spaces before and
+  after a new user name, or a new name given in a rename, are removed, and a
+  name that is only spaces is refused. So is a name with an invisible or
+  control character, such as a zero-width space. Names are compared in one
+  Unicode form (NFC), so "José" typed with a combining accent is the same
+  name as "José" typed with the accented letter. Names saved with spaces by
+  an earlier version are left as they are, so those accounts sign in exactly
+  as before; a role change or password reset does not touch them, and
+  renaming the account removes the spaces.
 
 ## Upgrade notes
 

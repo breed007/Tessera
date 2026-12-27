@@ -1,0 +1,155 @@
+package account_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/breed007/Tessera/internal/account"
+)
+
+// New names that only look like another are refused (2.1.1 item 3): an
+// invisible filler or a space other than U+0020 inside the name, and letters
+// from two scripts. Names in one script, and the CJK mixes the Unicode
+// highly restrictive profile allows, are kept.
+func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
+	for _, n := range []string{
+		"ad\u3164a", "ada\u3164", "\u3164", "ad\u115fa", "ad\uffa0a", // Hangul fillers
+		"ad\u034fa", "ada\ufe0f", // combining grapheme joiner, variation selector
+		"ad\u00a0a", "ad\u2003a", "ad\u3000a", "ad\u2800a", // no-break, em, ideographic, braille blank
+	} {
+		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameChars) {
+			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameChars", n, err)
+		}
+	}
+	for _, n := range []string{"\u0430dmin", "p\u0430ypal", "ad\u03bfa"} { // Cyrillic a, Greek omicron
+		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameScripts) {
+			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameScripts", n, err)
+		}
+	}
+	for _, n := range []string{"ada lovelace", "jos\u00e9", "\u0430\u0434\u0430", "\u7530\u4e2d\u305f\u308d\u3046", "kim \ud55c\uad6d", "ops-2", "\uff41\uff44\uff41"} {
+		if _, err := account.CleanUsername(n); err != nil {
+			t.Errorf("CleanUsername(%q) = %v, want it kept", n, err)
+		}
+	}
+}
+
+// Names compare in NFKC with case folding and invisible code points
+// dropped: full-width letters, ligatures, a no-break space and the Hangul
+// filler all fold to the plain name. Cyrillic and Latin look-alikes stay
+// apart; that is what the script rule is for.
+func TestNameKeyFoldsCompatibilityForms(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"\uff21\uff24\uff21", "ada"}, // full-width
+		{"\ufb01nn", "finn"},          // fi ligature
+		{"ada\u00a0l", "ADA L"},       // no-break space
+		{"ad\u3164a", "ada"},          // Hangul filler
+		{"Stra\u00dfe", "strasse"},    // full case folding
+		{"cafe\u0301", "CAF\u00c9"},   // normal form and case
+	} {
+		if account.NameKey(pair[0]) != account.NameKey(pair[1]) {
+			t.Errorf("nameKey(%q) != nameKey(%q)", pair[0], pair[1])
+		}
+	}
+	if account.NameKey("\u0430da") == account.NameKey("ada") {
+		t.Error("a Cyrillic look-alike folded to the Latin name; the key is not meant to do that")
+	}
+}
+
+// A new name that folds to an existing one is taken, whether the existing
+// one was stored before 2.1.1 in a look-alike form or is the plain name.
+// Sign-in matches the same way, with the exact name winning.
+func TestLookAlikeNamesAreTakenAndSignIn(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.user(t, "ada", account.RoleViewer)
+	for _, n := range []string{"\uff41\uff44\uff41", "ADA", "\uff21da"} {
+		if err := r.m.CreateUser(ctx, "seed", n, "synthetic-pass-2", account.RoleViewer); !errors.Is(err, account.ErrUserExists) {
+			t.Errorf("CreateUser(%q) = %v, want ErrUserExists", n, err)
+		}
+	}
+	// A legacy name with a ligature, stored as it was.
+	hash, _ := bcrypt.GenerateFromPassword([]byte("synthetic-pass-1"), bcrypt.MinCost)
+	if _, err := r.st.CreateUser(ctx, account.User{Username: "\ufb01nn", Role: account.RoleViewer, PasswordHash: string(hash)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.CreateUser(ctx, "seed", "finn", "synthetic-pass-2", account.RoleViewer); !errors.Is(err, account.ErrUserExists) {
+		t.Errorf("finn beside a stored \ufb01nn = %v, want ErrUserExists", err)
+	}
+	for _, n := range []string{"\ufb01nn", "finn", "FINN", "\uff21DA", "ada"} {
+		if res, err := r.m.SignIn(ctx, n, "synthetic-pass-1"); err != nil || res.Token == "" {
+			t.Errorf("SignIn(%q) = %v, want a session", n, err)
+		}
+	}
+}
+
+// When a name matches several older accounts only by folding, the password
+// decides (2.1.1 item 5): the one account it is right for signs in, none
+// is a plain wrong password, and the ambiguity is told only when it is right
+// for more than one. Every sign-in makes the same number of password checks
+// (the largest number of accounts any name matches), so neither the answer
+// nor the time says a pair exists.
+func TestAmbiguousNameIsDecidedByThePassword(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	mk := func(name, pw string) {
+		t.Helper()
+		hash, _ := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.MinCost)
+		if _, err := r.st.CreateUser(ctx, account.User{Username: name, Role: account.RoleViewer, PasswordHash: string(hash)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("r\u00e9mi", "synthetic-pass-a")
+	mk("R\u00c9MI", "synthetic-pass-b")
+	mk("noor", "synthetic-pass-n")
+	mk("t\u00e9a", "synthetic-pass-t")
+	mk("T\u00c9A", "synthetic-pass-t")
+
+	var checks int
+	defer account.CountPasswordChecks(&checks)()
+	try := func(name, pw string) (account.SignInResult, error) {
+		t.Helper()
+		checks = 0
+		res, err := r.m.SignIn(ctx, name, pw)
+		if checks != 2 {
+			t.Errorf("SignIn(%q) made %d password checks, want 2 for every name", name, checks)
+		}
+		return res, err
+	}
+	if res, err := try("re\u0301mi", "synthetic-pass-b"); err != nil || res.User.Username != "R\u00c9MI" {
+		t.Errorf("folded name, password of one account = %+v, %v; want R\u00c9MI signed in", res.User, err)
+	}
+	if res, err := try("Re\u0301mi", "synthetic-pass-a"); err != nil || res.User.Username != "r\u00e9mi" {
+		t.Errorf("folded name, password of the other = %+v, %v; want r\u00e9mi signed in", res.User, err)
+	}
+	if _, err := try("re\u0301mi", "synthetic-wrong"); !errors.Is(err, account.ErrInvalidCredentials) || errors.Is(err, account.ErrAmbiguousName) {
+		t.Errorf("folded name, wrong password = %v, want a plain ErrInvalidCredentials", err)
+	}
+	if _, err := try("te\u0301a", "synthetic-pass-t"); !errors.Is(err, account.ErrAmbiguousName) {
+		t.Errorf("password right for both = %v, want ErrAmbiguousName", err)
+	}
+	if _, err := try("noor", "synthetic-pass-n"); err != nil {
+		t.Errorf("plain name: %v", err)
+	}
+	if _, err := try("nobody", "synthetic-pass-n"); !errors.Is(err, account.ErrInvalidCredentials) {
+		t.Errorf("unknown name: %v", err)
+	}
+	if _, err := try("r\u00e9mi", "synthetic-pass-a"); err != nil {
+		t.Errorf("exact name: %v", err)
+	}
+	entries, err := r.st.ListAudit(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range entries {
+		if e.Action == "login.ambiguous_name" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("ambiguous audit entries = %d, want 1", n)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/breed007/Tessera/internal/secret"
@@ -134,9 +135,11 @@ var (
 	ErrNoSession          = errors.New("not a user session")
 	ErrUserNotFound       = errors.New("user not found")
 	ErrEmptyUsername      = errors.New("username cannot be empty")
-	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters")
-	// ErrAmbiguousName is a sign-in name that matches more than one account
-	// (userForSignIn). It counts as a failed sign-in.
+	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters, or spaces other than an ordinary space")
+	ErrUsernameScripts    = errors.New("user names cannot mix letters from different scripts, such as Latin and Cyrillic")
+	// ErrAmbiguousName is a sign-in whose password is right for more than
+	// one account its name matches (signInCandidates). It counts as a failed
+	// sign-in.
 	ErrAmbiguousName = fmt.Errorf("%w: the user name matches more than one account", ErrInvalidCredentials)
 	ErrTokenNotFound = errors.New("API token not found")
 )
@@ -314,73 +317,162 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 }
 
 // CleanUsername is the form a new user name is stored in: trimmed and in
-// Unicode NFC. A name that is empty after trimming, or that holds a control
-// or format character (a zero-width space, a direction mark), is refused:
-// those make names that look the same as another and are not.
+// Unicode NFC. A name is refused when it is empty after trimming; when it
+// holds a control, format or other default-ignorable character (a zero-width
+// space, a direction mark, the Hangul filler U+3164) or a space other than
+// U+0020 (a no-break space); or when it mixes scripts (Latin with Cyrillic,
+// say). Those make names that look the same as another and are not.
+// Existing names are not checked again: they sign in as they are.
 func CleanUsername(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", ErrEmptyUsername
 	}
 	for _, r := range name {
-		if unicode.In(r, unicode.Cc, unicode.Cf) {
+		if unicode.In(r, unicode.Cc, unicode.Cf) || ignorable(r) ||
+			r != ' ' && (unicode.IsSpace(r) || unicode.In(r, unicode.Zs)) || r == '\u2800' {
 			return "", ErrUsernameChars
 		}
+	}
+	if mixedScripts(name) {
+		return "", ErrUsernameScripts
 	}
 	return norm.NFC.String(name), nil
 }
 
-// nameKey is the form two user names are compared in: NFC, compared with
-// strings.EqualFold (Unicode simple case folding).
-func nameKey(name string) string { return norm.NFC.String(name) }
+// ignorable reports a default-ignorable code point that is not a format
+// character (Cf is checked on its own): the Hangul fillers, the combining
+// grapheme joiner, variation selectors and the like. They draw nothing.
+func ignorable(r rune) bool {
+	return unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// scriptSets are the scripts one name may combine: the Unicode "highly
+// restrictive" profile (UTS #39), so Japanese, Chinese and Korean names
+// that mix their own scripts with Latin are allowed and Latin with Cyrillic
+// or Greek is not.
+var scriptSets = []map[string]bool{
+	{"Latin": true, "Han": true, "Hiragana": true, "Katakana": true},
+	{"Latin": true, "Han": true, "Bopomofo": true},
+	{"Latin": true, "Han": true, "Hangul": true},
+}
+
+// mixedScripts reports whether name's letters come from scripts that no
+// scriptSets entry allows together. Digits, punctuation and combining marks
+// (Common and Inherited) belong to every script.
+func mixedScripts(name string) bool {
+	seen := map[string]bool{}
+	for _, r := range name {
+		if sc := scriptOf(r); sc != "" {
+			seen[sc] = true
+		}
+	}
+	if len(seen) <= 1 {
+		return false
+	}
+	for _, set := range scriptSets {
+		ok := true
+		for sc := range seen {
+			if !set[sc] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return false
+		}
+	}
+	return true
+}
+
+func scriptOf(r rune) string {
+	if r < 0x80 {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return "Latin"
+		}
+		return ""
+	}
+	for name, table := range unicode.Scripts {
+		if name == "Common" || name == "Inherited" {
+			continue
+		}
+		if unicode.Is(table, r) {
+			return name
+		}
+	}
+	return ""
+}
+
+// nameKey is the form two user names are compared in: NFKC with Unicode
+// case folding and default-ignorable code points removed (NFKC_Casefold),
+// so full-width letters, ligatures, a no-break space and an invisible
+// filler fold to the plain name. Letters from different scripts that look
+// alike (Cyrillic "о" and Latin "o") still differ; a new name cannot mix
+// scripts, but two names each in one script can look the same.
+func nameKey(name string) string {
+	s := norm.NFKC.String(name)
+	s = cases.Fold().String(s)
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || ignorable(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return norm.NFKC.String(s)
+}
 
 // nameFree reports ErrUserExists when an account other than self has name,
-// comparing trimmed NFC forms without regard to case. Accounts made before
-// names were cleaned may be stored untrimmed or in another form, so this
-// reads the list rather than the database's ASCII-only NOCASE match; there
-// are few users.
+// comparing trimmed nameKey forms. Accounts made before names were cleaned
+// may be stored untrimmed or in another form, so this reads the list rather
+// than the database's ASCII-only NOCASE match; there are few users.
 func (m *Manager) nameFree(ctx context.Context, name string, self int64) error {
 	users, err := m.store.ListUsers(ctx)
 	if err != nil {
 		return err
 	}
+	key := nameKey(name)
 	for _, u := range users {
-		if u.ID != self && strings.EqualFold(nameKey(strings.TrimSpace(u.Username)), name) {
+		if u.ID != self && nameKey(strings.TrimSpace(u.Username)) == key {
 			return ErrUserExists
 		}
 	}
 	return nil
 }
 
-// userForSignIn finds the account a typed sign-in name means. A name typed
-// exactly as stored wins, so every account that signed in before 2.1 still
-// does. Otherwise the NFC forms are compared without regard to case, as a new
-// name is checked: "CAFÉ", or "café" with a combining accent, finds "café".
-// Two accounts that both match only that way (possible only for names made
-// before 2.1) are refused with ErrAmbiguousName rather than guessed between.
-// Spaces are not trimmed: an account stored with them signs in as before.
-func (m *Manager) userForSignIn(ctx context.Context, name string) (User, bool, error) {
+// signInCandidates finds the accounts a typed sign-in name may mean. A name
+// typed exactly as stored wins, so every account that signed in before
+// still does. Otherwise every account whose nameKey matches is a candidate:
+// "CAFÉ", or "café" with a combining accent, finds "café". Two accounts can
+// share a key only if they were made before 2.1, or before 2.1.1 for the
+// forms nameKey folds since then. Spaces are not trimmed: an account stored
+// with them signs in as before.
+//
+// work is how many password checks every sign-in makes: the most accounts
+// any one key has. SignIn pads to it, so the time a sign-in takes does not
+// tell how many accounts a name matches, or whether it matches any.
+func (m *Manager) signInCandidates(ctx context.Context, name string) (cands []User, work int, err error) {
 	users, err := m.store.ListUsers(ctx)
 	if err != nil {
-		return User{}, false, err
+		return nil, 0, err
 	}
 	key := nameKey(name)
-	var match []User
-	for _, u := range users {
+	perKey := map[string]int{}
+	var exact *User
+	for i, u := range users {
+		k := nameKey(u.Username)
+		perKey[k]++
+		work = max(work, perKey[k])
 		if u.Username == name {
-			return u, true, nil
+			exact = &users[i]
 		}
-		if strings.EqualFold(nameKey(u.Username), key) {
-			match = append(match, u)
+		if k == key {
+			cands = append(cands, u)
 		}
 	}
-	switch len(match) {
-	case 0:
-		return User{}, false, nil
-	case 1:
-		return match[0], true, nil
+	if exact != nil {
+		cands = []User{*exact}
 	}
-	return User{}, false, ErrAmbiguousName
+	return cands, max(work, 1), nil
 }
 
 func (m *Manager) ListUsers(ctx context.Context) ([]User, error) { return m.store.ListUsers(ctx) }

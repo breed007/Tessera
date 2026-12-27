@@ -29,7 +29,7 @@ func authServer(t *testing.T) *httptest.Server {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	accounts := account.NewManager(st)
+	accounts := prepTwoStep(account.NewManager(st))
 	if err := accounts.CreateUser(ctx, "sys", "admin", "adminpass1", account.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
@@ -52,15 +52,11 @@ func loginClient(t *testing.T, base, user, pass string) *http.Client {
 	t.Helper()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
-	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	r, err := c.Post(base+"/api/login", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
+	code, first := postJSON(t, c, base+"/api/login", map[string]string{"username": user, "password": pass})
+	if code != 200 {
+		t.Fatalf("login %s → %d", user, code)
 	}
-	defer r.Body.Close()
-	if r.StatusCode != 200 {
-		t.Fatalf("login %s → %d", user, r.StatusCode)
-	}
+	httpSecondStep(t, c, base, user, first)
 	return c
 }
 

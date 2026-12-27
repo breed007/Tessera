@@ -62,12 +62,13 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("first-run setup complete", "admin", req.Username)
 
-	// Auto-login the new admin.
-	if token, _, err := s.accounts.Login(r.Context(), req.Username, req.Password); err == nil {
-		http.SetCookie(w, &http.Cookie{
-			Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
-			Secure: s.tls.Enabled, SameSite: http.SameSiteLaxMode, Expires: time.Now().Add(7 * 24 * time.Hour),
-		})
+	// Sign the new administrator in. Two-step sign-in is required for
+	// administrators, so this goes on to setting up an authenticator app
+	// before any session exists; the answer carries second_step: "enroll".
+	res, err := s.accounts.SignIn(r.Context(), req.Username, req.Password)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	s.writeSignIn(w, res)
 }

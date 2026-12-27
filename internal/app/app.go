@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -45,7 +46,7 @@ import (
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
 // ldflag-injected values, then surfaced to the UI footer via the API.
 var (
-	Version = "2.0.1"
+	Version = "2.1.0"
 	Build   = "dev"
 )
 
@@ -139,9 +140,15 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 
 	// Bootstrap the first admin account from the file/env credentials.
 	accounts := account.NewManager(st)
+	accounts.SetCipher(cipher)
+	accounts.SetHostLabel(hostLabel())
 	if err := accounts.EnsureBootstrapAdmin(ctx, cfg.API.AuthUser, cfg.Secrets.APIPasswordHash); err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("app: bootstrap admin: %w", err)
+	}
+	if n := accounts.UnreadableTwoStep(ctx); n > 0 {
+		log.Warn("two-step sign-in: authenticator keys cannot be read with this secret.key (restored from another server?); those accounts must use a recovery code and set up their app again, or an administrator resets them",
+			"accounts", n)
 	}
 	nUsers, _ := st.CountUsers(ctx)
 	authConfigured := cfg.Secrets.APIToken != "" || nUsers > 0
@@ -685,6 +692,19 @@ func validateRestore(path string) error {
 		return fmt.Errorf("cannot clear sessions from staged database: %w", err)
 	}
 	return nil
+}
+
+// hostLabel is this server's short host name, which authenticator apps show
+// next to the account so several Tessera servers stay apart.
+func hostLabel() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	if i := strings.IndexByte(h, '.'); i > 0 {
+		h = h[:i]
+	}
+	return h
 }
 
 func openStore(cfg config.Config) (*sqlite.Store, error) {

@@ -110,8 +110,9 @@ type Server struct {
 	http          *http.Server
 	ln            net.Listener // bound by Listen before serving
 
-	firstRun       atomic.Bool // unconfigured: serve token-gated setup
-	logins         *loginThrottle
+	firstRun       atomic.Bool    // unconfigured: serve token-gated setup
+	logins         *loginThrottle // failed sign-ins and codes, by address
+	accountLogins  *loginThrottle // failed codes and Your account proofs, by account
 	setups         *loginThrottle // wrong first-run setup tokens
 	restartPending atomic.Bool    // a settings change is awaiting a restart
 }
@@ -162,6 +163,7 @@ func New(opts Options) *Server {
 	}
 	s.firstRun.Store(opts.FirstRun)
 	s.logins = newLoginThrottle()
+	s.accountLogins = newLoginThrottle()
 	s.setups = newSetupThrottle()
 	s.http = &http.Server{
 		Addr:              opts.ListenAddr,
@@ -190,11 +192,18 @@ func (s *Server) routes() http.Handler {
 
 	// Auth / identity.
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/login/code", s.handleLoginCode)
+	mux.HandleFunc("POST /api/login/enroll", s.handleLoginEnroll)
+	mux.HandleFunc("POST /api/login/enroll/confirm", s.handleLoginEnrollConfirm)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
 	mux.HandleFunc("POST /api/me/password", s.handleChangePassword)
 	mux.HandleFunc("POST /api/me/logout-others", s.handleLogoutOthers)
 	mux.HandleFunc("PUT /api/me/preferences", s.handlePutPreferences)
+	mux.HandleFunc("POST /api/me/two-step/setup", s.handleSelfTwoStepSetup)
+	mux.HandleFunc("POST /api/me/two-step/confirm", s.handleSelfTwoStepConfirm)
+	mux.HandleFunc("POST /api/me/two-step/disable", s.handleSelfTwoStepDisable)
+	mux.HandleFunc("POST /api/me/two-step/recovery-codes", s.handleSelfRecoveryCodes)
 
 	// Read API.
 	mux.HandleFunc("GET /api/summary", s.handleSummary)
@@ -259,6 +268,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/users", s.handleCreateUser)
 	mux.HandleFunc("PUT /api/users/{id}", s.handleUpdateUser)
 	mux.HandleFunc("DELETE /api/users/{id}", s.handleDeleteUser)
+	mux.HandleFunc("POST /api/users/{id}/two-step/reset", s.handleResetUserTwoStep)
 	mux.HandleFunc("POST /api/test/unifi", s.handleTestUniFi)
 	mux.HandleFunc("POST /api/test/proxmox", s.handleTestProxmox)
 	mux.HandleFunc("POST /api/test/dns", s.handleTestDNS)

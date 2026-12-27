@@ -157,7 +157,9 @@ sudo ./neutralize-db -db /root/scratch/copy.db        # go build ./tools/qa/neut
 10404, turns off every collector, scan technique, alert and the UniFi device
 list download, empties the scan ranges and the controller, Proxmox and DNS
 addresses, and deletes every stored credential, the webhook URL, every API
-token and every session. It then prints a verification summary (key names and
+token and every session. It also clears every account's two-step sign-in
+(authenticator keys and recovery codes), so administrators on the copy set up
+a sandbox authenticator at their first sign-in. It then prints a verification summary (key names and
 counts, never values) and exits non-zero if anything that could send traffic
 is still on; `-check` verifies a copy without changing it. It refuses a path in
 `/var/lib/tessera`.

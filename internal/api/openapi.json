@@ -3,7 +3,7 @@
   "info": {
     "title": "Tessera API",
     "description": "Read API for Tessera, a discovery-first IPAM. Intended for consumers (dashboards, documentation generators, inventory sync jobs, scripts). Authenticate with a named API token (Settings → API tokens) sent as `Authorization: Bearer <token>` or `X-API-Token: <token>`. A viewer-role token is read-only and sufficient for everything here except `/system` (operator token).\n\n**API stability (v1).** Endpoints under `/api/v1` are stable across the 1.x and 2.x lines: existing response fields and shapes are not removed or repurposed, and changes are additive only (new optional fields and new endpoints may appear). Pin `/api/v1` for integrations. The unversioned `/api/*` path is a convenience alias that always tracks the latest version and may change; do not pin it. Any breaking change ships under a new major prefix (`/api/v2`), and the old major stays available for a deprecation window.\n\n**Incremental sync.** `/events` is an append-only change log; poll it with `?since=<cursor>` and persist the returned `cursor` to receive only what changed since your last poll.",
-    "version": "2.0.1"
+    "version": "2.1.0"
   },
   "servers": [
     { "url": "/api/v1", "description": "Stable v1 API — pin this for integrations" },
@@ -17,6 +17,7 @@
     { "name": "changes", "description": "Change history for incremental sync" },
     { "name": "metrics", "description": "Counts, trends, Prometheus, system health" },
     { "name": "account", "description": "The caller's identity and interface preferences" },
+    { "name": "sign-in", "description": "Signing in with a password and, where needed, a second step: a six-digit code from an authenticator app (RFC 6238 TOTP: SHA-1, 6 digits, 30 seconds) or a single-use recovery code. Required for administrators. These routes take the session or challenge cookie the web console uses; API tokens are not involved and are unaffected by two-step sign-in. Every answer is sent with Cache-Control: no-store, and writes are refused from another origin." },
     { "name": "exclusions", "description": "What Tessera must not probe, alert on, or list. Exclusions govern discovery probes, not integrations: configured endpoints (UniFi controller, Proxmox hosts, DNS server, Fingerbank, webhooks) are contacted even if an exclusion covers their address." },
     { "name": "coverage", "description": "What Tessera can and cannot see here: which identification rules and identity probes have fired, collector health, and the limits of this install" },
     { "name": "corrections", "description": "Where an operator overrode what Tessera concluded about a device, and reports of those disagreements for an issue. Read-only; nothing is sent anywhere." },
@@ -24,7 +25,7 @@
   ],
   "paths": {
     "/me": {
-      "get": { "tags": ["account"], "summary": "The caller's identity and role, and their interface preferences (defaults for an API token, which has no account)", "responses": { "200": { "description": "Identity", "content": { "application/json": { "schema": { "type": "object", "properties": { "username": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "operator", "viewer"] }, "is_admin": { "type": "boolean" }, "can_edit": { "type": "boolean" }, "preferences": { "$ref": "#/components/schemas/Preferences" } } } } } } } }
+      "get": { "tags": ["account"], "summary": "The caller's identity and role, and their interface preferences (defaults for an API token, which has no account)", "responses": { "200": { "description": "Identity", "content": { "application/json": { "schema": { "type": "object", "properties": { "username": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "operator", "viewer"] }, "is_admin": { "type": "boolean" }, "can_edit": { "type": "boolean" }, "preferences": { "$ref": "#/components/schemas/Preferences" }, "two_step": { "nullable": true, "description": "Two-step sign-in for a signed-in account; null for an API token", "allOf": [{ "$ref": "#/components/schemas/TwoStepStatus" }] } } } } } } } }
     },
     "/me/preferences": {
       "put": {
@@ -37,6 +38,72 @@
       "post": {
         "tags": ["account"], "summary": "Sign the signed-in account out of every session except this one. Session only; an API token gets 403. Changing your password does the same.",
         "responses": { "200": { "description": "Other sessions ended" }, "403": { "description": "Not a signed-in user (API token or open mode)" } }
+      }
+    },
+    "/login": {
+      "post": {
+        "tags": ["sign-in"], "summary": "Check a password. With no second step needed, sets the session cookie. Otherwise sets a challenge cookie (tessera_signin, five minutes, five attempts) and names the step: \"code\" for an account with two-step sign-in, \"enroll\" for an administrator who has not set it up. The challenge opens no other route.",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "username": { "type": "string" }, "password": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "Signed in, or the next step", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignInStep" } } } }, "401": { "description": "Wrong user name or password" }, "403": { "description": "reason two_step_unreadable: this server cannot read the account's authenticator key and no recovery code is left; an administrator must reset it" }, "429": { "description": "Too many failures from this address; see Retry-After" } }
+      }
+    },
+    "/login/code": {
+      "post": {
+        "tags": ["sign-in"], "summary": "The code step: a six-digit authenticator code or a recovery code (xxxx-xxxx-xxxx-xxxx; case, spaces and dashes are ignored). A code's time step works once per account. A recovery code works once and the answer says how many remain; for an account whose key this server cannot read, it leads to the enroll step instead of a session. Failures are throttled per address and per account.",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CodeRequest" } } } },
+        "responses": { "200": { "description": "Signed in, or the enroll step", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignInStep" } } } }, "401": { "description": "reason bad_code (wrong or already used), recovery_only (only a recovery code can pass), or expired (start again with the password)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StepError" } } } }, "429": { "description": "Too many failures; see Retry-After" } }
+      }
+    },
+    "/login/enroll": {
+      "post": {
+        "tags": ["sign-in"], "summary": "Start the enroll step: a new authenticator key, its otpauth:// link and the link drawn as an inline SVG QR code (made on the server; nothing is sent elsewhere). Asking again during the same sign-in returns the same key. The key is shown only until it is confirmed.",
+        "security": [],
+        "responses": { "200": { "description": "The key to add to an app", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Enrollment" } } } }, "401": { "description": "reason expired" }, "503": { "description": "The server has no secret key to seal the key with" } }
+      }
+    },
+    "/login/enroll/confirm": {
+      "post": {
+        "tags": ["sign-in"], "summary": "Finish the enroll step with the first code from the app: turns two-step sign-in on, ends the account's other sessions, sets the session cookie and returns ten recovery codes, shown this once.",
+        "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CodeRequest" } } } },
+        "responses": { "200": { "description": "Signed in", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignInStep" } } } }, "401": { "description": "reason bad_code or expired", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StepError" } } } }, "409": { "description": "reason not_enrolling: call /login/enroll first" }, "429": { "description": "Too many failures; see Retry-After" } }
+      }
+    },
+    "/me/two-step/setup": {
+      "post": {
+        "tags": ["account"], "summary": "Start setting up, or replacing, the signed-in account's authenticator app. While two-step sign-in is off, needs the current password; while it is on, a current code or a recovery code (the password alone is refused). Nothing changes until /me/two-step/confirm. Session only; an API token gets 403.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProofRequest" } } } },
+        "responses": { "200": { "description": "The key to add to an app", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Enrollment" } } } }, "401": { "description": "reason bad_proof" }, "403": { "description": "Not a signed-in user" }, "429": { "description": "Too many failures" } }
+      }
+    },
+    "/me/two-step/confirm": {
+      "post": {
+        "tags": ["account"], "summary": "Turn two-step sign-in on with the first code from the new app. Replaces the recovery codes and signs the account out of every other session.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CodeRequest" } } } },
+        "responses": { "200": { "description": "On", "content": { "application/json": { "schema": { "type": "object", "properties": { "recovery_codes": { "type": "array", "items": { "type": "string" } }, "other_sessions_ended": { "type": "boolean" } } } } } }, "401": { "description": "reason bad_proof (wrong code)" }, "409": { "description": "reason not_enrolling" } }
+      }
+    },
+    "/me/two-step/disable": {
+      "post": {
+        "tags": ["account"], "summary": "Turn two-step sign-in off, given a current code or a recovery code (the password alone is refused). Refused for administrators (403), for whom it is required. Signs the account out of every other session.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProofRequest" } } } },
+        "responses": { "200": { "description": "Off" }, "401": { "description": "reason bad_proof" }, "403": { "description": "An administrator, or not a signed-in user" } }
+      }
+    },
+    "/me/two-step/recovery-codes": {
+      "post": {
+        "tags": ["account"], "summary": "Replace the signed-in account's recovery codes, given a current authenticator code. The old codes stop working.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CodeRequest" } } } },
+        "responses": { "200": { "description": "New codes, shown this once", "content": { "application/json": { "schema": { "type": "object", "properties": { "recovery_codes": { "type": "array", "items": { "type": "string" } } } } } } }, "401": { "description": "reason bad_proof" }, "409": { "description": "Two-step sign-in is not on" } }
+      }
+    },
+    "/users/{id}/two-step/reset": {
+      "post": {
+        "tags": ["admin"], "summary": "Clear another account's two-step sign-in and sign it out everywhere. An administrator sets up a new app at the next sign-in; anyone else signs in with the password until they turn it on again. Your own goes through /me/two-step (400 here). On the host, `tessera user reset-2fa -config <file> -user <name>` does the same.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Reset" }, "400": { "description": "Your own account" }, "403": { "description": "Not an administrator" }, "404": { "description": "No such account" } }
       }
     },
     "/summary": {
@@ -355,6 +422,30 @@
           "last_seen": { "type": "string", "format": "date-time" }
         }
       },
+      "TwoStepStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "required": { "type": "boolean", "description": "True for administrators" },
+          "recovery_codes_left": { "type": "integer" },
+          "unreadable": { "type": "boolean", "description": "The key is stored but this server cannot open it (restored with another secret.key)" }
+        }
+      },
+      "SignInStep": {
+        "type": "object",
+        "properties": {
+          "username": { "type": "string" },
+          "role": { "type": "string", "description": "Present once signed in" },
+          "second_step": { "type": "string", "enum": ["code", "enroll"], "description": "Present while a step remains" },
+          "recovery_only": { "type": "boolean", "description": "Only a recovery code can pass the code step" },
+          "recovery_codes_left": { "type": "integer", "description": "After a recovery code was used" },
+          "recovery_codes": { "type": "array", "items": { "type": "string" }, "description": "After enrollment, shown this once" }
+        }
+      },
+      "CodeRequest": { "type": "object", "required": ["code"], "properties": { "code": { "type": "string" } } },
+      "ProofRequest": { "type": "object", "description": "The current password while two-step sign-in is off; a current authenticator code or a recovery code while it is on", "properties": { "password": { "type": "string" }, "code": { "type": "string" } } },
+      "Enrollment": { "type": "object", "properties": { "secret": { "type": "string", "description": "Base32 key for typing into an app" }, "uri": { "type": "string", "description": "otpauth://totp/Tessera:<user>@<host>?..." }, "qr_svg": { "type": "string", "description": "The URI as an inline SVG QR code" } } },
+      "StepError": { "type": "object", "properties": { "error": { "type": "string" }, "reason": { "type": "string", "enum": ["bad_code", "recovery_only", "expired", "not_enrolling", "bad_proof", "two_step_unreadable"] } } },
       "Preferences": {
         "type": "object",
         "properties": {

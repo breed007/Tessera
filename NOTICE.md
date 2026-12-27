@@ -166,6 +166,7 @@ license; see each project for the authoritative text.
 | `gopkg.in/yaml.v3` | configuration file parsing |
 | `howett.net/plist` | Apple property-list parsing (AirPlay `/info`) |
 | `modernc.org/sqlite` | pure-Go SQLite driver — the reason the binary is CGO-free |
+| `rsc.io/qr` | draws the QR code for setting up two-step sign-in, on the server (BSD 3-Clause, Copyright 2009 The Go Authors) |
 
 ### Indirect
 

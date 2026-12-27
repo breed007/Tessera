@@ -128,6 +128,24 @@
 .setup-error:empty { display: none; }
 .setup-card .button { margin-top: 4px; }
 
+/* Two-step sign-in: the code and enrollment cards, and Your account. */
+.enroll-card { width: min(480px, 94vw); }
+.setup-card h1:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.step-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.step-links .button { margin-top: 8px; padding-left: 0; padding-right: 0; }
+.enroll-steps { margin: 0 0 8px; padding-left: 1.4em; font-size: var(--fs-small); }
+.enroll-steps > li { margin: 0 0 14px; }
+.enroll-steps p { margin: 0 0 8px; }
+/* The QR code stays black on white in either theme: cameras read that. */
+.qr { width: fit-content; background: #fff; border: 1px solid var(--rule); line-height: 0; }
+.qr svg { display: block; width: 192px; height: 192px; }
+.enroll-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.enroll-key code { font-size: var(--fs-body); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.rc-list { list-style: none; margin: 8px 0; padding: 0; columns: 2; column-gap: 24px; font-variant-numeric: tabular-nums; }
+.rc-list li { padding: 3px 0; break-inside: avoid; }
+.rc-list code { font-size: var(--fs-body); letter-spacing: 0.04em; }
+@media (max-width: 420px) { .rc-list { columns: 1; } }
+
 @media (max-width: 760px) {
   .set-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .set-nav ul { position: static; display: flex; flex-wrap: wrap; gap: 4px; }

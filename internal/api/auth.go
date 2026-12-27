@@ -75,6 +75,10 @@ func (s *Server) publicPath(path string) bool {
 	switch path {
 	case "/api/login", "/api/setup/status", "/api/version", "/api/openapi.json":
 		return true
+	case "/api/login/code", "/api/login/enroll", "/api/login/enroll/confirm":
+		// The second step of a sign-in: these take the challenge cookie
+		// from the password step, never a session, and open nothing else.
+		return true
 	case "/api/setup":
 		return s.firstRun.Load()
 	}

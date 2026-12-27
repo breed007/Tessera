@@ -26,16 +26,17 @@ func (s *Store) CreateUser(ctx context.Context, u account.User) (int64, error) {
 func scanUser(row interface{ Scan(...any) error }) (account.User, error) {
 	var u account.User
 	var role, created, updated string
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &role, &created, &updated); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &role, &created, &updated, &u.TOTPSecret, &u.TOTPLastStep); err != nil {
 		return account.User{}, err
 	}
 	u.Role = account.Role(role)
 	u.CreatedAt, _ = parseTime(created)
 	u.UpdatedAt, _ = parseTime(updated)
+	u.TwoStep = u.TOTPSecret != ""
 	return u, nil
 }
 
-const userCols = `id, username, password_hash, role, created_at, updated_at`
+const userCols = `id, username, password_hash, role, created_at, updated_at, totp_secret, totp_last_step`
 
 func (s *Store) UserByName(ctx context.Context, name string) (account.User, bool, error) {
 	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE username = ? COLLATE NOCASE`, name))
@@ -100,36 +101,157 @@ func (s *Store) CountAdmins(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// ── two-step sign-in ─────────────────────────────────────────────────────────
+//
+// The TOTP secret arrives sealed (account.Manager encrypts it with the master
+// key) and recovery codes arrive hashed, so nothing here is usable as it sits.
+
+// EnableTOTP turns two-step sign-in on for an account in one transaction: the
+// sealed secret, the time step its confirming code used (so that code cannot
+// sign in again), and a fresh set of recovery code hashes in place of any old
+// ones.
+func (s *Store) EnableTOTP(ctx context.Context, userID int64, sealed string, lastStep int64, codeHashes []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET totp_secret = ?, totp_last_step = MAX(totp_last_step, ?) WHERE id = ?`, sealed, lastStep, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return account.ErrUserNotFound
+	}
+	if err := replaceRecoveryCodes(ctx, tx, userID, codeHashes); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DisableTOTP clears an account's secret and recovery codes. The last
+// accepted step is kept: it only ever moves forward.
+func (s *Store) DisableTOTP(ctx context.Context, userID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_secret = '' WHERE id = ?`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ClaimTOTPStep records that a code for this time step was accepted. It
+// reports false when this step, or a later one, was already used: the check
+// and the write are one statement, so two requests racing with the same code
+// cannot both win.
+func (s *Store) ClaimTOTPStep(ctx context.Context, userID, step int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ? AND totp_secret != ''`, step, userID, step)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// ReplaceRecoveryCodes swaps an account's recovery codes for a new set.
+func (s *Store) ReplaceRecoveryCodes(ctx context.Context, userID int64, codeHashes []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := replaceRecoveryCodes(ctx, tx, userID, codeHashes); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func replaceRecoveryCodes(ctx context.Context, tx *sql.Tx, userID int64, codeHashes []string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	for _, h := range codeHashes {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)`, userID, h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UseRecoveryCode marks an unused recovery code as used and reports whether
+// there was one to mark. Like ClaimTOTPStep, the check and the write are one
+// statement, so a code works once even under concurrent requests.
+func (s *Store) UseRecoveryCode(ctx context.Context, userID int64, codeHash string, at time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE recovery_codes SET used_at = ? WHERE id = (
+		SELECT id FROM recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at = '' LIMIT 1)`, ft(at), userID, codeHash)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// RecoveryCodesLeft counts an account's unused recovery codes.
+func (s *Store) RecoveryCodesLeft(ctx context.Context, userID int64) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM recovery_codes WHERE user_id = ? AND used_at = ''`, userID).Scan(&n)
+	return n, err
+}
+
 // ── sessions ─────────────────────────────────────────────────────────────────
 //
 // The store only ever sees the SHA-256 of a session token (account.Manager
 // hashes it), so the table holds nothing a copy of the database could sign in
 // with.
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role account.Role, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, username, role, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		tokenHash, userID, username, string(role), ft(expires))
+// CreateSession stores a session; twoStep records that it passed the code
+// step of two-step sign-in.
+func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role account.Role, expires time.Time, twoStep bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, username, role, expires_at, two_step) VALUES (?, ?, ?, ?, ?, ?)`,
+		tokenHash, userID, username, string(role), ft(expires), boolInt(twoStep))
 	return err
 }
 
-// Session returns the account id a live session belongs to.
-func (s *Store) Session(ctx context.Context, tokenHash string) (int64, bool, error) {
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// MarkSessionTwoStep records that a session has passed two-step sign-in:
+// the session that turned it on keeps working.
+func (s *Store) MarkSessionTwoStep(ctx context.Context, tokenHash string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET two_step = 1 WHERE token_hash = ?`, tokenHash)
+	return err
+}
+
+// Session returns the account id a live session belongs to and whether it
+// passed two-step sign-in.
+func (s *Store) Session(ctx context.Context, tokenHash string) (int64, bool, bool, error) {
 	var userID int64
 	var expires string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`, tokenHash).
-		Scan(&userID, &expires)
+	var twoStep int
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at, two_step FROM sessions WHERE token_hash = ?`, tokenHash).
+		Scan(&userID, &expires, &twoStep)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return 0, false, false, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
 	exp, _ := parseTime(expires)
 	if time.Now().After(exp) {
 		_ = s.DeleteSession(ctx, tokenHash)
-		return 0, false, nil
+		return 0, false, false, nil
 	}
-	return userID, true, nil
+	return userID, twoStep == 1, true, nil
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {

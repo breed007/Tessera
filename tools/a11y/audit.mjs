@@ -167,8 +167,25 @@ const SCREENS = [
   { name: "component-sheet", hash: "#design" },
   { name: "user-form", hash: "#settings?section=users", roles: ["admin"], act: `document.getElementById("user-add-btn").click()` },
   { name: "token-form", hash: "#settings?section=tokens", roles: ["admin"], act: `document.getElementById("token-add-btn").click()` },
+  // Two-step sign-in in Your account (2.1.0): ada has it on (required), vera
+  // has it off. Vera's setup is started with her synthetic password and never
+  // confirmed, so nothing changes on the sandbox.
+  { name: "two-step-recovery-form", hash: "#settings?section=account", roles: ["admin"], expect: "ts-rc-code", act: `document.querySelector('[data-ts-open="ts-rc-form"]').click()` },
+  { name: "two-step-on-form", hash: "#settings?section=account", roles: ["viewer"], expect: "ts-on-pass", act: `document.getElementById("ts-on").click()` },
+  { name: "two-step-enroll", hash: "#settings?section=account", roles: ["viewer"], expect: "ts-en-code",
+    act: `(async () => { document.getElementById("ts-on").click(); document.getElementById("ts-on-pass").value = "synthetic-pass-456"; document.getElementById("ts-on-form").requestSubmit(); for (let i = 0; i < 40 && !document.getElementById("ts-en-code"); i++) await new Promise((r) => setTimeout(r, 50)); })()` },
 ];
 for (const s of SECTIONS_ADMIN) SCREENS.push({ name: "settings-" + s, hash: "#settings?section=" + s, roles: SECTIONS_VIEWER.includes(s) ? ["admin", "viewer"] : ["admin"] });
+
+// Synthetic two-step answers for the signed-out cards: an invented key and
+// recovery codes, and a placeholder drawing where the QR code goes.
+const SYNTH_ENROLL = {
+  secret: "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+  uri: "otpauth://totp/Tessera:ada@sandbox?secret=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&issuer=Tessera",
+  qr_svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" role="img" aria-label="QR code for your authenticator app"><rect width="29" height="29" fill="#fff"/><path fill="#000" d="M4 4h7v7h-7zM18 4h7v7h-7zM4 18h7v7h-7zM14 14h2v2h-2z"/></svg>',
+};
+const SYNTH_CODES = ["0123-4567-89ab-cdef", "ghjk-mnpq-rstv-wxyz", "abcd-efgh-jkmn-pqrs", "tvwx-yz01-2345-6789", "aaaa-bbbb-cccc-dddd",
+  "eeee-ffff-gggg-hhhh", "jjjj-kkkk-mmmm-nnnn", "pppp-qqqq-rrrr-ssss", "tttt-vvvv-wwww-xxxx", "yyyy-zzzz-0000-1111"];
 
 const CONFIGS = QUICK ? [
   { id: "1440-light", w: 1440, os: "light", tab: true },
@@ -562,6 +579,7 @@ try {
         if (s.roles && !s.roles.includes(role)) continue;
         await go(s.hash);
         if (s.act) { await ev(`(async () => { await (${s.act}); })()`); await idle(); }
+        if (s.expect && !(await ev(`!!document.getElementById(${JSON.stringify(s.expect)})`))) fail("screen-missing", `${s.name} (${role})`, "#" + s.expect, "the screen did not show", cfg.id);
         const screen = `${s.name} (${role})`;
         await auditHere(screen, cfg);
         if (cfg.tab && !s.act) report.tabStops[`${screen} ${cfg.id}`] = await tabWalk(screen, cfg.id);
@@ -584,6 +602,28 @@ try {
       await load(""); await prefs(cfg);
       await auditHere("first-run setup", cfg);
       if (cfg.tab) await tabWalk("first-run setup", cfg.id);
+    });
+    // The second step of a sign-in (2.1.0): a code, a recovery code, setting
+    // up the app, and the recovery codes shown once. The enrollment answer
+    // is synthetic: a made-up key and a placeholder QR drawing.
+    await withStub((url) => url.endsWith("/api/me") ? { code: 401, body: { error: "unauthorized" } }
+      : url.includes("/api/login/enroll") ? { code: 200, body: SYNTH_ENROLL } : null, async () => {
+      await load(""); await prefs(cfg);
+      const steps = [
+        ["sign-in code", "cf-code", `showCode(false); document.getElementById("cf-error").textContent = TesseraSettings.stepSaid("bad_code");`],
+        ["sign-in recovery code", "cf-code", `showCode(false); document.getElementById("cf-switch").click();`],
+        ["sign-in recovery only", "cf-code", `showCode(true);`],
+        ["two-step setup", "en-code", `await showEnroll({});`],
+        ["recovery codes", "cc-list", `showCodes(${JSON.stringify(SYNTH_CODES)}, "ada");`],
+        ["recovery code used", "cc-done", `showCodesLeft(3);`],
+      ];
+      for (const [name, want, js] of steps) {
+        await ev(`(async () => { ${js} return true; })()`); await idle();
+        const el = await ev(`(() => { const e = document.getElementById(${JSON.stringify(want)}); return !!e && e.getClientRects().length > 0; })()`);
+        if (!el) fail("screen-missing", name, "#" + want, "the card did not show", cfg.id);
+        await auditHere(name, cfg);
+        if (cfg.tab) await tabWalk(name, cfg.id);
+      }
     });
   }
 

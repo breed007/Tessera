@@ -49,7 +49,78 @@ considers highest-risk:
 | Other binary parsers | The passive sensor's packet parsers and the mDNS/SSDP/NetBIOS decoders consume untrusted input by definition. |
 | The API and auth | Session cookies, bearer tokens, and the three-role RBAC model. |
 | Stored secrets | Controller credentials and API keys are encrypted at rest; the master key lives in the environment or a `0600` file. |
+| Two-step sign-in | The second step after the password (see below). A way to reach any route, or to get a session, with only the password for an account that has two-step sign-in, or for an administrator, is a bug worth reporting. |
 | The data directory | `/var/lib/tessera` holds the database (password hashes, sessions, the inventory) and the master key. It is `0750` and owned by the service user; the database is created `0600`. A file in it that another local user can read is a bug worth reporting. |
+
+## Two-step sign-in
+
+Since 2.1.0, an account can sign in with a password and then a six-digit code
+from an authenticator app (RFC 6238 TOTP: HMAC-SHA-1, six digits, a 30-second
+step), such as Microsoft Authenticator or Google Authenticator. It is required
+for administrators and optional for operators and viewers. API tokens are not
+affected.
+
+How it is built:
+
+- **No session before both steps.** A correct password for an account that
+  needs a second step creates no session. The browser gets a challenge cookie
+  (`tessera_signin`, HttpOnly, SameSite=Strict) that lasts five minutes,
+  allows five attempts, and is accepted only by the second-step routes. An
+  administrator session without two-step sign-in is refused even if one
+  exists, and so is any session that did not pass the code step for an
+  account that has two-step sign-in on (each session records whether it did,
+  so one made by an older version against the same database is refused).
+- **The secret is encrypted at rest** with the same master key as stored
+  controller credentials (`secret.key` or `TESSERA_SECRET_KEY`, AES-256-GCM).
+  It is shown once, while the app is being set up, and no API returns it
+  afterward. It is never logged.
+- **Each code works once.** The newest accepted time step is stored per
+  account, and a code for that step or an earlier one is refused. Codes one
+  step either side of the server's clock are accepted.
+- **Recovery codes.** Ten single-use codes, 80 random bits each, are made when
+  the app is set up and shown once. Only their SHA-256 is stored. They are
+  deliberately not tied to `secret.key`, so they still work after a restore
+  onto a server with another key.
+- **Throttling.** Wrong codes count against the same lockout as wrong
+  passwords, per connecting address and per account (in a table of its own,
+  which address traffic cannot fill). Each attempt is counted before it is
+  judged, so parallel requests get no more tries than one after another, and
+  a full table drops its oldest entries rather than every lockout. A correct password does
+  not clear the count while the code step is still to come.
+- **Changes ask for the second factor.** Turning two-step sign-in on needs the
+  password and the first code. Once it is on, moving it to a new app or
+  turning it off (refused for administrators) needs a current code or a
+  recovery code; the password alone is not enough, so a stolen password and
+  an open session cannot remove the second step. New recovery codes need a
+  current code. Turning it on or off, and a reset, sign the account out of its
+  other sessions.
+- **Role changes.** Promoting an account to administrator signs it out
+  everywhere, and it sets up two-step sign-in at its next sign-in if it has
+  not already. An administrator demoted to operator or viewer keeps two-step
+  sign-in on, and can then turn it off under Your account.
+- **The QR code is drawn on the server** and sent as inline SVG. The secret is
+  never sent to another service, and the Content-Security-Policy is unchanged.
+
+**Restoring onto another server.** A backup carries the encrypted secrets with
+the rest of the database. Restored onto a server with a different `secret.key`,
+they cannot be decrypted. Tessera never skips the second step because of that:
+the account must sign in with a recovery code and then set up its app again,
+and an account with no recovery code left is told to ask an administrator. The
+start-up log counts the accounts affected. To avoid this, copy `secret.key`
+with the backup.
+
+**Locked out.** An administrator can reset another account's two-step sign-in
+in **Settings → Users**. A sole administrator who has lost both the app and the
+recovery codes can reset it on the host, as root or the `tessera` user:
+
+```sh
+sudo tessera user reset-2fa -config /etc/tessera/config.yaml -user <name>
+```
+
+It works with the service running, signs the account out everywhere, and the
+administrator sets up a new app at the next sign-in. Whoever has the password
+can then do that setup, so reset only an account whose owner you have
+confirmed, and change the password too if it may be known to someone else.
 
 A panic reachable from network input is a valid report even if it is not
 otherwise exploitable — a collector that can be crashed by a crafted packet is a

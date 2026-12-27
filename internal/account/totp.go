@@ -133,6 +133,21 @@ func isSixDigits(code string) bool {
 	return true
 }
 
+// labelEscape percent-escapes everything but the unreserved characters of
+// RFC 3986. url.PathEscape leaves ':', '@', '&' and '+' as they are.
+func labelEscape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
 // OTPAuthURI is the otpauth:// link an authenticator app reads from the QR
 // code. The label names the account and, when known, the host, so several
 // Tessera servers stay apart in the app's list: "Tessera: alice@lab-1".
@@ -143,7 +158,10 @@ func OTPAuthURI(username, host, secret string) string {
 	if host != "" {
 		acct = username + "@" + host
 	}
-	label := url.PathEscape("Tessera") + ":" + url.PathEscape(acct)
+	// The colon between issuer and account is the separator the Key URI
+	// format defines; everything else in the label is percent-escaped, so a
+	// ':' '&' '+' '@' or '?' in a user or host name cannot split it.
+	label := labelEscape("Tessera") + ":" + labelEscape(acct)
 	q := url.Values{}
 	q.Set("secret", secret)
 	q.Set("issuer", "Tessera")

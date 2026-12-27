@@ -160,8 +160,8 @@ func TestRestoreRefusesABackupWithATrigger(t *testing.T) {
 	sum := sha256.Sum256([]byte("synthetic-evil-token"))
 	for _, q := range []string{
 		`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (1, 'bob', 'x', 'viewer', '2026-11-01T08:00:00.000Z', '2026-11-01T08:00:00.000Z')`,
-		`CREATE TRIGGER t AFTER DELETE ON sessions BEGIN INSERT OR IGNORE INTO sessions VALUES ('` + hex.EncodeToString(sum[:]) + `', 1, 'bob', 'admin', '2099-01-01T00:00:00.000Z'); END`,
-		`INSERT INTO sessions VALUES ('synthetic-hash', 1, 'bob', 'viewer', '2099-01-01T00:00:00.000Z')`,
+		`CREATE TRIGGER t AFTER DELETE ON sessions BEGIN INSERT OR IGNORE INTO sessions VALUES ('` + hex.EncodeToString(sum[:]) + `', 1, 'bob', 'admin', '2099-01-01T00:00:00.000Z', 1); END`,
+		`INSERT INTO sessions VALUES ('synthetic-hash', 1, 'bob', 'viewer', '2099-01-01T00:00:00.000Z', 0)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)

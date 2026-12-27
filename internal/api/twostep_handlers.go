@@ -96,46 +96,72 @@ func stepErr(w http.ResponseWriter, err error) {
 	}
 }
 
-// stepGate throttles a second-step request by client address and by the
-// account it is for, like the password step. It returns the throttle key for
-// the account, or false after answering 429 or 401.
+// stepGate checks a second-step request's challenge and returns the
+// throttle key of the account it is for, or false after answering 401.
 func (s *Server) stepGate(w http.ResponseWriter, r *http.Request) (string, bool) {
 	uid, ok := s.accounts.ChallengeUser(challengeToken(r))
 	if !ok {
 		stepErr(w, account.ErrChallenge)
 		return "", false
 	}
-	userKey := "user:" + strconv.FormatInt(uid, 10)
-	if !s.throttled(w, clientAddr(r), userKey) {
-		return "", false
-	}
-	return userKey, true
+	return "user:" + strconv.FormatInt(uid, 10), true
 }
 
-// throttled answers 429 when any of the keys is locked out.
-func (s *Server) throttled(w http.ResponseWriter, keys ...string) bool {
-	var wait time.Duration
-	for _, k := range keys {
-		wait = max(wait, s.logins.retryAfter(k))
+// attempt is one guess at a password or code, counted before it is judged
+// (see reserve): against the connecting address, and against the account
+// in a table of its own, which address traffic cannot fill.
+type attempt struct {
+	s          *Server
+	addr, acct string
+}
+
+// begin reserves an attempt, or answers 429 when either key is locked out.
+// acct may be empty for the password step, which is counted by address
+// only, as before.
+func (s *Server) begin(w http.ResponseWriter, r *http.Request, acct string) (*attempt, bool) {
+	a := &attempt{s: s, addr: clientAddr(r), acct: acct}
+	keys := []throttleKey{{s.logins, a.addr}}
+	if acct != "" {
+		keys = append(keys, throttleKey{s.accountLogins, acct})
 	}
+	if wait := reserve(keys...); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "too many failed attempts — try again shortly")
+		return nil, false
+	}
+	return a, true
+}
+
+// passed clears both counts: the guess was right.
+func (a *attempt) passed() {
+	a.s.logins.succeed(a.addr)
+	if a.acct != "" {
+		a.s.accountLogins.succeed(a.acct)
+	}
+}
+
+// settle keeps the attempt counted when err is a wrong password or code,
+// and takes it back for any other outcome, which was not a guess.
+func (a *attempt) settle(err error) {
+	if errors.Is(err, account.ErrBadCode) || errors.Is(err, account.ErrRecoveryOnly) || errors.Is(err, account.ErrInvalidCredentials) {
+		return
+	}
+	a.s.logins.refund(a.addr)
+	if a.acct != "" {
+		a.s.accountLogins.refund(a.acct)
+	}
+}
+
+// throttled answers 429, without counting anything, when the address or the
+// account is locked out.
+func (s *Server) throttled(w http.ResponseWriter, r *http.Request, acct string) bool {
+	wait := max(s.logins.retryAfter(clientAddr(r)), s.accountLogins.retryAfter(acct))
 	if wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeErr(w, http.StatusTooManyRequests, "too many failed attempts — try again shortly")
 		return false
 	}
 	return true
-}
-
-func (s *Server) stepFailed(r *http.Request, userKey string, err error) {
-	if errors.Is(err, account.ErrBadCode) || errors.Is(err, account.ErrRecoveryOnly) {
-		s.logins.fail(clientAddr(r))
-		s.logins.fail(userKey)
-	}
-}
-
-func (s *Server) stepPassed(r *http.Request, userKey string) {
-	s.logins.succeed(clientAddr(r))
-	s.logins.succeed(userKey)
 }
 
 func decodeCode(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -159,14 +185,20 @@ func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	a, ok := s.begin(w, r, userKey)
+	if !ok {
+		return
+	}
 	res, err := s.accounts.SubmitCode(r.Context(), challengeToken(r), code)
 	if err != nil {
-		s.stepFailed(r, userKey, err)
+		a.settle(err)
 		stepErr(w, err)
 		return
 	}
 	if res.Token != "" {
-		s.stepPassed(r, userKey)
+		a.passed()
+	} else {
+		a.settle(nil) // a right recovery code, going on to enrollment
 	}
 	s.writeSignIn(w, res)
 }
@@ -174,7 +206,8 @@ func (s *Server) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 // handleLoginEnroll starts the enrollment step: the secret, its otpauth://
 // link, and the link drawn as a QR code.
 func (s *Server) handleLoginEnroll(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.stepGate(w, r); !ok {
+	userKey, ok := s.stepGate(w, r)
+	if !ok || !s.throttled(w, r, userKey) {
 		return
 	}
 	e, err := s.accounts.StartEnroll(r.Context(), challengeToken(r))
@@ -196,13 +229,17 @@ func (s *Server) handleLoginEnrollConfirm(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	a, ok := s.begin(w, r, userKey)
+	if !ok {
+		return
+	}
 	res, err := s.accounts.ConfirmEnroll(r.Context(), challengeToken(r), code)
 	if err != nil {
-		s.stepFailed(r, userKey, err)
+		a.settle(err)
 		stepErr(w, err)
 		return
 	}
-	s.stepPassed(r, userKey)
+	a.passed()
 	s.writeSignIn(w, res)
 }
 
@@ -219,21 +256,21 @@ func (s *Server) writeEnrollment(w http.ResponseWriter, e account.Enrollment) {
 
 // selfStep is the common front of the Your account routes: a signed-in user,
 // throttled like a sign-in, since each takes a password or a code.
-func (s *Server) selfStep(w http.ResponseWriter, r *http.Request, dst any) (principal, string, bool) {
+func (s *Server) selfStep(w http.ResponseWriter, r *http.Request, dst any) (principal, *attempt, bool) {
 	p, ok := principalFrom(r.Context())
 	if !ok || !p.session {
 		writeErr(w, http.StatusForbidden, "not a user session")
-		return principal{}, "", false
-	}
-	userKey := "self:" + p.username
-	if !s.throttled(w, clientAddr(r), userKey) {
-		return principal{}, "", false
+		return principal{}, nil, false
 	}
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
-		return principal{}, "", false
+		return principal{}, nil, false
 	}
-	return p, userKey, true
+	a, ok := s.begin(w, r, "self:"+p.username)
+	if !ok {
+		return principal{}, nil, false
+	}
+	return p, a, true
 }
 
 type proofReq struct {
@@ -241,13 +278,12 @@ type proofReq struct {
 	Code     string `json:"code"`
 }
 
-// selfErr answers a refused Your account change, counting a wrong password
-// or code against the throttle.
-func (s *Server) selfErr(w http.ResponseWriter, r *http.Request, userKey string, err error) {
+// selfErr answers a refused Your account change. A wrong password or code
+// stays counted against the throttle; anything else is taken back.
+func (s *Server) selfErr(w http.ResponseWriter, a *attempt, err error) {
+	a.settle(err)
 	switch {
 	case errors.Is(err, account.ErrInvalidCredentials), errors.Is(err, account.ErrBadCode):
-		s.logins.fail(clientAddr(r))
-		s.logins.fail(userKey)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "the password or code is not right", "reason": "bad_proof"})
 	case errors.Is(err, account.ErrRecoveryOnly):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "reason": "recovery_only"})
@@ -262,46 +298,47 @@ func (s *Server) selfErr(w http.ResponseWriter, r *http.Request, userKey string,
 // authenticator app. Nothing changes until it is confirmed.
 func (s *Server) handleSelfTwoStepSetup(w http.ResponseWriter, r *http.Request) {
 	var req proofReq
-	p, userKey, ok := s.selfStep(w, r, &req)
+	p, a, ok := s.selfStep(w, r, &req)
 	if !ok {
 		return
 	}
 	e, err := s.accounts.BeginSelfEnroll(r.Context(), p.username, req.Password, req.Code)
 	if err != nil {
-		s.selfErr(w, r, userKey, err)
+		s.selfErr(w, a, err)
 		return
 	}
+	a.passed()
 	s.writeEnrollment(w, e)
 }
 
 // handleSelfTwoStepConfirm turns two-step sign-in on with the first code.
 func (s *Server) handleSelfTwoStepConfirm(w http.ResponseWriter, r *http.Request) {
 	var req proofReq
-	p, userKey, ok := s.selfStep(w, r, &req)
+	p, a, ok := s.selfStep(w, r, &req)
 	if !ok {
 		return
 	}
 	codes, err := s.accounts.ConfirmSelfEnroll(r.Context(), p.username, sessionToken(r), req.Code)
 	if err != nil {
-		s.selfErr(w, r, userKey, err)
+		s.selfErr(w, a, err)
 		return
 	}
-	s.logins.succeed(userKey)
+	a.passed()
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes, "other_sessions_ended": true})
 }
 
 // handleSelfTwoStepDisable turns two-step sign-in off (not for administrators).
 func (s *Server) handleSelfTwoStepDisable(w http.ResponseWriter, r *http.Request) {
 	var req proofReq
-	p, userKey, ok := s.selfStep(w, r, &req)
+	p, a, ok := s.selfStep(w, r, &req)
 	if !ok {
 		return
 	}
 	if err := s.accounts.DisableTwoStep(r.Context(), p.username, sessionToken(r), req.Password, req.Code); err != nil {
-		s.selfErr(w, r, userKey, err)
+		s.selfErr(w, a, err)
 		return
 	}
-	s.logins.succeed(userKey)
+	a.passed()
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "other_sessions_ended": true})
 }
 
@@ -309,16 +346,16 @@ func (s *Server) handleSelfTwoStepDisable(w http.ResponseWriter, r *http.Request
 // current authenticator code.
 func (s *Server) handleSelfRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	var req proofReq
-	p, userKey, ok := s.selfStep(w, r, &req)
+	p, a, ok := s.selfStep(w, r, &req)
 	if !ok {
 		return
 	}
 	codes, err := s.accounts.RegenerateRecoveryCodes(r.Context(), p.username, req.Code)
 	if err != nil {
-		s.selfErr(w, r, userKey, err)
+		s.selfErr(w, a, err)
 		return
 	}
-	s.logins.succeed(userKey)
+	a.passed()
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
 }
 

@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +95,7 @@ type loginThrottle struct {
 type loginRecord struct {
 	failures int
 	until    time.Time // locked out until
+	prev     time.Time // until before the latest counted attempt, for refund
 	last     time.Time
 }
 
@@ -126,11 +128,16 @@ func newSetupThrottle() *loginThrottle {
 func (t *loginThrottle) retryAfter(client string) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.lockedFor(client, t.now())
+}
+
+// lockedFor is retryAfter for a caller holding t.mu.
+func (t *loginThrottle) lockedFor(client string, now time.Time) time.Duration {
 	rec, ok := t.clients[client]
 	if !ok {
 		return 0
 	}
-	if d := rec.until.Sub(t.now()); d > 0 {
+	if d := rec.until.Sub(now); d > 0 {
 		return d
 	}
 	return 0
@@ -139,7 +146,11 @@ func (t *loginThrottle) retryAfter(client string) time.Duration {
 func (t *loginThrottle) fail(client string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	now := t.now()
+	t.count(client, t.now())
+}
+
+// count records one failure. Callers hold t.mu.
+func (t *loginThrottle) count(client string, now time.Time) {
 	rec, ok := t.clients[client]
 	if ok && now.Sub(rec.last) > loginForgetAfter {
 		rec.failures = 0
@@ -153,6 +164,7 @@ func (t *loginThrottle) fail(client string) {
 	}
 	rec.failures++
 	rec.last = now
+	rec.prev = rec.until
 	if over := rec.failures - loginFreeFailures; over > 0 {
 		lock := t.max
 		if over < 10 { // 2s << 9 already exceeds either cap
@@ -162,23 +174,90 @@ func (t *loginThrottle) fail(client string) {
 	}
 }
 
+// refund takes back one attempt counted by reserve that turned out not to
+// be a guess: a right password that goes on to a second step, or a request
+// that failed for a reason of its own.
+func (t *loginThrottle) refund(client string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec, ok := t.clients[client]
+	if !ok || rec.failures == 0 {
+		return
+	}
+	rec.failures--
+	rec.until = rec.prev
+	if rec.failures <= loginFreeFailures {
+		rec.until = time.Time{}
+	}
+}
+
 func (t *loginThrottle) succeed(client string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.clients, client)
 }
 
-// evict drops idle records; if every record is live it drops them all rather
-// than grow without bound. Callers hold t.mu.
+// evict makes room: idle records go first, then, if every record is live,
+// the oldest unlocked ones and only after them the oldest locked ones, down
+// to three quarters of the cap. Clearing the table outright would let
+// anyone who can fill it reset every lockout. Callers hold t.mu.
 func (t *loginThrottle) evict(now time.Time) {
 	for k, rec := range t.clients {
 		if now.Sub(rec.last) > loginForgetAfter && !rec.until.After(now) {
 			delete(t.clients, k)
 		}
 	}
-	if len(t.clients) >= loginMaxClients {
-		clear(t.clients)
+	if len(t.clients) < loginMaxClients {
+		return
 	}
+	keys := make([]string, 0, len(t.clients))
+	for k := range t.clients {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := t.clients[keys[i]], t.clients[keys[j]]
+		if la, lb := a.until.After(now), b.until.After(now); la != lb {
+			return !la
+		}
+		return a.last.Before(b.last)
+	})
+	for _, k := range keys[:len(keys)-loginMaxClients*3/4] {
+		delete(t.clients, k)
+	}
+}
+
+// throttleKey is one key in one throttle table.
+type throttleKey struct {
+	t   *loginThrottle
+	key string
+}
+
+// reserve checks every key and, when none is locked out, counts an attempt
+// against each, all under the tables' locks. Checking first and recording
+// the failure after the answer let a parallel burst slip many guesses into
+// one window; reserving first means each guess is counted before it is
+// judged. It returns how long to wait when a key is locked out, and then
+// counts nothing. The tables must be distinct.
+func reserve(keys ...throttleKey) time.Duration {
+	for _, k := range keys {
+		k.t.mu.Lock()
+	}
+	defer func() {
+		for i := len(keys) - 1; i >= 0; i-- {
+			keys[i].t.mu.Unlock()
+		}
+	}()
+	var wait time.Duration
+	for _, k := range keys {
+		wait = max(wait, k.t.lockedFor(k.key, k.t.now()))
+	}
+	if wait > 0 {
+		return wait
+	}
+	for _, k := range keys {
+		k.t.count(k.key, k.t.now())
+	}
+	return 0
 }
 
 // clientAddr is the peer address without its port. Forwarding headers are

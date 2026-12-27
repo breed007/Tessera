@@ -18,6 +18,12 @@ CREATE TABLE recovery_codes (
 );
 CREATE INDEX idx_recovery_codes_user ON recovery_codes (user_id);
 
+-- two_step marks a session that passed the code step. A session without it
+-- (a password-only sign-in, including one made by an older version against
+-- this database) is refused for any account that has two-step sign-in on and
+-- for every administrator.
+ALTER TABLE sessions ADD COLUMN two_step INTEGER NOT NULL DEFAULT 0;
+
 -- Two-step sign-in is required for administrators. A session opened before
 -- this upgrade passed only the password, so administrators sign in again and
 -- set up their authenticator app. Operators and viewers stay signed in.

@@ -67,7 +67,9 @@ How it is built:
   (`tessera_signin`, HttpOnly, SameSite=Strict) that lasts five minutes,
   allows five attempts, and is accepted only by the second-step routes. An
   administrator session without two-step sign-in is refused even if one
-  exists.
+  exists, and so is any session that did not pass the code step for an
+  account that has two-step sign-in on (each session records whether it did,
+  so one made by an older version against the same database is refused).
 - **The secret is encrypted at rest** with the same master key as stored
   controller credentials (`secret.key` or `TESSERA_SECRET_KEY`, AES-256-GCM).
   It is shown once, while the app is being set up, and no API returns it
@@ -80,12 +82,22 @@ How it is built:
   deliberately not tied to `secret.key`, so they still work after a restore
   onto a server with another key.
 - **Throttling.** Wrong codes count against the same lockout as wrong
-  passwords, per connecting address and per account. A correct password does
+  passwords, per connecting address and per account (in a table of its own,
+  which address traffic cannot fill). Each attempt is counted before it is
+  judged, so parallel requests get no more tries than one after another, and
+  a full table drops its oldest entries rather than every lockout. A correct password does
   not clear the count while the code step is still to come.
-- **Changes ask again.** Turning two-step sign-in on needs the password and the
-  first code; turning it off needs the password or a current code (and is
-  refused for administrators); new recovery codes need a current code. Turning
-  it on or off, and a reset, sign the account out of its other sessions.
+- **Changes ask for the second factor.** Turning two-step sign-in on needs the
+  password and the first code. Once it is on, moving it to a new app or
+  turning it off (refused for administrators) needs a current code or a
+  recovery code; the password alone is not enough, so a stolen password and
+  an open session cannot remove the second step. New recovery codes need a
+  current code. Turning it on or off, and a reset, sign the account out of its
+  other sessions.
+- **Role changes.** Promoting an account to administrator signs it out
+  everywhere, and it sets up two-step sign-in at its next sign-in if it has
+  not already. An administrator demoted to operator or viewer keeps two-step
+  sign-in on, and can then turn it off under Your account.
 - **The QR code is drawn on the server** and sent as inline SVG. The secret is
   never sent to another service, and the Content-Security-Policy is unchanged.
 

@@ -345,7 +345,11 @@ the password. It is required for administrators, who set it up at their first
 sign-in, and optional for operators and viewers, who turn it on under
 **Settings → Your account**. Ten single-use recovery codes are shown once when
 it is set up. **Settings → Users** shows who has it on and lets an
-administrator reset someone else's. The secret is encrypted with the same
+administrator reset someone else's. Once it is on, moving it to a new app or
+turning it off asks for a code from the app or a recovery code, not the
+password. Promoting someone to administrator signs them out and they set it up
+at their next sign-in; a demoted administrator keeps it on and may turn it
+off. The secret is encrypted with the same
 master key as stored credentials; restoring a backup onto a server with a
 different `secret.key` means each affected account signs in once with a
 recovery code and sets up its app again. See

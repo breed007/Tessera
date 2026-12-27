@@ -37,10 +37,10 @@ func TestUpgradeFrom0032AddsTwoStep(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := st.Session(ctx, "h-admin"); ok {
+	if _, _, ok, _ := st.Session(ctx, "h-admin"); ok {
 		t.Error("an administrator session from before the upgrade survived it")
 	}
-	if _, ok, _ := st.Session(ctx, "h-operator"); !ok {
+	if _, _, ok, _ := st.Session(ctx, "h-operator"); !ok {
 		t.Error("an operator session was ended by the upgrade")
 	}
 	for _, name := range []string{"ada", "otto"} {

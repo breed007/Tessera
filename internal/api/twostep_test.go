@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/account"
@@ -196,7 +199,7 @@ func TestAdminResetsTwoStep(t *testing.T) {
 }
 
 // Operators turn it on and off from Your account; an administrator cannot
-// turn it off. Each change asks for the password or a code.
+// turn it off. Turning it on asks for the password, later changes for a code.
 func TestSelfServiceOverHTTP(t *testing.T) {
 	ts, _, accounts := u7Server(t)
 	prepTwoStep(accounts)
@@ -219,8 +222,11 @@ func TestSelfServiceOverHTTP(t *testing.T) {
 	if code, body := u7Do(t, ts, "", otto, "POST", "/api/me/two-step/recovery-codes", map[string]string{"code": nextCode(t, sec)}); code != 200 || !strings.Contains(body, "recovery_codes") {
 		t.Errorf("new recovery codes → %d %s", code, body)
 	}
-	if code, _ := u7Do(t, ts, "", otto, "POST", "/api/me/two-step/disable", map[string]string{"password": "synthetic-pass-1"}); code != 200 {
-		t.Errorf("off → %d", code)
+	if code, body := u7Do(t, ts, "", otto, "POST", "/api/me/two-step/disable", map[string]string{"password": "synthetic-pass-1"}); code != 401 || !strings.Contains(body, "bad_proof") {
+		t.Errorf("off with the password alone while it is on → %d %s, want 401", code, body)
+	}
+	if code, _ := u7Do(t, ts, "", otto, "POST", "/api/me/two-step/disable", map[string]string{"code": nextCode(t, sec)}); code != 200 {
+		t.Errorf("off with a code → %d", code)
 	}
 	if code, _ := u7Do(t, ts, testToken, "", "POST", "/api/me/two-step/setup", map[string]string{"password": "x"}); code != 403 {
 		t.Errorf("an API token setting up two-step → %d, want 403", code)
@@ -278,5 +284,131 @@ func TestSecondStepRefusesCrossOrigin(t *testing.T) {
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("cross-origin POST %s → %d, want 403", path, resp.StatusCode)
 		}
+	}
+}
+
+// Each attempt is counted before it is judged, so a parallel burst gets no
+// more tries than a patient guesser: five free, then one per lockout.
+func TestReserveIsAtomicUnderABurst(t *testing.T) {
+	th := newLoginThrottle()
+	acct := newLoginThrottle()
+	var wg sync.WaitGroup
+	var through atomic.Int64
+	for range 200 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if reserve(throttleKey{th, "192.0.2.7"}, throttleKey{acct, "user:1"}) == 0 {
+				through.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := through.Load(); n != loginFreeFailures+1 {
+		t.Errorf("%d of 200 parallel attempts were let through, want %d", n, loginFreeFailures+1)
+	}
+}
+
+// A refunded attempt (a right password going on to the code step) leaves
+// no lockout behind.
+func TestRefundTakesBackALockout(t *testing.T) {
+	th := newLoginThrottle()
+	for range loginFreeFailures {
+		th.fail("192.0.2.8")
+	}
+	if reserve(throttleKey{th, "192.0.2.8"}) != 0 {
+		t.Fatal("the sixth attempt was refused before it was made")
+	}
+	if th.retryAfter("192.0.2.8") == 0 {
+		t.Fatal("the sixth attempt set no lockout")
+	}
+	th.refund("192.0.2.8")
+	if d := th.retryAfter("192.0.2.8"); d != 0 {
+		t.Errorf("still locked for %v after the refund", d)
+	}
+}
+
+// Filling the table evicts the oldest unlocked records, not everything, so
+// traffic from many addresses cannot reset a lockout.
+func TestFillingTheTableKeepsLockouts(t *testing.T) {
+	th := newLoginThrottle()
+	for range loginFreeFailures + 3 {
+		th.fail("victim")
+	}
+	before := th.retryAfter("victim")
+	if before == 0 {
+		t.Fatal("victim not locked")
+	}
+	for i := range 2 * loginMaxClients {
+		th.fail(fmt.Sprintf("filler-%d", i))
+	}
+	if len(th.clients) > loginMaxClients {
+		t.Errorf("table grew to %d", len(th.clients))
+	}
+	if th.retryAfter("victim") == 0 {
+		t.Error("filling the table cleared a lockout")
+	}
+}
+
+// Over HTTP: a burst of wrong codes in parallel, each on its own pending
+// sign-in, is cut off after the free attempts.
+func TestParallelWrongCodesAreCutOff(t *testing.T) {
+	ts := authServer(t)
+	loginClient(t, ts.URL, "admin", "adminpass1") // enrolls
+	clients := make([]*http.Client, 30)
+	for i := range clients {
+		clients[i] = jarClient()
+		if code, first := postJSON(t, clients[i], ts.URL+"/api/login", map[string]string{"username": "admin", "password": "adminpass1"}); code != 200 || first["second_step"] != "code" {
+			t.Fatalf("sign-in %d → %d %v", i, code, first)
+		}
+	}
+	var wg sync.WaitGroup
+	var judged atomic.Int64
+	for _, c := range clients {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b := strings.NewReader(`{"code":"000000"}`)
+			r, err := c.Post(ts.URL+"/api/login/code", "application/json", b)
+			if err != nil {
+				return
+			}
+			r.Body.Close()
+			if r.StatusCode != http.StatusTooManyRequests {
+				judged.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := judged.Load(); n > loginFreeFailures+1 {
+		t.Errorf("%d of 30 parallel wrong codes were judged, want at most %d", n, loginFreeFailures+1)
+	}
+}
+
+// PUT /api/users/{id} changes only what it is sent: a role or a password
+// alone leaves the user name as it was.
+func TestUpdateUserKeepsLeftOutFields(t *testing.T) {
+	ts, st, accounts := u7Server(t)
+	ctx := context.Background()
+	if err := accounts.CreateUser(ctx, "seed", "otto", "synthetic-pass-1", account.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	u, _, _ := st.UserByName(ctx, "otto")
+	path := "/api/users/" + itoa(u.ID)
+	if code, body := u7Do(t, ts, testToken, "", "PUT", path, map[string]string{"role": "viewer"}); code != 200 {
+		t.Fatalf("role only → %d %s", code, body)
+	}
+	if code, body := u7Do(t, ts, testToken, "", "PUT", path, map[string]string{"password": "synthetic-pass-2"}); code != 200 {
+		t.Fatalf("password only → %d %s", code, body)
+	}
+	got, ok, _ := st.UserByID(ctx, u.ID)
+	if !ok || got.Username != "otto" || got.Role != account.RoleViewer {
+		t.Errorf("after partial updates: %+v, want otto, viewer", got)
+	}
+	if code, _ := u7Do(t, ts, testToken, "", "PUT", path, map[string]string{"username": " "}); code != 400 {
+		t.Errorf("blank user name → %d, want 400", code)
+	}
+	if code, _ := u7Do(t, ts, testToken, "", "PUT", "/api/users/99999", map[string]string{"role": "viewer"}); code != 404 {
+		t.Errorf("missing account → %d, want 404", code)
 	}
 }

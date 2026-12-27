@@ -2,7 +2,9 @@ package account_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -370,7 +372,7 @@ func TestResetTwoStep(t *testing.T) {
 }
 
 // Operators and viewers choose. Turning it on needs the password and the
-// first code and signs out other sessions; off needs the password or a code;
+// first code and signs out other sessions; off needs a code, not the password;
 // new recovery codes need a code. Administrators cannot turn it off.
 func TestSelfServiceTwoStep(t *testing.T) {
 	r := newRig(t)
@@ -429,6 +431,14 @@ func TestSelfServiceTwoStep(t *testing.T) {
 	if err := r.m.DisableTwoStep(ctx, "otto", keep, "", "999999"); !errors.Is(err, account.ErrBadCode) {
 		t.Errorf("off with a wrong code → %v", err)
 	}
+	// While it is on, the password alone changes nothing: a stolen password
+	// and an open session cannot strip the second step.
+	if err := r.m.DisableTwoStep(ctx, "otto", keep, "synthetic-pass-1", ""); !errors.Is(err, account.ErrBadCode) {
+		t.Errorf("off with the password alone → %v", err)
+	}
+	if _, err := r.m.BeginSelfEnroll(ctx, "otto", "synthetic-pass-1", ""); !errors.Is(err, account.ErrBadCode) {
+		t.Errorf("new app with the password alone → %v", err)
+	}
 	r.clk.step()
 	if err := r.m.DisableTwoStep(ctx, "otto", keep, "", r.clk.code(e.Secret)); err != nil {
 		t.Fatalf("off → %v", err)
@@ -441,14 +451,18 @@ func TestSelfServiceTwoStep(t *testing.T) {
 	}
 
 	r.user(t, "ada", account.RoleAdmin)
-	_, atok, _ := r.enrollAdmin(t, "ada")
+	_, atok, adaCodes := r.enrollAdmin(t, "ada")
 	if err := r.m.DisableTwoStep(ctx, "ada", atok, "synthetic-pass-1", ""); !errors.Is(err, account.ErrTwoStepRequired) {
 		t.Errorf("administrator turning it off → %v", err)
 	}
-	// An administrator can replace the app.
-	e2, err := r.m.BeginSelfEnroll(ctx, "ada", "synthetic-pass-1", "")
+	// An administrator can replace the app, given a recovery code (the
+	// lost-phone path) or a current code.
+	e2, err := r.m.BeginSelfEnroll(ctx, "ada", "", adaCodes[0])
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("new app with a recovery code → %v", err)
+	}
+	if st, _ := r.m.TwoStep(ctx, "ada"); st.RecoveryLeft != 9 {
+		t.Errorf("the recovery code was not used up: %+v", st)
 	}
 	r.clk.step()
 	if _, err := r.m.ConfirmSelfEnroll(ctx, "ada", atok, r.clk.code(e2.Secret)); err != nil {
@@ -467,4 +481,46 @@ func TestEnrollNeedsSecretKey(t *testing.T) {
 	if _, err := r.m.StartEnroll(ctx, res.Challenge); !errors.Is(err, account.ErrNoSecrets) {
 		t.Errorf("enroll without a key → %v", err)
 	}
+}
+
+// A session that did not pass the code step is refused for an account that
+// has two-step sign-in on, and for any administrator, even when it exists:
+// one made by 2.0 against a 2.1 database after a downgrade and re-upgrade,
+// say. A password-only session of an account without it keeps working.
+func TestUnmarkedSessionIsRefused(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.user(t, "ada", account.RoleAdmin)
+	r.user(t, "otto", account.RoleOperator)
+	r.user(t, "vic", account.RoleViewer)
+	_, adaTok, _ := r.enrollAdmin(t, "ada")
+	if _, _, ok := r.m.Session(ctx, adaTok); !ok {
+		t.Fatal("a session that passed the code step was refused")
+	}
+	keep, _, _ := r.m.Login(ctx, "otto", "synthetic-pass-1")
+	e, _ := r.m.BeginSelfEnroll(ctx, "otto", "synthetic-pass-1", "")
+	if _, err := r.m.ConfirmSelfEnroll(ctx, "otto", keep, r.clk.code(e.Secret)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := r.m.Session(ctx, keep); !ok {
+		t.Error("the session that turned two-step on was refused afterward")
+	}
+	exp := time.Now().Add(time.Hour)
+	// What 2.0 writes against this database: a session with no two_step
+	// mark, for a token whose hash is the row key.
+	for name, want := range map[string]bool{"ada": false, "otto": false, "vic": true} {
+		u, _, _ := r.st.UserByName(ctx, name)
+		tok := "unmarked-" + name
+		if err := r.st.CreateSession(ctx, sha(tok), u.ID, u.Username, u.Role, exp, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := r.m.Session(ctx, tok); ok != want {
+			t.Errorf("%s's password-only session accepted=%v, want %v", name, ok, want)
+		}
+	}
+}
+
+func sha(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

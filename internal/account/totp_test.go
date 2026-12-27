@@ -2,6 +2,7 @@ package account
 
 import (
 	"encoding/base32"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -109,13 +110,23 @@ func TestNewSecretAndURI(t *testing.T) {
 		t.Error("two secrets were the same")
 	}
 	uri := OTPAuthURI("ada", "lab-1", s)
-	for _, want := range []string{"otpauth://totp/Tessera:ada@lab-1?", "secret=" + s, "issuer=Tessera", "digits=6", "period=30", "algorithm=SHA1"} {
+	for _, want := range []string{"otpauth://totp/Tessera:ada%40lab-1?", "secret=" + s, "issuer=Tessera", "digits=6", "period=30", "algorithm=SHA1"} {
 		if !strings.Contains(uri, want) {
 			t.Errorf("URI %s lacks %s", uri, want)
 		}
 	}
 	if got := OTPAuthURI("a b", "", s); !strings.HasPrefix(got, "otpauth://totp/Tessera:a%20b?") {
 		t.Errorf("URI without a host: %s", got)
+	}
+	// Characters that mean something in a URI are escaped in the label, and
+	// it reads back as written.
+	got := OTPAuthURI("a:b&c+d?e#f/g", "h@st", s)
+	if !strings.HasPrefix(got, "otpauth://totp/Tessera:a%3Ab%26c%2Bd%3Fe%23f%2Fg%40h%40st?") {
+		t.Errorf("escaped label: %s", got)
+	}
+	u, err := url.Parse(got)
+	if err != nil || u.Path != "/Tessera:a:b&c+d?e#f/g@h@st" || u.Query().Get("secret") != s {
+		t.Errorf("label does not read back: %q %v", u, err)
 	}
 }
 

@@ -303,6 +303,11 @@ test("Your account offers two-step sign-in by role and state", () => {
   const on = S.twoStepHTML({ enabled: true, recovery_codes_left: 2 }, "operator");
   assert.match(text(on), /2 recovery codes left\. Make new ones soon\./);
   assert.match(on, /id="ts-off-form"/);
+  // While it is on, a new app and turning it off ask for a code, not the
+  // password.
+  assert.match(on, /id="ts-new-code"[^>]*autocomplete="one-time-code"/);
+  assert.match(on, /id="ts-off-code"[^>]*autocomplete="one-time-code"/);
+  assert.doesNotMatch(on, /ts-new-pass|ts-off-pass/);
   assert.match(on, /id="ts-rc-code"[^>]*inputmode="numeric"[^>]*autocomplete="one-time-code"/);
 
   const admin = S.twoStepHTML({ enabled: true, required: true, recovery_codes_left: 10 }, "admin");

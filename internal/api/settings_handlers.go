@@ -152,14 +152,43 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad id")
 		return
 	}
+	// A field left out keeps its value: a body with only a role or only a
+	// password must not blank the user name.
 	var req struct {
-		Username, Role, Password string
+		Username, Role *string
+		Password       string
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
-	if err := s.accounts.UpdateUser(r.Context(), p.username, id, req.Username, account.Role(req.Role), req.Password); err != nil {
+	users, err := s.accounts.ListUsers(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var cur *account.User
+	for i := range users {
+		if users[i].ID == id {
+			cur = &users[i]
+		}
+	}
+	if cur == nil {
+		writeErr(w, http.StatusNotFound, account.ErrUserNotFound.Error())
+		return
+	}
+	name, role := cur.Username, cur.Role
+	if req.Username != nil {
+		name = *req.Username
+		if strings.TrimSpace(name) == "" {
+			writeErr(w, http.StatusBadRequest, "username cannot be empty")
+			return
+		}
+	}
+	if req.Role != nil {
+		role = account.Role(*req.Role)
+	}
+	if err := s.accounts.UpdateUser(r.Context(), p.username, id, name, role, req.Password); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

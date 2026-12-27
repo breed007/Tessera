@@ -63,7 +63,7 @@ func seedEverythingOn(t *testing.T) string {
 	if _, err := st.CreateAPIToken(ctx, account.APIToken{Name: "ci", Hash: "00", Role: account.RoleViewer, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateSession(ctx, "example-session", 1, "admin", account.RoleAdmin, time.Now().Add(time.Hour)); err != nil {
+	if err := st.CreateSession(ctx, "example-session", 1, "admin", account.RoleAdmin, time.Now().Add(time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
 	id, err := st.CreateUser(ctx, account.User{Username: "ada", Role: account.RoleAdmin, PasswordHash: "x", CreatedAt: time.Now(), UpdatedAt: time.Now()})

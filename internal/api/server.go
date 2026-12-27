@@ -110,8 +110,9 @@ type Server struct {
 	http          *http.Server
 	ln            net.Listener // bound by Listen before serving
 
-	firstRun       atomic.Bool // unconfigured: serve token-gated setup
-	logins         *loginThrottle
+	firstRun       atomic.Bool    // unconfigured: serve token-gated setup
+	logins         *loginThrottle // failed sign-ins and codes, by address
+	accountLogins  *loginThrottle // failed codes and Your account proofs, by account
 	setups         *loginThrottle // wrong first-run setup tokens
 	restartPending atomic.Bool    // a settings change is awaiting a restart
 }
@@ -162,6 +163,7 @@ func New(opts Options) *Server {
 	}
 	s.firstRun.Store(opts.FirstRun)
 	s.logins = newLoginThrottle()
+	s.accountLogins = newLoginThrottle()
 	s.setups = newSetupThrottle()
 	s.http = &http.Server{
 		Addr:              opts.ListenAddr,

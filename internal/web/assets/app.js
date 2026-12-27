@@ -2502,9 +2502,15 @@ function wireTwoStep(body) {
     const input = form.querySelector("input");
     err.textContent = "";
     mutate(async () => {
-      if (form.id === "ts-on-form" || form.id === "ts-new-form") {
+      if (form.id === "ts-on-form") {
         if (!input.value) { err.textContent = "Enter your current password."; input.focus(); return; }
         const e = await selfPost("/api/me/two-step/setup", { password: input.value }, err);
+        if (e) enroll(e);
+        return;
+      }
+      if (form.id === "ts-new-form") {
+        if (!SET.codeKind(input.value)) { err.textContent = "Enter the 6 digits your app shows, or a recovery code."; input.focus(); return; }
+        const e = await selfPost("/api/me/two-step/setup", { code: input.value.trim() }, err);
         if (e) enroll(e);
         return;
       }
@@ -2515,8 +2521,8 @@ function wireTwoStep(body) {
         return;
       }
       if (form.id === "ts-off-form") {
-        if (!input.value) { err.textContent = "Enter your current password."; input.focus(); return; }
-        const out = await selfPost("/api/me/two-step/disable", { password: input.value }, err);
+        if (!SET.codeKind(input.value)) { err.textContent = "Enter the 6 digits your app shows, or a recovery code."; input.focus(); return; }
+        const out = await selfPost("/api/me/two-step/disable", { code: input.value.trim() }, err);
         if (out) await reopenAccount("Two-step sign-in is off. Your other sessions were signed out; this one stays signed in.");
       }
     });

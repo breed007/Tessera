@@ -20,6 +20,13 @@ install it.
 - **Recovery codes.** Ten single-use codes are shown once when you set it up.
   Each one signs you in once if you lose your phone, and the sign-in tells you
   how many are left. Make a new set under **Settings → Your account**.
+- **Changes ask for the second factor.** Once two-step sign-in is on, moving
+  it to a new app or turning it off asks for a code from the app or a
+  recovery code. Lost your phone? Sign in with a recovery code, then set up
+  the new phone with another.
+- **Role changes.** Promoting someone to administrator signs them out, and
+  they set up two-step sign-in at their next sign-in. A demoted administrator
+  keeps it on and may turn it off.
 - **Resets.** **Settings → Users** shows who has two-step sign-in on, and an
   administrator can reset it for someone else. A sole administrator who has
   lost both the app and the recovery codes can reset it on the host with
@@ -67,6 +74,9 @@ install it.
 
 Tessera 2.0 knows nothing of two-step sign-in. Pointed at a 2.1 database, it
 starts, but every account, administrators included, signs in with the
-password alone. Restore the backup you took before the upgrade instead. A 2.1
+password alone. Restore the backup you took before the upgrade instead. If
+you do go back to 2.1 afterward, the sessions 2.0 opened are refused for
+administrators and for anyone with two-step sign-in on, so they sign in again
+through the code step. A 2.1
 backup cannot be restored into 2.0: its restore refuses a database from a
 newer version.

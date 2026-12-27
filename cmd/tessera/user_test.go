@@ -32,7 +32,7 @@ func TestUserResetTwoStep(t *testing.T) {
 	if err := st.EnableTOTP(ctx, u.ID, "sealed-value", 1, []string{"h"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateSession(ctx, "session-hash", u.ID, "ada", account.RoleAdmin, u.CreatedAt.AddDate(1, 0, 0)); err != nil {
+	if err := st.CreateSession(ctx, "session-hash", u.ID, "ada", account.RoleAdmin, u.CreatedAt.AddDate(1, 0, 0), true); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -57,7 +57,7 @@ func TestUserResetTwoStep(t *testing.T) {
 	if u.TwoStep {
 		t.Error("two-step sign-in still on after the reset")
 	}
-	if _, ok, _ := st.Session(ctx, "session-hash"); ok {
+	if _, _, ok, _ := st.Session(ctx, "session-hash"); ok {
 		t.Error("a session survived the reset")
 	}
 	if n, _ := st.RecoveryCodesLeft(ctx, u.ID); n != 0 {

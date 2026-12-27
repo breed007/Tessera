@@ -5,27 +5,27 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 
 	"github.com/breed007/Tessera/internal/account"
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	client := clientAddr(r)
-	if wait := s.logins.retryAfter(client); wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeErr(w, http.StatusTooManyRequests, "too many failed sign-ins — try again shortly")
-		return
-	}
 	var req struct{ Username, Password string }
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad JSON")
 		return
 	}
+	// Counted before it is judged, so a parallel burst cannot slip past
+	// the lockout; taken back for a right password that goes on to the
+	// second step, whose own attempts are counted there.
+	a, ok := s.begin(w, r, "")
+	if !ok {
+		return
+	}
 	res, err := s.accounts.SignIn(r.Context(), req.Username, req.Password)
 	if err != nil {
+		a.settle(err)
 		if errors.Is(err, account.ErrInvalidCredentials) {
-			s.logins.fail(client)
 			writeErr(w, http.StatusUnauthorized, "invalid username or password")
 			return
 		}
@@ -39,7 +39,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// The address's failures are cleared only when the whole sign-in is
 	// done; a right password alone must not reset the count for the codes.
 	if res.Token != "" {
-		s.logins.succeed(client)
+		a.passed()
+	} else {
+		a.settle(nil)
 	}
 	s.writeSignIn(w, res)
 }

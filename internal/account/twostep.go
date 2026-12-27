@@ -185,7 +185,7 @@ func (m *Manager) SignIn(ctx context.Context, username, password string) (SignIn
 		return SignInResult{}, err
 	}
 	if step == "" {
-		token, err := m.openSession(ctx, u)
+		token, err := m.openSession(ctx, u, false)
 		if err != nil {
 			return SignInResult{}, err
 		}
@@ -199,9 +199,11 @@ func (m *Manager) SignIn(ctx context.Context, username, password string) (SignIn
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("not-a-real-password"), bcrypt.DefaultCost)
 
-func (m *Manager) openSession(ctx context.Context, u User) (string, error) {
+// openSession creates a session; passed records that it came through the
+// code step.
+func (m *Manager) openSession(ctx context.Context, u User, passed bool) (string, error) {
 	token := randomToken()
-	if err := m.store.CreateSession(ctx, sessionKey(token), u.ID, u.Username, u.Role, m.now().Add(m.sessionTTL)); err != nil {
+	if err := m.store.CreateSession(ctx, sessionKey(token), u.ID, u.Username, u.Role, m.now().Add(m.sessionTTL), passed); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -221,8 +223,17 @@ func (m *Manager) newChallenge(userID int64, step Step, recoveryOnly bool) strin
 				delete(m.ts.challenges, k)
 			}
 		}
-		if len(m.ts.challenges) >= maxChallenges {
-			clear(m.ts.challenges)
+		// Still full of live sign-ins: drop the oldest, never all of them,
+		// so a flood of password steps cannot end everyone's sign-in.
+		for len(m.ts.challenges) >= maxChallenges {
+			var oldest string
+			var at time.Time
+			for k, c := range m.ts.challenges {
+				if oldest == "" || c.expires.Before(at) {
+					oldest, at = k, c.expires
+				}
+			}
+			delete(m.ts.challenges, oldest)
 		}
 	}
 	m.ts.challenges[hashToken(token)] = &challenge{userID: userID, step: step, recoveryOnly: recoveryOnly, expires: now.Add(challengeTTL)}
@@ -316,7 +327,7 @@ func (m *Manager) SubmitCode(ctx context.Context, token, code string) (SignInRes
 		}
 	}
 	m.endChallenge(token)
-	if res.Token, err = m.openSession(ctx, u); err != nil {
+	if res.Token, err = m.openSession(ctx, u, true); err != nil {
 		return SignInResult{}, err
 	}
 	return res, nil
@@ -381,7 +392,7 @@ func (m *Manager) ConfirmEnroll(ctx context.Context, token, code string) (SignIn
 	if err := m.store.DeleteSessionsForUser(ctx, u.ID, ""); err != nil {
 		return SignInResult{}, err
 	}
-	token2, err := m.openSession(ctx, u)
+	token2, err := m.openSession(ctx, u, true)
 	if err != nil {
 		return SignInResult{}, err
 	}
@@ -514,24 +525,37 @@ func (m *Manager) UnreadableTwoStep(ctx context.Context) int {
 	return n
 }
 
-// proveIdentity checks the current password, or a current authenticator code
-// when the account has one, before a change to two-step sign-in.
+// proveIdentity checks who is asking before a change to two-step sign-in.
+// While it is off, the current password does. While it is on, only the
+// second factor does: a current authenticator code, or a recovery code
+// (which it uses up). A stolen password and an open session are then not
+// enough to strip the second step or move it to another phone. Someone who
+// lost the phone signs in with a recovery code and uses another one here.
 func (m *Manager) proveIdentity(ctx context.Context, u User, password, code string) error {
-	if password != "" {
-		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+	if u.TOTPSecret == "" {
+		if password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
 			return ErrInvalidCredentials
 		}
 		return nil
 	}
-	if code != "" && u.TOTPSecret != "" {
+	switch {
+	case code == "":
+		return ErrBadCode
+	case isSixDigits(code):
 		return m.checkTOTP(ctx, u, code)
+	default:
+		if _, err := m.useRecoveryCode(ctx, u, code); err != nil {
+			return err
+		}
+		_ = m.store.Audit(ctx, u.Username, "user.two_step.recovery_used", "account settings")
+		return nil
 	}
-	return ErrInvalidCredentials
 }
 
 // BeginSelfEnroll starts setting up (or replacing) the signed-in account's
-// authenticator app. It needs the current password, or a current code when
-// two-step sign-in is already on. Nothing changes until ConfirmSelfEnroll.
+// authenticator app. It needs the current password while two-step sign-in
+// is off, and a current code or a recovery code while it is on (see
+// proveIdentity). Nothing changes until ConfirmSelfEnroll.
 func (m *Manager) BeginSelfEnroll(ctx context.Context, username, password, code string) (Enrollment, error) {
 	if !m.cipher.Enabled() {
 		return Enrollment{}, ErrNoSecrets
@@ -581,11 +605,15 @@ func (m *Manager) ConfirmSelfEnroll(ctx context.Context, username, keep, code st
 	if err := m.store.DeleteSessionsForUser(ctx, u.ID, sessionKey(keep)); err != nil {
 		return nil, err
 	}
+	// The session that turned it on has just shown a code.
+	if err := m.store.MarkSessionTwoStep(ctx, sessionKey(keep)); err != nil {
+		return nil, err
+	}
 	return codes, nil
 }
 
 // DisableTwoStep turns two-step sign-in off for the signed-in account, given
-// the current password or a current code. Administrators cannot: it is
+// a current code or a recovery code. Administrators cannot: it is
 // required for them (they can set up a new app instead). Every other session
 // of the account ends.
 func (m *Manager) DisableTwoStep(ctx context.Context, username, keep, password, code string) error {

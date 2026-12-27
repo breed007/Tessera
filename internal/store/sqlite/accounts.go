@@ -210,30 +210,48 @@ func (s *Store) RecoveryCodesLeft(ctx context.Context, userID int64) (int, error
 // hashes it), so the table holds nothing a copy of the database could sign in
 // with.
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role account.Role, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, username, role, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		tokenHash, userID, username, string(role), ft(expires))
+// CreateSession stores a session; twoStep records that it passed the code
+// step of two-step sign-in.
+func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role account.Role, expires time.Time, twoStep bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, username, role, expires_at, two_step) VALUES (?, ?, ?, ?, ?, ?)`,
+		tokenHash, userID, username, string(role), ft(expires), boolInt(twoStep))
 	return err
 }
 
-// Session returns the account id a live session belongs to.
-func (s *Store) Session(ctx context.Context, tokenHash string) (int64, bool, error) {
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// MarkSessionTwoStep records that a session has passed two-step sign-in:
+// the session that turned it on keeps working.
+func (s *Store) MarkSessionTwoStep(ctx context.Context, tokenHash string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET two_step = 1 WHERE token_hash = ?`, tokenHash)
+	return err
+}
+
+// Session returns the account id a live session belongs to and whether it
+// passed two-step sign-in.
+func (s *Store) Session(ctx context.Context, tokenHash string) (int64, bool, bool, error) {
 	var userID int64
 	var expires string
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at FROM sessions WHERE token_hash = ?`, tokenHash).
-		Scan(&userID, &expires)
+	var twoStep int
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at, two_step FROM sessions WHERE token_hash = ?`, tokenHash).
+		Scan(&userID, &expires, &twoStep)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return 0, false, false, nil
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
 	exp, _ := parseTime(expires)
 	if time.Now().After(exp) {
 		_ = s.DeleteSession(ctx, tokenHash)
-		return 0, false, nil
+		return 0, false, false, nil
 	}
-	return userID, true, nil
+	return userID, twoStep == 1, true, nil
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {

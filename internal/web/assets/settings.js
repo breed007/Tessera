@@ -268,6 +268,9 @@
     const admin = role === "admin";
     const head = `<section class="set-form" id="ts-section" aria-labelledby="ts-h"><h3 id="ts-h">Two-step sign-in</h3>`;
     const proof = (id, label) => field(id, "Current password", "", { type: "password", autocomplete: "current-password", hint: label });
+    // While it is on, changes ask for the second factor, not the password:
+    // a password and an open session are not enough to remove it.
+    const secondFactor = (id, label) => field(id, "Code from your app, or a recovery code", "", { autocomplete: "one-time-code", hint: label });
     if (!s.enabled) {
       return head +
         `<p>${admin ? "Required for administrators, and not set up yet." : "Off."} With two-step sign-in, you sign in with your password and a 6-digit code from an authenticator app on your phone, such as Microsoft Authenticator or Google Authenticator. Someone who learns your password still cannot sign in.</p>` +
@@ -289,12 +292,12 @@
       `<button type="button" class="button" data-ts-open="ts-rc-form" aria-expanded="false" aria-controls="ts-rc-form">Make new recovery codes</button>` +
       (admin ? "" : `<button type="button" class="button danger" data-ts-open="ts-off-form" aria-expanded="false" aria-controls="ts-off-form">Turn off</button>`) +
       `</div>` +
-      `<form class="ko-form hidden" id="ts-new-form" novalidate><h4>Set up a new app</h4>` + proof("ts-new-pass", "Your current app keeps working until the new one is confirmed.") +
+      `<form class="ko-form hidden" id="ts-new-form" novalidate><h4>Set up a new app</h4>` + secondFactor("ts-new-code", "Your current app keeps working until the new one is confirmed. Lost your phone? Use a recovery code.") +
       `<p class="ko-error" role="alert"></p><div class="actions"><button type="submit" class="button primary">Continue</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>` +
       `<form class="ko-form hidden" id="ts-rc-form" novalidate><h4>Make new recovery codes</h4>` +
       field("ts-rc-code", "Code from your app", "", { autocomplete: "one-time-code", inputmode: "numeric", hint: "Your old recovery codes stop working." }) +
       `<p class="ko-error" role="alert"></p><div class="actions"><button type="submit" class="button primary">Make new codes</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>` +
-      (admin ? "" : `<form class="ko-form hidden" id="ts-off-form" novalidate><h4>Turn off two-step sign-in</h4>` + proof("ts-off-pass", "You then sign in with your password alone. Your other sessions are signed out.") +
+      (admin ? "" : `<form class="ko-form hidden" id="ts-off-form" novalidate><h4>Turn off two-step sign-in</h4>` + secondFactor("ts-off-code", "You then sign in with your password alone. Your other sessions are signed out.") +
         `<p class="ko-error" role="alert"></p><div class="actions"><button type="submit" class="button danger">Turn off</button><button type="button" class="button quiet" data-ts-cancel>Cancel</button></div></form>`) +
       `<div id="ts-enroll"></div></section>`;
   }

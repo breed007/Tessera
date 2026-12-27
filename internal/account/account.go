@@ -75,8 +75,10 @@ type Store interface {
 
 	// Session methods take the hash of the token (sessionKey), never the
 	// token: a copy of the database must not hold working sign-ins.
-	CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role Role, expires time.Time) error
-	Session(ctx context.Context, tokenHash string) (userID int64, ok bool, err error)
+	// twoStep marks a session that passed the code step of two-step sign-in.
+	CreateSession(ctx context.Context, tokenHash string, userID int64, username string, role Role, expires time.Time, twoStep bool) error
+	Session(ctx context.Context, tokenHash string) (userID int64, twoStep bool, ok bool, err error)
+	MarkSessionTwoStep(ctx context.Context, tokenHash string) error
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteSessionsForUser(ctx context.Context, userID int64, keepHash string) error
 	PruneSessions(ctx context.Context, now time.Time) error
@@ -229,7 +231,7 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 	if token == "" {
 		return "", "", false
 	}
-	id, ok, err := m.store.Session(ctx, sessionKey(token))
+	id, passed, ok, err := m.store.Session(ctx, sessionKey(token))
 	if err != nil || !ok {
 		return "", "", false
 	}
@@ -244,8 +246,11 @@ func (m *Manager) Session(ctx context.Context, token string) (string, Role, bool
 	// Two-step sign-in is required for administrators. Every way to an
 	// administrator session goes through it, and every change that could
 	// leave one without it (promotion, reset, restore, the upgrade to 2.1)
-	// ends the account's sessions; this refuses whatever is left anyway.
-	if u.Role == RoleAdmin && u.TOTPSecret == "" {
+	// ends the account's sessions; this refuses whatever is left anyway:
+	// an administrator without it, and any session that did not pass the
+	// code step for an account that has it (one made by an older version
+	// against this database, say).
+	if u.Role == RoleAdmin && u.TOTPSecret == "" || (u.Role == RoleAdmin || u.TOTPSecret != "") && !passed {
 		_ = m.store.DeleteSession(ctx, sessionKey(token))
 		return "", "", false
 	}
@@ -259,7 +264,7 @@ func (m *Manager) Logout(ctx context.Context, token string) error {
 // LogoutOthers ends every session of the signed-in account except this one
 // ("Sign out everywhere else").
 func (m *Manager) LogoutOthers(ctx context.Context, token string) error {
-	id, ok, err := m.store.Session(ctx, sessionKey(token))
+	id, _, ok, err := m.store.Session(ctx, sessionKey(token))
 	if err != nil {
 		return err
 	}

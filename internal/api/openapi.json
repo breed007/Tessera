@@ -73,7 +73,7 @@
     },
     "/me/two-step/setup": {
       "post": {
-        "tags": ["account"], "summary": "Start setting up, or replacing, the signed-in account's authenticator app. Needs the current password, or a current code when two-step sign-in is on. Nothing changes until /me/two-step/confirm. Session only; an API token gets 403.",
+        "tags": ["account"], "summary": "Start setting up, or replacing, the signed-in account's authenticator app. While two-step sign-in is off, needs the current password; while it is on, a current code or a recovery code (the password alone is refused). Nothing changes until /me/two-step/confirm. Session only; an API token gets 403.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProofRequest" } } } },
         "responses": { "200": { "description": "The key to add to an app", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Enrollment" } } } }, "401": { "description": "reason bad_proof" }, "403": { "description": "Not a signed-in user" }, "429": { "description": "Too many failures" } }
       }
@@ -87,7 +87,7 @@
     },
     "/me/two-step/disable": {
       "post": {
-        "tags": ["account"], "summary": "Turn two-step sign-in off, given the current password or a current code. Refused for administrators (403), for whom it is required. Signs the account out of every other session.",
+        "tags": ["account"], "summary": "Turn two-step sign-in off, given a current code or a recovery code (the password alone is refused). Refused for administrators (403), for whom it is required. Signs the account out of every other session.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProofRequest" } } } },
         "responses": { "200": { "description": "Off" }, "401": { "description": "reason bad_proof" }, "403": { "description": "An administrator, or not a signed-in user" } }
       }
@@ -443,7 +443,7 @@
         }
       },
       "CodeRequest": { "type": "object", "required": ["code"], "properties": { "code": { "type": "string" } } },
-      "ProofRequest": { "type": "object", "description": "The current password, or a current authenticator code", "properties": { "password": { "type": "string" }, "code": { "type": "string" } } },
+      "ProofRequest": { "type": "object", "description": "The current password while two-step sign-in is off; a current authenticator code or a recovery code while it is on", "properties": { "password": { "type": "string" }, "code": { "type": "string" } } },
       "Enrollment": { "type": "object", "properties": { "secret": { "type": "string", "description": "Base32 key for typing into an app" }, "uri": { "type": "string", "description": "otpauth://totp/Tessera:<user>@<host>?..." }, "qr_svg": { "type": "string", "description": "The URI as an inline SVG QR code" } } },
       "StepError": { "type": "object", "properties": { "error": { "type": "string" }, "reason": { "type": "string", "enum": ["bad_code", "recovery_only", "expired", "not_enrolling", "bad_proof", "two_step_unreadable"] } } },
       "Preferences": {

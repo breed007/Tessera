@@ -19,13 +19,18 @@
 //	    "sysid":      "<id>",  "sysids": [ "<id>", ... ]   (hex string or number)
 //	    "product":    { "name": "<product name>", "abbrev": "<short name>" },
 //	    "unifi":      { "network": { "model": "<the controller's model code>",
-//	                                 "numberOfPorts": <n> } }
+//	                                 "numberOfPorts": <n>,
+//	                                 "ports": { "<kind>": <n> | [ ... ], ... } } }
 //	} ] }
 //
 // A controller's model code is matched on unifi.network.model first (it is
 // the code stat/device reports, not the sku), then on sku and shortnames.
 // numberOfPorts is on some records only; many products have no port count,
-// and some have no "unifi" object at all.
+// and some have no "unifi" object at all. Where numberOfPorts is missing,
+// unifi.network.ports supplies the count (patch panels carry only this): a
+// number under a key counts that many ports, a list counts its items, and
+// any other value is skipped. A ports value that is not an object, or that
+// yields nothing, leaves the count unknown.
 package devicelist
 
 import (
@@ -86,6 +91,7 @@ type deviceJSON struct {
 		Network *struct {
 			Model         string          `json:"model"`
 			NumberOfPorts json.RawMessage `json:"numberOfPorts"`
+			Ports         json.RawMessage `json:"ports"`
 		} `json:"network"`
 	} `json:"unifi"`
 }
@@ -133,6 +139,9 @@ func Parse(r io.Reader, max int64) (*List, error) {
 		indexed = false
 		if d.UniFi != nil && d.UniFi.Network != nil {
 			e.Ports = positiveInt(d.UniFi.Network.NumberOfPorts)
+			if e.Ports == 0 {
+				e.Ports = portsCount(d.UniFi.Network.Ports)
+			}
 			put(l.byModel, d.UniFi.Network.Model, e)
 		}
 		put(l.byAlt, d.SKU, e)
@@ -237,6 +246,31 @@ func positiveInt(raw json.RawMessage) int {
 		return 0
 	}
 	return int(f)
+}
+
+// portsCount reads a port count from unifi.network.ports, an object of port
+// kinds: a number counts that many ports, a list counts its items. Anything
+// else, including a ports value that is not an object, counts nothing; the
+// result is 0 when it is not a plausible count.
+func portsCount(raw json.RawMessage) int {
+	var kinds map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &kinds) != nil {
+		return 0
+	}
+	n := 0
+	for _, v := range kinds {
+		var list []json.RawMessage
+		switch {
+		case positiveInt(v) > 0:
+			n += positiveInt(v)
+		case json.Unmarshal(v, &list) == nil:
+			n += len(list)
+		}
+	}
+	if n > 1<<20 {
+		return 0
+	}
+	return n
 }
 
 // active is the list in use, nil when the download is off or nothing good

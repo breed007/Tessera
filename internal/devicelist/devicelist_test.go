@@ -331,3 +331,27 @@ func TestPublicOnly(t *testing.T) {
 		t.Error("the production source has no guarded client")
 	}
 }
+
+// Where numberOfPorts is missing, unifi.network.ports gives the count, as on
+// a patch panel; a ports value in another shape is tolerated and counts
+// nothing, and numberOfPorts wins when both are there.
+func TestPortsObjectFillsTheCount(t *testing.T) {
+	const doc = `{"devices":[
+	  {"sku":"EX-PP-24","product":{"name":"Example Patch Panel 24"},"unifi":{"network":{"model":"ZXPP24","ports":{"standard":24}}}},
+	  {"sku":"EX-PP-MIX","product":{"name":"Example Patch Panel Mixed"},"unifi":{"network":{"model":"ZXPPM","ports":{"standard":12,"sfp":[{"id":1},{"id":2}],"label":"rear","note":{"x":1}}}}},
+	  {"sku":"EX-PP-ARR","product":{"name":"Example Patch Panel Array"},"unifi":{"network":{"model":"ZXPPA","ports":[1,2,3]}}},
+	  {"sku":"EX-PP-STR","product":{"name":"Example Patch Panel String"},"unifi":{"network":{"model":"ZXPPS","ports":"24"}}},
+	  {"sku":"EX-PP-NEG","product":{"name":"Example Patch Panel Negative"},"unifi":{"network":{"model":"ZXPPN","ports":{"standard":-4}}}},
+	  {"sku":"EX-SW-BOTH","product":{"name":"Example Switch Both"},"unifi":{"network":{"model":"ZXSWB","numberOfPorts":10,"ports":{"standard":8}}}}
+	]}`
+	l, err := Parse(strings.NewReader(doc), MaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]int{"ZXPP24": 24, "ZXPPM": 14, "ZXPPA": 0, "ZXPPS": 0, "ZXPPN": 0, "ZXSWB": 10} {
+		e, ok := l.Lookup(model, "", 0)
+		if !ok || e.Ports != want {
+			t.Errorf("Lookup(%q) = %+v,%v; want %d ports", model, e, ok, want)
+		}
+	}
+}

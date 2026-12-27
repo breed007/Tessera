@@ -16,8 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/breed007/Tessera/internal/secret"
 )
@@ -132,6 +134,7 @@ var (
 	ErrNoSession          = errors.New("not a user session")
 	ErrUserNotFound       = errors.New("user not found")
 	ErrEmptyUsername      = errors.New("username cannot be empty")
+	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters")
 	ErrTokenNotFound      = errors.New("API token not found")
 )
 
@@ -162,9 +165,13 @@ func (m *Manager) EnsureBootstrapAdmin(ctx context.Context, username, passwordHa
 	if err != nil || n > 0 {
 		return err
 	}
-	username = strings.TrimSpace(username)
-	if username == "" || passwordHash == "" {
+	if passwordHash == "" {
 		return nil // nothing to bootstrap from
+	}
+	if username, err = CleanUsername(username); errors.Is(err, ErrEmptyUsername) {
+		return nil // nothing to bootstrap from
+	} else if err != nil {
+		return err
 	}
 	now := m.now().UTC()
 	_, err = m.store.CreateUser(ctx, User{
@@ -189,9 +196,8 @@ func (m *Manager) CreateFirstAdmin(ctx context.Context, username, password strin
 	if n > 0 {
 		return errors.New("already configured")
 	}
-	username = strings.TrimSpace(username)
-	if username == "" {
-		return ErrEmptyUsername
+	if username, err = CleanUsername(username); err != nil {
+		return err
 	}
 	if len(password) < 8 {
 		return errors.New("password must be at least 8 characters")
@@ -282,15 +288,15 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 	if !ValidRole(role) {
 		return fmt.Errorf("invalid role %q", role)
 	}
-	username = strings.TrimSpace(username)
-	if username == "" {
-		return ErrEmptyUsername
+	username, err := CleanUsername(username)
+	if err != nil {
+		return err
 	}
 	if len(password) < 8 {
 		return errors.New("password must be at least 8 characters")
 	}
-	if _, exists, _ := m.store.UserByName(ctx, username); exists {
-		return ErrUserExists
+	if err := m.nameFree(ctx, username, 0); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -301,6 +307,40 @@ func (m *Manager) CreateUser(ctx context.Context, actor, username, password stri
 		return err
 	}
 	_ = m.store.Audit(ctx, actor, "user.create", username+" ("+string(role)+")")
+	return nil
+}
+
+// CleanUsername is the form a new user name is stored in: trimmed and in
+// Unicode NFC. A name that is empty after trimming, or that holds a control
+// or format character (a zero-width space, a direction mark), is refused:
+// those make names that look the same as another and are not.
+func CleanUsername(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ErrEmptyUsername
+	}
+	for _, r := range name {
+		if unicode.In(r, unicode.Cc, unicode.Cf) {
+			return "", ErrUsernameChars
+		}
+	}
+	return norm.NFC.String(name), nil
+}
+
+// nameFree reports ErrUserExists when an account other than self has name,
+// comparing the NFC forms without regard to case. Accounts made before names
+// were normalized may be stored in another form, so this reads the list
+// rather than the database's ASCII-only NOCASE match; there are few users.
+func (m *Manager) nameFree(ctx context.Context, name string, self int64) error {
+	users, err := m.store.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		if u.ID != self && strings.EqualFold(norm.NFC.String(u.Username), name) {
+			return ErrUserExists
+		}
+	}
 	return nil
 }
 
@@ -321,19 +361,16 @@ func (m *Manager) UpdateUser(ctx context.Context, actor string, id int64, userna
 	if !ValidRole(role) {
 		return fmt.Errorf("invalid role %q", role)
 	}
-	// A new name is trimmed and must be free. The name the account already
-	// has is kept exactly, spaces and all: an account made before names were
-	// trimmed signs in with the name it has, and a role change or password
-	// reset must not rename it.
+	// A new name is cleaned (CleanUsername) and must be free. The name the
+	// account already has is kept exactly, spaces and all: an account made
+	// before names were cleaned signs in with the name it has, and a role
+	// change or password reset must not rename it.
 	if username != u.Username {
-		username = strings.TrimSpace(username)
-		if username == "" {
-			return ErrEmptyUsername
-		}
-		if other, exists, err := m.store.UserByName(ctx, username); err != nil {
+		if username, err = CleanUsername(username); err != nil {
 			return err
-		} else if exists && other.ID != u.ID {
-			return ErrUserExists
+		}
+		if err := m.nameFree(ctx, username, u.ID); err != nil {
+			return err
 		}
 	}
 	u.Username, u.Role, u.UpdatedAt = username, role, m.now().UTC()

@@ -466,6 +466,28 @@ func TestUserNamesAreTrimmedAndUnique(t *testing.T) {
 		t.Errorf("rename to own name in another case → %d %s", code, body)
 	}
 
+	// Look-alike names: an invisible character is refused, and a name is
+	// compared in its NFC form, also against one stored decomposed earlier.
+	for _, n := range []string{"otto\u200b", "ot\u200dto", "\u202eotto", "otto\x00"} {
+		if code, body := u7Do(t, ts, testToken, "", "POST", "/api/users", map[string]string{"username": n, "password": "synthetic-pass-2", "role": "viewer"}); code != 400 {
+			t.Errorf("name %q → %d %s, want 400", n, code, body)
+		}
+	}
+	if code, body := u7Do(t, ts, testToken, "", "POST", "/api/users", map[string]string{"username": "jose\u0301", "password": "synthetic-pass-2", "role": "viewer"}); code != 200 {
+		t.Fatalf("decomposed name → %d %s", code, body)
+	}
+	if _, ok, _ := st.UserByName(ctx, "jos\u00e9"); !ok {
+		t.Error("new name was not stored in NFC")
+	}
+	if _, err := st.CreateUser(ctx, account.User{Username: "rene\u0301", Role: account.RoleViewer, PasswordHash: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"jos\u00e9", "Ren\u00e9"} {
+		if code, _ := u7Do(t, ts, testToken, "", "POST", "/api/users", map[string]string{"username": n, "password": "synthetic-pass-2", "role": "viewer"}); code != http.StatusConflict {
+			t.Errorf("name %q in another normal form → %d, want 409", n, code)
+		}
+	}
+
 	id, err := st.CreateUser(ctx, account.User{Username: " legacy ", Role: account.RoleViewer, PasswordHash: "x"})
 	if err != nil {
 		t.Fatal(err)

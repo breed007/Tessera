@@ -162,6 +162,7 @@ license; see each project for the authoritative text.
 | `github.com/gopacket/gopacket` | packet decoding for the passive sensor (`-tags pcap` builds only) |
 | `golang.org/x/crypto` | password hashing for local accounts |
 | `golang.org/x/net` | DNS message encoding for the active mDNS querier |
+| `golang.org/x/text` | Unicode normalization (NFC) of user names |
 | `golang.org/x/term` | terminal handling in the CLI |
 | `gopkg.in/yaml.v3` | configuration file parsing |
 | `howett.net/plist` | Apple property-list parsing (AirPlay `/info`) |

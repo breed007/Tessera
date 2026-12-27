@@ -53,11 +53,27 @@ configuration, and installs over 2.0.0 in place.
   case of a column name, and quotes added around a bare name. Every table,
   column, key and index, and all quoted text, is still checked exactly.
 
+### Hidden devices
+
+- **A hidden address is hidden from the moment its exclusion exists.** Before,
+  a viewer could see a newly hidden address, such as a honeypot the UniFi
+  controller had just reported, in the exclusions list, the change history and
+  the observations for up to one reconcile (about 30 seconds). Hiding now
+  applies to every hidden address, hardware address and host name target, and
+  to addresses inside a hidden range, even before a device turns up there.
+- **Operators see the same thing.** Operators who read without asking for
+  hidden devices now also stop seeing a hidden address as soon as the
+  exclusion exists. Ask for hidden devices to see it.
+- **Known gap.** For up to one reconcile, a viewer can still see the hardware
+  address and host name a brand-new device reports at a hidden address (not
+  the address itself). This is a smaller form of the old gap and is scheduled
+  for the next release.
+
 ### API
 
-- **`/api` returns the JSON error directly.** The bare `/api` path redirected
-  to `/api/` before answering with the "not found" error. It now answers
-  directly, uncached, like every other unknown API path.
+- **`/api` answers like the rest of the API.** The bare `/api` path redirected
+  to `/api/` before answering. It now answers directly and uncached: "not
+  signed in" without a session, and the JSON "not found" error with one.
 - **API stability statement.** The API description now says that `/api/v1` is
   stable across the 1.x and 2.x lines. It said 1.x only.
 

@@ -16,6 +16,7 @@ not. See CONTRIBUTING.md § The evidence standard.
 
 - [ ] `go build ./...`
 - [ ] `node --check` on every file in `internal/web/assets/*.js`
+- [ ] `node --test 'internal/web/jstest/*.test.mjs'`
 - [ ] `go vet ./...`
 - [ ] `go test ./...`
 - [ ] No data from a real network in the diff, tests, or this description

@@ -16,7 +16,7 @@ Read [CONTRIBUTING.md](../CONTRIBUTING.md) first for the evidence standard, and
 Before writing anything, capture what your device actually emits:
 
 ```sh
-tessera fixture -subject 192.168.1.42 -note "Reolink RLC-810A, firmware 3.1.0"
+tessera fixture -subject 192.0.2.42 -note "Reolink RLC-810A, firmware 3.1.0"
 ```
 
 Edit the `expect` block to what Tessera *should* say, drop the file in

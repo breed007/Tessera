@@ -1,5 +1,10 @@
 # Tessera 2.0 — Release Plan
 
+> **Shipped as v2.0.0**, with the correction loop (E7) built rather than
+> deferred. What changed for users is in
+> [`release-notes-2.0.md`](release-notes-2.0.md). The rest of this document is
+> the plan as agreed and is kept as written.
+
 **Theme: a discovery tool that knows what to leave alone, can show how it knows
 everything else, and looks like itself.**
 
@@ -7,7 +12,7 @@ Planned: 2026-12-08. Baseline: 1.1.2 (`main` @ `3298885`).
 Companion documents: [`spec-2.0.md`](spec-2.0.md) (what each piece does, exactly)
 and [`design-2.0.md`](design-2.0.md) (the interface).
 
-Status: **agreed 2026-12-08** (decisions in §7). Development starts with F1.
+Status: **agreed 2026-12-08** (decisions in §7); **shipped as v2.0.0**.
 
 ---
 

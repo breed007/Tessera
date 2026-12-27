@@ -6,7 +6,7 @@
 
 Please do not open a public issue for a security problem.
 
-There is no bounty programme. This is a hobby project maintained by one person;
+There is no bounty program. This is a hobby project maintained by one person;
 expect a considered reply rather than a fast one.
 
 ## What Tessera does on a network
@@ -19,11 +19,16 @@ not a default (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 Its active probing is deliberately narrow:
 
-- **TCP connect scans only** on an explicitly configured list of ports and
-  subnets. No raw sockets, no SYN scanning.
+- **TCP connect scans and ICMP echo** on an explicitly configured list of
+  ports and subnets. No SYN scanning. ICMP uses an unprivileged datagram socket
+  where the kernel allows it, and otherwise a raw ICMP socket under
+  `CAP_NET_RAW`, which the systemd unit grants for that purpose only.
 - **Unauthenticated reads** of endpoints devices already serve openly — an
   AirPlay `/info` plist, a Proxmox login page, an ESPHome event stream, an SNMP
   `sysDescr`.
+- **Identity reads that send no credentials.** An SSH key exchange stopped
+  once the server has sent and signed its host key, and a TLS handshake that
+  reads a self-signed certificate to fingerprint it.
 - **An NTLM negotiation that stops at the CHALLENGE.** Tessera sends a NEGOTIATE
   and reads the server's reply. It never sends an AUTHENTICATE and never
   transmits or tests a credential.
@@ -40,7 +45,7 @@ considers highest-risk:
 | Area | Why |
 |---|---|
 | `internal/collector/active/ntlm.go` | Hand-rolled parsing of attacker-influenced binary data (NTLMSSP, SMB2, X.224/CredSSP framing). Bounds-safety here is load-bearing. |
-| TLS with verification disabled | Two probes use `InsecureSkipVerify` — the Proxmox login-page read and the RDP transport — because both targets serve self-signed certificates by default. Both are scoped to a single probe and documented at the call site. If either leaks into a general-purpose client, that is a bug worth reporting. |
+| TLS with verification disabled | Three probes use `InsecureSkipVerify`: the Proxmox login-page read, the RDP transport, and the TLS identity probe, which reads the certificate to fingerprint it and never trusts it. Each is scoped to its probe and documented at the call site. The UniFi and Proxmox API clients also skip verification unless `verify_tls` is set, because both serve self-signed certificates by default. If skipped verification leaks into any other client, that is a bug worth reporting. |
 | Other binary parsers | The passive sensor's packet parsers and the mDNS/SSDP/NetBIOS decoders consume untrusted input by definition. |
 | The API and auth | Session cookies, bearer tokens, and the three-role RBAC model. |
 | Stored secrets | Controller credentials and API keys are encrypted at rest; the master key lives in the environment or a `0600` file. |
@@ -64,7 +69,6 @@ The latest release only. This project has one maintainer and does not backport.
 
 ## A note on the bundled data
 
-`NOTICE.md` records four embedded data files whose **redistribution terms are
-not yet confirmed**. That is a licensing gap, openly stated, not a security
-issue — but if you have authoritative information about any of those terms, an
-issue would be genuinely useful.
+`NOTICE.md` records the source and license of every embedded data file. A
+licensing question about one of them is not a security issue; open an ordinary
+issue for it.

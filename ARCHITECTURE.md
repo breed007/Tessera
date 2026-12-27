@@ -330,8 +330,11 @@ Four rules govern it, and all four are defensive:
 - **Never unscoped.** Subnets are mandatory and explicit. Configuration
   validation refuses to start an enabled prober with an empty scope.
   Within the scope, `no-probe` exclusions (§4.4) are checked before every send.
-- **Connect scans only.** No raw or SYN sockets. Tessera is not a port scanner
-  or a vulnerability scanner (§8), and it should never look like one to an IDS.
+- **Connect scans only.** No SYN scanning and no hand-built TCP or ARP
+  packets. The one raw socket is for ICMP echo, opened only when the kernel
+  refuses an unprivileged datagram ICMP socket, and only with `CAP_NET_RAW`.
+  Tessera is not a port scanner or a vulnerability scanner (§8), and it should
+  never look like one to an IDS.
 - **Absence is never a fact.** A timeout or non-response records *nothing*. It
   never records "device is not X" or "port is closed". Only positive
   observations enter the log.
@@ -903,9 +906,10 @@ deliberate:
 
 ### Bundled lookup tables
 
-Model and fingerprint tables are embedded and refreshable by replacing the file.
-Their provenance and licensing status are recorded in [NOTICE.md](NOTICE.md) —
-including entries whose redistribution terms are **not yet confirmed**.
+The Apple model table is embedded and can be refreshed by replacing the file.
+Its provenance and license are recorded in [NOTICE.md](NOTICE.md). Tessera
+bundles no Ubiquiti data; UniFi names and port counts come from the controller
+and the optional device-list download (§4.3).
 
 ---
 

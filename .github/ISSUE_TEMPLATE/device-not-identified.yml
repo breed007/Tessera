@@ -76,7 +76,7 @@ body:
     attributes:
       label: Tessera version and build
       description: From `tessera version`, or the footer of any page.
-      placeholder: tessera 1.0.1 (build 2026.08.16.17.01)
+      placeholder: tessera 2.0.0 (build 2026.12.27.12.00)
     validations:
       required: true
 

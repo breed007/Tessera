@@ -15,11 +15,14 @@ configuration, and installs over 2.1.1 in place.
   the extra link, or run the command as the owner
   (`sudo -u tessera tessera user reset-2fa ...`). Runs as the owner work as
   before.
-- **A clearer message when the database can't be opened.** When SQLite
-  can't open the database file, `tessera user reset-2fa` used to suggest
-  running `tessera migrate`, which doesn't help. It now names the database
-  path and asks you to check `storage.dsn`, that the account running the
-  command can read and write the file, and that the data directory exists.
+- **Clearer messages when the database can't be opened or written.** When
+  SQLite couldn't open the database file, or could read it but not write
+  it, `tessera user reset-2fa` suggested running `tessera migrate`, which
+  doesn't help. It now names the database path and says what to check:
+  `storage.dsn`, that the data directory exists, and that the account
+  running the command can read and write the file, the files beside it and
+  the directory. `tessera migrate` and `tessera run` also name the path when
+  SQLite can't open the database.
 
 ### User names
 
@@ -28,9 +31,13 @@ configuration, and installs over 2.1.1 in place.
   holding an invisible character. It is now accepted. A joiner that does not
   sit between two emoji is still refused.
 - **Subdivision flags are accepted.** Flags such as those of England and
-  Scotland are written as a black flag followed by invisible tag characters.
-  These names were refused; a complete flag is now accepted. Tag characters
-  anywhere else in a name are still refused.
+  Scotland are written as a black flag followed by invisible tag characters
+  that spell a short region code. These names were refused; a complete flag
+  is now accepted. The tag characters must spell a code of two to seven
+  lowercase letters and digits, so they can't carry hidden text. Tag
+  characters anywhere else in a name are still refused.
+- **New user names are limited to 64 characters.** A joined emoji or a flag
+  counts as several. Existing longer names are kept and still sign in.
 
 Names are compared with invisible characters removed, so two names that
 differ only in a subdivision flag, or in whether two emoji are joined, count
@@ -42,14 +49,15 @@ After installing, with the service stopped:
 
 ```sh
 sudo systemctl stop tessera
-sudo tessera user reset-2fa -config /etc/tessera/config.yaml -user <name>
+sudo tessera user reset-2fa -config /etc/tessera/config.yaml -user no-such-user
 ls -l /var/lib/tessera/
 sudo systemctl start tessera
 ```
 
-The link count in the second column of `ls -l` for `tessera.db` should be 1.
-The files should still be owned by the `tessera` user, and the service should
-start.
+The command should report that there is no account called "no-such-user",
+without changing any account. The link count in the second column of
+`ls -l` for `tessera.db` should be 1, the files should still be owned by the
+`tessera` user, and the service should start.
 
 ## Upgrading
 

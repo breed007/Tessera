@@ -34,8 +34,10 @@ configuration, and installs over 2.1.1 in place.
   Scotland are written as a black flag followed by invisible tag characters
   that spell a short region code. These names were refused; a complete flag
   is now accepted. The tag characters must spell a code of two to seven
-  lowercase letters and digits, so they can't carry hidden text. Tag
-  characters anywhere else in a name are still refused.
+  lowercase letters and digits, so a flag can no longer hide a sentence,
+  capitals or punctuation in a name; at most a few short codes fit within
+  the 64-character limit. Tag characters anywhere else in a name are still
+  refused.
 - **New user names are limited to 64 characters.** A joined emoji or a flag
   counts as several. Existing longer names are kept and still sign in.
 

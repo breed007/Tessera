@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/text/cases"
@@ -138,6 +139,7 @@ var (
 	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters, or spaces other than an ordinary space")
 	ErrUsernameMarks      = errors.New("user names cannot stack more than four accents or other combining marks on one letter")
 	ErrUsernameScripts    = errors.New("user names cannot mix letters from different scripts, such as Latin and Cyrillic")
+	ErrUsernameLength     = fmt.Errorf("user names cannot be longer than %d characters", maxNameRunes)
 	// ErrAmbiguousName is a sign-in whose password is right for more than
 	// one account its name matches (signInCandidates). It counts as a failed
 	// sign-in.
@@ -343,6 +345,9 @@ func CleanUsername(name string) (string, error) {
 		return "", ErrUsernameScripts
 	}
 	name = norm.NFC.String(name)
+	if utf8.RuneCountInString(name) > maxNameRunes {
+		return "", ErrUsernameLength
+	}
 	marks := 0
 	for _, r := range name {
 		if !unicode.In(r, unicode.Mn, unicode.Me) {
@@ -356,6 +361,11 @@ func CleanUsername(name string) (string, error) {
 	return name, nil
 }
 
+// maxNameRunes is the longest a new name may be, in code points after NFC
+// (so at most 256 bytes). A joined emoji or a subdivision flag takes several
+// code points of the 64.
+const maxNameRunes = 64
+
 // maxMarks is how many combining marks one letter may carry in a new name
 // (after NFC, which folds the common accents into the letter). Vietnamese
 // needs two and pointed Hebrew up to four; a stack of a dozen draws over
@@ -367,8 +377,9 @@ const maxMarks = 4
 // emoji selector of a keycap ("1️⃣"), a zero-width joiner between two
 // emoji ("👩‍💻"), including one whose first emoji carries a skin-tone
 // modifier ("🧑🏽‍🚀"), or a tag character of a subdivision flag (the black
-// flag U+1F3F4, tags U+E0020-U+E007E, then the cancel tag U+E007F, as in the
-// flag of England). Anywhere else such a character draws nothing.
+// flag U+1F3F4, two to seven tag letters or digits spelling a subdivision
+// code such as "gbeng", then the cancel tag U+E007F, as in the flag of
+// England). Anywhere else such a character draws nothing.
 func emojiJoiner(rs []rune, i int) bool {
 	at := func(j int) rune {
 		if j < 0 || j >= len(rs) {
@@ -404,12 +415,15 @@ const (
 	tagCancel = '\U000e007f'
 )
 
-// tagSpec reports a tag character that may spell a subdivision code.
-func tagSpec(r rune) bool { return r >= 0xe0020 && r <= 0xe007e }
+// tagSpec reports a tag character that may spell a subdivision code: a
+// tag digit or lowercase tag letter. Other tag characters (capitals,
+// spaces, punctuation) could spell hidden text and are refused.
+func tagSpec(r rune) bool { return r >= 0xe0030 && r <= 0xe0039 || r >= 0xe0061 && r <= 0xe007a }
 
 // inTagSequence reports whether rs[i], a tag character, belongs to a
-// well-formed emoji tag sequence: the black flag, one or more tag
-// characters, and the cancel tag that ends it.
+// well-formed subdivision flag: the black flag, two to seven tag letters or
+// digits (the form of Unicode subdivision codes), and the cancel tag that
+// ends it.
 func inTagSequence(rs []rune, i int) bool {
 	start := i
 	if rs[i] == tagCancel {
@@ -425,7 +439,7 @@ func inTagSequence(rs []rune, i int) bool {
 	// start is now the rune before the tags and end the rune after them
 	// (for the cancel tag, end stays on it).
 	tags := end - start - 1
-	return tags > 0 && start >= 0 && rs[start] == blackFlag && end < len(rs) && rs[end] == tagCancel
+	return tags >= 2 && tags <= 7 && start >= 0 && rs[start] == blackFlag && end < len(rs) && rs[end] == tagCancel
 }
 
 // ignorable reports a default-ignorable code point that is not a format

@@ -3,6 +3,7 @@ package account_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -25,6 +26,9 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 		"\U0001f3f4\U000e007f", "\U0001f3f3\U000e0067\U000e007f", "\U0001f3f4\U000e0067\U000e0062", // no tags, another flag, no cancel tag
 		"\U0001f3f4\U000e0067\U000e007f\U000e007f", "\U0001f3f4\U000e0067\U000e007f\U000e0067\U000e007f", // a second cancel, a second run of tags
 		"\U0001f3f4\U000e0067\U000e0001\U000e007f", // language tag U+E0001 is not a subdivision tag
+		// tag text other than a subdivision code: capitals, spaces, too short, too long
+		"vera \U0001f3f4\U000e0049\U000e0047\U000e004e\U000e004f\U000e0052\U000e0045\U000e0020\U000e004d\U000e0045\U000e007f", "\U0001f3f4\U000e0047\U000e0042\U000e0045\U000e004e\U000e0047\U000e007f",
+		"\U0001f3f4\U000e0067\U000e007f", "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e0078\U000e0079\U000e007a\U000e007f", "\U0001f3f4\U000e0067\U000e0062\U000e002d\U000e0065\U000e006e\U000e0067\U000e007f",
 	} {
 		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameChars) {
 			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameChars", n, err)
@@ -51,6 +55,26 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 		if _, err := account.CleanUsername(n); err != nil {
 			t.Errorf("CleanUsername(%q) = %v, want it kept", n, err)
 		}
+	}
+}
+
+// A new name is at most 64 code points after NFC, whatever it is made of;
+// a run of tag characters is no way around that.
+func TestCleanUsernameLength(t *testing.T) {
+	if _, err := account.CleanUsername(strings.Repeat("a", 64)); err != nil {
+		t.Errorf("64 letters: %v", err)
+	}
+	if _, err := account.CleanUsername("e" + strings.Repeat("\u0301", 1) + strings.Repeat("a", 63)); err != nil {
+		t.Errorf("64 code points after NFC: %v", err)
+	}
+	for _, n := range []string{strings.Repeat("a", 65), strings.Repeat("\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", 10)} {
+		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameLength) {
+			t.Errorf("CleanUsername(%d code points) = %v, want ErrUsernameLength", len([]rune(n)), err)
+		}
+	}
+	long := "\U0001f3f4" + strings.Repeat("\U000e0067", 100000) + "\U000e007f"
+	if _, err := account.CleanUsername(long); err == nil {
+		t.Error("a 100,000-tag flag was accepted")
 	}
 }
 

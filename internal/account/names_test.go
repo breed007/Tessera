@@ -195,3 +195,60 @@ func TestAmbiguousNameIsDecidedByThePassword(t *testing.T) {
 		t.Errorf("ambiguous audit entries = %d, want 1", n)
 	}
 }
+
+// flag is the subdivision flag for code: the black flag, code spelled in
+// tag characters, and the cancel tag. It spells any ASCII, so a test can
+// build malformed flags too.
+func flag(code string) string {
+	var b strings.Builder
+	b.WriteRune('\U0001f3f4')
+	for _, c := range code {
+		b.WriteRune(0xe0000 + c)
+	}
+	b.WriteRune('\U000e007f')
+	return b.String()
+}
+
+// A flag's tags must spell a subdivision code (2.1.3 item 4): two letters
+// of region, then one to four letters or digits, so three to six tags.
+func TestCleanUsernameSubdivisionFlagShape(t *testing.T) {
+	for _, code := range []string{"gbeng", "gbsct", "gbwls", "usca", "fr75", "gbe", "abc123"} {
+		if _, err := account.CleanUsername("ada " + flag(code)); err != nil {
+			t.Errorf("flag %q: %v, want it kept", code, err)
+		}
+	}
+	for _, code := range []string{"g", "gb", "gbengxy", "gbengxyz", "1beng", "g1eng", "12345", "gB", "gbEng", "gb-en"} {
+		if _, err := account.CleanUsername("ada " + flag(code)); !errors.Is(err, account.ErrUsernameChars) {
+			t.Errorf("flag %q: %v, want ErrUsernameChars", code, err)
+		}
+	}
+}
+
+// A name stored under the 2.1.2 rule, with a flag of seven tags, still signs
+// in and keeps its name through a role change; and a new name that differs
+// from it only in the flag is taken.
+func TestLegacyFlagNameKeepsWorking(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.user(t, "root", account.RoleAdmin)
+	legacy := "ada " + flag("gbengxy")
+	if _, err := account.CleanUsername(legacy); err == nil {
+		t.Fatal("a seven-tag flag is still accepted for new names")
+	}
+	hash, _ := bcrypt.GenerateFromPassword([]byte("synthetic-pass-1"), bcrypt.MinCost)
+	id, err := r.st.CreateUser(ctx, account.User{Username: legacy, Role: account.RoleViewer, PasswordHash: string(hash)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := r.m.SignIn(ctx, legacy, "synthetic-pass-1"); err != nil || res.User.Username != legacy {
+		t.Errorf("SignIn(legacy) = %+v, %v; want the stored account", res.User, err)
+	}
+	if err := r.m.UpdateUser(ctx, "root", id, legacy, account.RoleOperator, ""); err != nil {
+		t.Errorf("role change keeping the legacy name: %v", err)
+	}
+	for _, n := range []string{"ada " + flag("gbeng"), "ada \U0001f3f4"} {
+		if err := r.m.CreateUser(ctx, "root", n, "synthetic-pass-2", account.RoleViewer); !errors.Is(err, account.ErrUserExists) {
+			t.Errorf("CreateUser(%q) beside the legacy name = %v, want ErrUserExists", n, err)
+		}
+	}
+}

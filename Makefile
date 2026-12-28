@@ -1,5 +1,5 @@
 # Tessera — common developer + release tasks.
-VERSION ?= 2.1.2
+VERSION ?= 2.1.3
 BUILD ?= $(shell date +%Y.%m.%d.%H.%M)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.buildNumber=$(BUILD)
 

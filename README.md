@@ -145,7 +145,9 @@ you confirm the ranges.
 
 For scripted installs, `tessera setup -non-interactive -admin-user …
 -admin-password … -bind lan …` writes the config and environment file instead
-of using the web wizard. The master key that encrypts stored credentials is
+of using the web wizard. The admin name follows the rules for any new user
+name, such as the 64-character limit, and setup refuses a name the daemon
+would refuse at first run. The master key that encrypts stored credentials is
 generated in the data directory (`secret.key`) when `TESSERA_SECRET_KEY` is not
 set.
 

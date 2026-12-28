@@ -78,10 +78,32 @@ func lockDataDir(dir string) (*os.File, error) {
 	return f, nil
 }
 
+// dataDirOf is the directory holding the database a DSN names, whether the
+// DSN is a plain path or a file: URI (sqlite.DatabaseFile). An in-memory
+// database has none and reports false: nothing on disk is shared, so there
+// is nothing to lock.
+func dataDirOf(dsn string) (string, bool) {
+	p, ok := sqlite.DatabaseFile(dsn)
+	if !ok {
+		return "", false
+	}
+	return filepath.Dir(p), true
+}
+
+// lockStore takes the data directory lock for the configured database, or
+// returns nil without one for an in-memory database.
+func lockStore(cfg config.Config) (*os.File, error) {
+	dir, ok := dataDirOf(cfg.Storage.DSN)
+	if !ok {
+		return nil, nil
+	}
+	return lockDataDir(dir)
+}
+
 // claimStart takes the data directory lock and binds the listen address
 // the database will ask for, before New changes anything.
 func claimStart(fileCfg config.Config) (*claim, error) {
-	lock, err := lockDataDir(filepath.Dir(fileCfg.Storage.DSN))
+	lock, err := lockStore(fileCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +143,11 @@ func savedListenAddr(fileCfg config.Config) string {
 	if fileCfg.Storage.Driver != "sqlite" {
 		return fileCfg.API.ListenAddr
 	}
-	raw, ok := sqlite.PeekSetting(fileCfg.Storage.DSN, "config")
+	path, ok := sqlite.DatabaseFile(fileCfg.Storage.DSN)
+	if !ok {
+		return fileCfg.API.ListenAddr
+	}
+	raw, ok := sqlite.PeekSetting(path, "config")
 	if !ok {
 		return fileCfg.API.ListenAddr
 	}

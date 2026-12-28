@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,7 +193,7 @@ func becomeOwner(dbPath string) error {
 // owner may not be able to read the directory the command was started in.
 // A plain path keeps its query; a file: URI is written as file:<path>.
 func absoluteDSN(dsn string) (string, string, error) {
-	p, ok := dbFileOf(dsn)
+	p, ok := sqlite.DatabaseFile(dsn)
 	if !ok {
 		return "", "", fmt.Errorf("storage.dsn must name a database file, not %q", dsn)
 	}
@@ -213,35 +212,4 @@ func absoluteDSN(dsn string) (string, string, error) {
 		return out, abs, nil
 	}
 	return abs + dsn[len(p):], abs, nil
-}
-
-// dbFileOf returns the database file a DSN names: a plain path, with or
-// without a query, or a file: URI ("file:/var/lib/tessera/tessera.db?...",
-// "file:///...", "file://localhost/..."). An in-memory database names none.
-func dbFileOf(dsn string) (string, bool) {
-	if p, ok := sqlite.FilePath(dsn); ok {
-		return p, true
-	}
-	rest, ok := strings.CutPrefix(dsn, "file:")
-	if !ok {
-		return "", false
-	}
-	rest, query, _ := strings.Cut(rest, "?")
-	if strings.Contains(query, "mode=memory") {
-		return "", false
-	}
-	if a, ok := strings.CutPrefix(rest, "//"); ok {
-		host, path, _ := strings.Cut(a, "/")
-		if host != "" && host != "localhost" {
-			return "", false
-		}
-		rest = "/" + path
-	}
-	if p, err := url.PathUnescape(rest); err == nil {
-		rest = p
-	}
-	if rest == "" || rest == ":memory:" {
-		return "", false
-	}
-	return rest, true
 }

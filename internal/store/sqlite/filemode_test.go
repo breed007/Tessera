@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -99,7 +100,7 @@ func TestExistingDatabaseFilesLoseOtherAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := restrictDBFiles(side); err != nil {
+	if err := restrictDBFiles(side, true); err != nil {
 		t.Fatal(err)
 	}
 	for p, m := range want {
@@ -221,5 +222,69 @@ func TestLinkedSiblingIsNotFollowed(t *testing.T) {
 	st.Close()
 	if got := perm(t, canary); got != 0o644 {
 		t.Errorf("the link's target changed to %o", got)
+	}
+}
+
+// DatabaseFile is the one DSN-to-path rule for the lock, the secret key,
+// backups, restores and messages (2.1.3 items 2 and 3).
+func TestDatabaseFile(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"/var/lib/tessera/tessera.db":                              "/var/lib/tessera/tessera.db",
+		"tessera.db":                                               "tessera.db",
+		"data/tessera.db?_pragma=busy_timeout(5000)":               "data/tessera.db",
+		"file:/var/lib/tessera/tessera.db?_pragma=foreign_keys(1)": "/var/lib/tessera/tessera.db",
+		"file:/var/lib/tessera/tessera.db?mode=rwc&_pragma=x(1)":   "/var/lib/tessera/tessera.db",
+		"file:///var/lib/tessera/tessera.db":                       "/var/lib/tessera/tessera.db",
+		"file:///var/lib/tessera/tessera.db?mode=ro":               "/var/lib/tessera/tessera.db",
+		"file://localhost/var/lib/my%20data/tessera.db":            "/var/lib/my data/tessera.db",
+		"file:tessera.db":                                          "tessera.db",
+		"file:data/tessera.db?cache=shared":                        "data/tessera.db",
+		"file:tessera.db#part":                                     "tessera.db",
+		"file::memory:":                                            "",
+		"file::memory:?cache=shared":                               "",
+		"file:x.db?mode=memory":                                    "",
+		"file:x.db?cache=shared&mode=memory":                       "",
+		"file:/x.db?vfs=memdb":                                     "",
+		"file://otherhost/x.db":                                    "",
+		"file:":                                                    "",
+		"file://":                                                  "",
+		":memory:":                                                 "",
+		"":                                                         "",
+	} {
+		got, ok := DatabaseFile(dsn)
+		if got != want || ok != (want != "") {
+			t.Errorf("DatabaseFile(%q) = %q, %v; want %q", dsn, got, ok, want)
+		}
+	}
+}
+
+// A database opened through a file: URI gets the owner-only mode a plain
+// path gets, and an error from it names the file, not the query.
+func TestOpenFileURI(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tessera.db")
+	st, err := Open("file:" + path + "?_pragma=busy_timeout(1000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := perm(t, path); got != newFileMode {
+		t.Errorf("new database through a file: URI has mode %o, want %o", got, newFileMode)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "file:"+path)); err == nil {
+		t.Error("the URI was taken as a relative path")
+	}
+
+	// mode=rw does not create a missing file; SQLite reports it, by path.
+	missing := filepath.Join(dir, "missing.db")
+	_, err = Open("file:" + missing + "?mode=rw&_pragma=busy_timeout(1000)")
+	if err == nil {
+		t.Fatal("mode=rw opened a missing database")
+	}
+	if _, serr := os.Stat(missing); serr == nil {
+		t.Error("mode=rw created the database file")
+	}
+	if msg := err.Error(); !strings.Contains(msg, missing+":") || strings.Contains(msg, "_pragma") || strings.Contains(msg, "mode=") {
+		t.Errorf("error %q should name %s without the query", msg, missing)
 	}
 }

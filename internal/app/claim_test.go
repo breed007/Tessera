@@ -203,3 +203,70 @@ func TestTakenPortSaysWhereTheAddressComesFrom(t *testing.T) {
 		t.Errorf("message from the file: %q", msg)
 	}
 }
+
+// A file: URI DSN locks the directory of the file it names, for the daemon
+// and for migrate alike (2.1.3 item 3), and keeps the secret key there. It
+// excludes a daemon configured with the plain path to the same file.
+func TestFileURIDSNLocksItsDataDirectory(t *testing.T) {
+	ctx := context.Background()
+	for _, form := range []string{"absolute", "triple-slash", "relative", "plain relative"} {
+		t.Run(form, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			dsn := map[string]string{
+				"absolute":       "file:" + filepath.Join(dir, "tessera.db") + "?_pragma=busy_timeout(5000)",
+				"triple-slash":   "file://" + filepath.Join(dir, "tessera.db"),
+				"relative":       "file:tessera.db?cache=private",
+				"plain relative": "tessera.db?_pragma=busy_timeout(5000)",
+			}[form]
+			cfg := daemonConfig(dir, "127.0.0.1:0")
+			cfg.Storage.DSN = dsn
+			a, err := NewDaemon(ctx, cfg, quiet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{lockFileName, "secret.key", "tessera.db"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+					t.Errorf("%s not in the data directory: %v", name, err)
+				}
+			}
+			if m, _ := filepath.Glob(filepath.Join(dir, "file:*")); len(m) > 0 {
+				t.Errorf("the URI was taken as a path: %v", m)
+			}
+			plain := daemonConfig(dir, "127.0.0.1:0")
+			if second, err := NewDaemon(ctx, plain, quiet); !errors.Is(err, ErrInUse) {
+				if err == nil {
+					second.Close()
+				}
+				t.Errorf("plain-path daemon beside a %s DSN → %v, want ErrInUse", form, err)
+			}
+			if err := Migrate(ctx, cfg, quiet); !errors.Is(err, ErrInUse) {
+				t.Errorf("migrate with a %s DSN under a daemon → %v, want ErrInUse", form, err)
+			}
+			a.Close()
+			if err := Migrate(ctx, cfg, quiet); err != nil {
+				t.Errorf("migrate with a %s DSN → %v", form, err)
+			}
+		})
+	}
+}
+
+// An in-memory database has no data directory: migrate takes no lock and
+// leaves nothing in the working directory.
+func TestInMemoryDSNTakesNoLock(t *testing.T) {
+	for _, dsn := range []string{":memory:", "file::memory:?cache=shared", "file:x.db?mode=memory"} {
+		if dir, ok := dataDirOf(dsn); ok {
+			t.Errorf("dataDirOf(%q) = %q, want none", dsn, dir)
+		}
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cfg := daemonConfig(dir, "127.0.0.1:0")
+	cfg.Storage.DSN = ":memory:"
+	if err := Migrate(context.Background(), cfg, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) > 0 {
+		t.Errorf("migrate of an in-memory database left %v", entries)
+	}
+}

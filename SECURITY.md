@@ -50,7 +50,7 @@ considers highest-risk:
 | The API and auth | Session cookies, bearer tokens, and the three-role RBAC model. |
 | Stored secrets | Controller credentials and API keys are encrypted at rest; the master key lives in the environment or a `0600` file. |
 | Two-step sign-in | The second step after the password (see below). A way to reach any route, or to get a session, with only the password for an account that has two-step sign-in, or for an administrator, is a bug worth reporting. |
-| The data directory | `/var/lib/tessera` holds the database (password hashes, sessions, the inventory) and the master key. It is `0750` and owned by the service user; the database is created `0600`. A file in it that another local user can read is a bug worth reporting. |
+| The data directory | `/var/lib/tessera` holds the database (password hashes, sessions, the inventory) and the master key. It is `0750` and owned by the service user; the database is created `0600`, whether `storage.dsn` is a plain path or a SQLite `file:` URI. A file in it that another local user can read is a bug worth reporting. |
 
 ## Two-step sign-in
 

@@ -726,10 +726,10 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 }
 
 // dbPath is the database file the backup, restore and size code works on:
-// the DSN without the query a plain path may carry, or the DSN unchanged
-// when it is not a plain path.
+// the file a plain path or a file: URI names, without its query, or the DSN
+// unchanged for an in-memory database.
 func dbPath(dsn string) string {
-	if path, ok := sqlite.FilePath(dsn); ok {
+	if path, ok := sqlite.DatabaseFile(dsn); ok {
 		return path
 	}
 	return dsn

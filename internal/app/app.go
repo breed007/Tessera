@@ -15,8 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"path/filepath"
-
 	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/alert"
 	"github.com/breed007/Tessera/internal/api"
@@ -46,7 +44,7 @@ import (
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
 // ldflag-injected values, then surfaced to the UI footer via the API.
 var (
-	Version = "2.1.2"
+	Version = "2.1.3"
 	Build   = "dev"
 )
 
@@ -116,7 +114,11 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	}
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "dsn", fileCfg.Storage.DSN)
 
-	dataDir := filepath.Dir(fileCfg.Storage.DSN)
+	// An in-memory database keeps its secret key in the working directory.
+	dataDir, ok := dataDirOf(fileCfg.Storage.DSN)
+	if !ok {
+		dataDir = "."
+	}
 
 	// Secrets cipher: use the env key, or load/create a persisted one (§M11).
 	masterKey := fileCfg.Secrets.SecretKey
@@ -606,11 +608,14 @@ func buildEnricher(cfg config.Config) (fingerbank.Enricher, error) {
 // discarded, so a bad upload can never replace a working database. The replaced
 // DB is kept as <dsn>.prev for one generation, and is put back if the swap fails.
 func applyPendingRestore(dsn string, log *slog.Logger) {
-	// The swap works on files, so a query on a plain-path DSN is not part
-	// of any name here (the restore endpoint stages under the same path).
-	if path, ok := sqlite.FilePath(dsn); ok {
-		dsn = path
+	// The swap works on files, so neither the query a DSN may carry nor
+	// the file: of a URI is part of any name here (the restore endpoint
+	// stages under the same path). An in-memory database has nothing staged.
+	path, ok := sqlite.DatabaseFile(dsn)
+	if !ok {
+		return
 	}
+	dsn = path
 	restore := dsn + ".restore"
 	if _, err := os.Stat(restore); err != nil {
 		return // nothing staged
@@ -726,11 +731,13 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// Never migrate under a running daemon: it would go on with a schema it
 	// does not know.
-	lock, err := lockDataDir(filepath.Dir(cfg.Storage.DSN))
+	lock, err := lockStore(cfg)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	if lock != nil {
+		defer lock.Close()
+	}
 	st, err := openStore(cfg)
 	if err != nil {
 		return err

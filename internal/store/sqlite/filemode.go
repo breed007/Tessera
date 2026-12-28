@@ -3,6 +3,7 @@ package sqlite
 import (
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -41,6 +42,63 @@ func FilePath(dsn string) (string, bool) {
 	return dsn, true
 }
 
+// DatabaseFile returns the database file a DSN names, and false for an
+// in-memory database. It is the one place a DSN becomes a path: the data
+// directory lock, the secret key, backups, restores and error messages all
+// use it. It accepts
+//
+//   - a plain path, absolute or relative to the working directory, with or
+//     without a query ("tessera.db?_pragma=busy_timeout(5000)");
+//   - a file: URI, absolute ("file:/var/lib/tessera/tessera.db",
+//     "file:///var/lib/tessera/tessera.db", "file://localhost/...") or
+//     relative ("file:data/tessera.db"), with or without a query, its path
+//     percent-decoded as SQLite decodes it.
+//
+// An in-memory database (":memory:", "file::memory:", "file:x?mode=memory",
+// "file:/x?vfs=memdb") names no file, and neither does a file: URI with a host other than
+// localhost, which SQLite refuses.
+func DatabaseFile(dsn string) (string, bool) {
+	if p, ok := FilePath(dsn); ok {
+		return p, true
+	}
+	rest, ok := strings.CutPrefix(dsn, "file:")
+	if !ok {
+		return "", false
+	}
+	rest, query, _ := strings.Cut(rest, "?")
+	rest, _, _ = strings.Cut(rest, "#")
+	if q, _ := url.ParseQuery(query); q.Get("mode") == "memory" || q.Get("vfs") == "memdb" {
+		return "", false
+	}
+	if a, ok := strings.CutPrefix(rest, "//"); ok {
+		host, path, _ := strings.Cut(a, "/")
+		if host != "" && host != "localhost" {
+			return "", false
+		}
+		rest = "/" + path
+	}
+	if p, err := url.PathUnescape(rest); err == nil {
+		rest = p
+	}
+	if rest == "" || rest == "/" || strings.HasPrefix(rest, ":memory:") {
+		return "", false
+	}
+	return rest, true
+}
+
+// uriMode is the mode= a file: URI asks for ("ro", "rw", "rwc"), or "" for
+// a plain path or a URI that does not say, which SQLite opens as rwc.
+func uriMode(dsn string) string {
+	rest, ok := strings.CutPrefix(dsn, "file:")
+	if !ok {
+		return ""
+	}
+	_, query, _ := strings.Cut(rest, "?")
+	query, _, _ = strings.Cut(query, "#")
+	q, _ := url.ParseQuery(query)
+	return q.Get("mode")
+}
+
 // ownedSiblings are the files beside the database that Tessera writes: its
 // SQLite sidecars, the database a restore set aside (and that one's
 // sidecars), and a staged restore. They hold the same data, so they get the
@@ -48,16 +106,22 @@ func FilePath(dsn string) (string, bool) {
 var ownedSiblings = []string{"-wal", "-shm", "-journal", ".prev", ".prev-wal", ".prev-shm", ".restore"}
 
 // restrictDBFiles creates the database at path owner-only if it does not
-// exist yet, and removes access for other users from it and the sibling
-// files it owns if they exist. Bits the operator already removed stay
-// removed: it never grants anything.
-func restrictDBFiles(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, newFileMode)
+// exist yet (when create is set), and removes access for other users from
+// it and the sibling files it owns if they exist. Bits the operator already
+// removed stay removed: it never grants anything.
+func restrictDBFiles(path string, create bool) error {
+	err := fs.ErrExist
+	if create {
+		var f *os.File
+		if f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, newFileMode); err == nil {
+			err = f.Close() // SQLite takes an empty file as a new database
+			if err != nil {
+				return err
+			}
+		}
+	}
 	switch {
 	case err == nil:
-		if err := f.Close(); err != nil { // SQLite takes an empty file as a new database
-			return err
-		}
 	case errors.Is(err, fs.ErrExist):
 		if err := stripOther(path); err != nil {
 			return err

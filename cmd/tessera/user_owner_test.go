@@ -212,10 +212,16 @@ func TestResetTwoStepCannotOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
-	cfg := writeConfig(t, filepath.Dir(dbPath), dbPath)
-	err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
-	if err == nil || !strings.Contains(err.Error(), "cannot open the database at "+dbPath) || strings.Contains(err.Error(), "migrate") {
-		t.Errorf("err = %v, want the cannot-open advice and no mention of migrate", err)
+	// The message names the file alone, not a file: URI's query (2.1.3).
+	for _, dsn := range []string{dbPath, "file:" + dbPath + "?_pragma=busy_timeout(5000)&mode=rwc"} {
+		cfg := writeConfig(t, filepath.Dir(dbPath), dsn)
+		err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+		if err == nil || !strings.Contains(err.Error(), "cannot open the database at "+dbPath) || strings.Contains(err.Error(), "migrate") {
+			t.Errorf("%s: err = %v, want the cannot-open advice and no mention of migrate", dsn, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "_pragma") || strings.Contains(err.Error(), "mode=") || strings.Contains(err.Error(), "file:")) {
+			t.Errorf("%s: err = %v, want the database path without the DSN query", dsn, err)
+		}
 	}
 }
 
@@ -290,25 +296,5 @@ func TestAbsoluteDSN(t *testing.T) {
 	}
 	if _, _, err := absoluteDSN(":memory:"); err == nil {
 		t.Error("an in-memory DSN was accepted")
-	}
-}
-
-func TestDBFileOf(t *testing.T) {
-	for dsn, want := range map[string]string{
-		"/var/lib/tessera/tessera.db":                              "/var/lib/tessera/tessera.db",
-		"tessera.db?_pragma=busy_timeout(5000)":                    "tessera.db",
-		"file:/var/lib/tessera/tessera.db?_pragma=foreign_keys(1)": "/var/lib/tessera/tessera.db",
-		"file:///var/lib/tessera/tessera.db":                       "/var/lib/tessera/tessera.db",
-		"file://localhost/var/lib/my%20data/tessera.db":            "/var/lib/my data/tessera.db",
-		"file:tessera.db":                                          "tessera.db",
-		"file::memory:":                                            "",
-		"file:x.db?mode=memory":                                    "",
-		"file://otherhost/x.db":                                    "",
-		":memory:":                                                 "",
-	} {
-		got, ok := dbFileOf(dsn)
-		if got != want || ok != (want != "") {
-			t.Errorf("dbFileOf(%q) = %q, %v; want %q", dsn, got, ok, want)
-		}
 	}
 }

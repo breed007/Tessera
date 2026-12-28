@@ -83,6 +83,12 @@ func cmdResetTwoStep(args []string) error {
 	if errors.Is(err, account.ErrUserNotFound) {
 		return fmt.Errorf("user reset-2fa: there is no account called %q", *name)
 	}
+	if sqlite.ReadOnly(err) {
+		return fmt.Errorf("user reset-2fa: the database at %s can be read but not written: check that the account running the command (the service user, tessera on a packaged install) can write the file, the files beside it and its directory (%w)", dbPath, err)
+	}
+	if sqlite.CannotOpen(err) {
+		return fmt.Errorf("user reset-2fa: cannot open the database at %s: check storage.dsn, that the account running the command (the service user, tessera on a packaged install) can read and write it, and that the data directory exists (%w)", dbPath, err)
+	}
 	if err != nil {
 		return fmt.Errorf("user reset-2fa: %w (was the database upgraded to 2.1? run `tessera migrate` first)", err)
 	}
@@ -99,6 +105,7 @@ type uidGid struct{ uid, gid int }
 // fileFacts is what Lstat says about a path, without following a link.
 type fileFacts struct {
 	uid, gid int // -1 when the platform does not say
+	nlink    int // hard links; 0 when the platform does not say
 	mode     fs.FileMode
 }
 
@@ -109,7 +116,7 @@ func lstatFacts(path string) (fileFacts, error) {
 	}
 	f := fileFacts{uid: -1, gid: -1, mode: fi.Mode()}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		f.uid, f.gid = int(st.Uid), int(st.Gid)
+		f.uid, f.gid, f.nlink = int(st.Uid), int(st.Gid), int(st.Nlink)
 	}
 	return f, nil
 }
@@ -132,7 +139,9 @@ const asOwner = "run the command as the database's owner instead (for example su
 // opened: as its owner (switch true), as root (a root-owned database in a
 // directory only root can write), or not at all. Both facts come from Lstat,
 // so neither the directory nor the database may be a symbolic link: root
-// would otherwise act on whatever the link names.
+// would otherwise act on whatever the link names. Nor may the database have
+// a second hard link: whoever can write the data directory could link in a
+// file owned by another account, and root would become that account.
 func rootPlan(dbPath string, dir, db fileFacts) (owner uidGid, switchTo bool, err error) {
 	switch {
 	case dir.mode&fs.ModeSymlink != 0 || !dir.mode.IsDir():
@@ -141,6 +150,8 @@ func rootPlan(dbPath string, dir, db fileFacts) (owner uidGid, switchTo bool, er
 		return owner, false, fmt.Errorf("%s is a symbolic link; as root that is not followed; point storage.dsn at the file itself, or %s", dbPath, asOwner)
 	case !db.mode.IsRegular():
 		return owner, false, fmt.Errorf("%s is not a regular file", dbPath)
+	case db.nlink > 1:
+		return owner, false, fmt.Errorf("%s has %d hard links; as root the owner of a linked file is not trusted; remove the other links, or %s", dbPath, db.nlink, asOwner)
 	case db.uid < 0 || dir.uid < 0:
 		return owner, false, fmt.Errorf("cannot tell who owns %s; %s", dbPath, asOwner)
 	case db.uid > 0:

@@ -141,6 +141,84 @@ func TestResetTwoStepAsRootRefusesLinks(t *testing.T) {
 	}
 }
 
+// A database file with a second hard link is refused as root, before any
+// switch: whoever can write the data directory could link in a file owned
+// by another account, and root would become that account (2.1.1 QA
+// backlog). Run as the owner, the same database opens as before.
+func TestResetTwoStepAsRootRefusesHardLinks(t *testing.T) {
+	dbPath := seedDB(t)
+	if err := os.Link(dbPath, filepath.Join(t.TempDir(), "other")); err != nil {
+		t.Skipf("cannot make a hard link here: %v", err)
+	}
+	cfg := writeConfig(t, filepath.Dir(dbPath), dbPath)
+	switched := false
+	fakeRoot(t, func(int, int) error { switched = true; return nil })
+	err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+	if err == nil || !strings.Contains(err.Error(), "2 hard links") || !strings.Contains(err.Error(), "sudo -u tessera") {
+		t.Errorf("as root: err = %v, want a refusal naming the links and the way around it", err)
+	}
+	if switched {
+		t.Error("switched user for a database with a second hard link")
+	}
+	if _, err := os.Lstat(dbPath + "-shm"); err == nil {
+		t.Error("the database was opened")
+	}
+	geteuid = func() int { return 1000 }
+	if err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"}); err != nil {
+		t.Errorf("as the owner: %v", err)
+	}
+}
+
+// A database the account can read but not write is reported as that, not
+// as one that needs migrating (2.1.2 QA). Read-only file and read-only
+// directory both count.
+func TestResetTwoStepReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a file whatever its mode")
+	}
+	for _, tc := range []struct {
+		name          string
+		dir           bool
+		mode, restore os.FileMode
+	}{
+		{"read-only file (SQLITE_READONLY)", false, 0o400, 0o600},
+		{"read-only directory (SQLITE_READONLY_DIRECTORY)", true, 0o500, 0o700},
+	} {
+		dbPath := seedDB(t)
+		target := dbPath
+		if tc.dir {
+			target = filepath.Dir(dbPath)
+		}
+		if err := os.Chmod(target, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		cfg := writeConfig(t, t.TempDir(), dbPath)
+		err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+		_ = os.Chmod(target, tc.restore)
+		if err == nil || !strings.Contains(err.Error(), "can be read but not written") || !strings.Contains(err.Error(), dbPath) || strings.Contains(err.Error(), "migrate") {
+			t.Errorf("%s: err = %v, want the read-only advice naming the path, no mention of migrate", tc.name, err)
+		}
+	}
+}
+
+// A database SQLite cannot open is reported as that, with what to check,
+// rather than as a database that needs migrating (2.1.1 QA backlog).
+func TestResetTwoStepCannotOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can open a file whatever its mode")
+	}
+	dbPath := seedDB(t)
+	if err := os.Chmod(dbPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
+	cfg := writeConfig(t, filepath.Dir(dbPath), dbPath)
+	err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+	if err == nil || !strings.Contains(err.Error(), "cannot open the database at "+dbPath) || strings.Contains(err.Error(), "migrate") {
+		t.Errorf("err = %v, want the cannot-open advice and no mention of migrate", err)
+	}
+}
+
 // rootPlan opens a root-owned database as root only in a directory no
 // other account can write; anything it cannot tell refuses.
 func TestRootPlan(t *testing.T) {
@@ -164,6 +242,9 @@ func TestRootPlan(t *testing.T) {
 		{"directory is a link", fileFacts{uid: 998, mode: fs.ModeSymlink | 0o777}, file(998), false, true},
 		{"not a regular file", dir(998, 998, 0o750), fileFacts{uid: 998, mode: fs.ModeNamedPipe | 0o640}, false, true},
 		{"owner unknown", dir(-1, -1, 0o750), file(-1), false, true},
+		{"one link", dir(998, 998, 0o750), fileFacts{uid: 998, gid: 998, nlink: 1, mode: 0o640}, true, false},
+		{"a second hard link", dir(998, 998, 0o750), fileFacts{uid: 999, gid: 999, nlink: 2, mode: 0o640}, false, true},
+		{"root-owned with a second hard link", dir(0, 0, 0o755), fileFacts{uid: 0, nlink: 2, mode: 0o640}, false, true},
 	} {
 		owner, switchTo, err := rootPlan("/var/lib/tessera/tessera.db", tc.dir, tc.db)
 		if (err != nil) != tc.refused || switchTo != tc.switchTo {

@@ -59,10 +59,20 @@ func Open(dsn string) (*Store, error) {
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
 			_ = db.Close()
-			return nil, fmt.Errorf("sqlite: %s: %w", p, err)
+			// The first statement is where SQLite opens the file, so name
+			// it: "unable to open database file" alone does not say which.
+			return nil, fmt.Errorf("sqlite: %s: %s: %w", dsnPath(dsn), p, err)
 		}
 	}
 	return &Store{db: db}, nil
+}
+
+// dsnPath is the database file a DSN names, or the DSN itself.
+func dsnPath(dsn string) string {
+	if p, ok := FilePath(dsn); ok {
+		return p
+	}
+	return dsn
 }
 
 // Migrate applies the embedded schema migrations (§3).

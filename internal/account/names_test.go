@@ -3,6 +3,7 @@ package account_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -20,6 +21,14 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 		"ad\u034fa", "ada\ufe0f", // combining grapheme joiner, variation selector
 		"ad\u200da", "\U0001f469\u200da", "a\u200d\U0001f4bb", "a\ufe0f\u20e3", // ZWJ not between emoji, selector off a keycap
 		"ad\u00a0a", "ad\u2003a", "ad\u3000a", "ad\u2800a", // no-break, em, ideographic, braille blank
+		"a\U0001f3fd\u200d\U0001f680", "\U0001f3fd\u200d\U0001f680", "\U0001f9d1\U0001f3fd\u200da", // ZWJ after a modifier with no emoji before it, or nothing after
+		"ad\U000e0067a", "ada\U000e007f", "\U000e0067\U000e0062\U000e007f", // stray tags, tags with no flag
+		"\U0001f3f4\U000e007f", "\U0001f3f3\U000e0067\U000e007f", "\U0001f3f4\U000e0067\U000e0062", // no tags, another flag, no cancel tag
+		"\U0001f3f4\U000e0067\U000e007f\U000e007f", "\U0001f3f4\U000e0067\U000e007f\U000e0067\U000e007f", // a second cancel, a second run of tags
+		"\U0001f3f4\U000e0067\U000e0001\U000e007f", // language tag U+E0001 is not a subdivision tag
+		// tag text other than a subdivision code: capitals, spaces, too short, too long
+		"vera \U0001f3f4\U000e0049\U000e0047\U000e004e\U000e004f\U000e0052\U000e0045\U000e0020\U000e004d\U000e0045\U000e007f", "\U0001f3f4\U000e0047\U000e0042\U000e0045\U000e004e\U000e0047\U000e007f",
+		"\U0001f3f4\U000e0067\U000e007f", "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e0078\U000e0079\U000e007a\U000e007f", "\U0001f3f4\U000e0067\U000e0062\U000e002d\U000e0065\U000e006e\U000e0067\U000e007f",
 	} {
 		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameChars) {
 			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameChars", n, err)
@@ -36,10 +45,36 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 	for _, n := range []string{"ada lovelace", "jos\u00e9", "\u0430\u0434\u0430", "\u7530\u4e2d\u305f\u308d\u3046", "kim \ud55c\uad6d", "ops-2", "\uff41\uff44\uff41",
 		"\u2764\ufe0f ada", "ada \u2600\ufe0e", "vi\u1ec7t", "a\u0301\u0300\u0302",
 		"\U0001f469\u200d\U0001f4bb ada", "\U0001f3f3\ufe0f\u200d\U0001f308", "team 1\ufe0f\u20e3", "#\ufe0f\u20e3 ops",
-		"\u05e9\u05bc\u05c1\u05b8\u0591\u05dd"} { // emoji with VS16/VS15, Vietnamese, three marks, ZWJ and keycap emoji, Hebrew shin with four marks
+		// emoji with VS16/VS15, Vietnamese, three marks, ZWJ and keycap emoji, Hebrew shin with four marks
+		"\u05e9\u05bc\u05c1\u05b8\u0591\u05dd",
+		// a skin tone, then ZWJ
+		"\U0001f9d1\U0001f3fd\u200d\U0001f680", "ada \U0001f469\U0001f3fd\u200d\U0001f4bb", "\U0001f469\U0001f3ff\u200d\U0001f91d\u200d\U0001f469\U0001f3fb",
+		// the flags of England and Scotland
+		"\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f fan", "ops \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+	} {
 		if _, err := account.CleanUsername(n); err != nil {
 			t.Errorf("CleanUsername(%q) = %v, want it kept", n, err)
 		}
+	}
+}
+
+// A new name is at most 64 code points after NFC, whatever it is made of;
+// a run of tag characters is no way around that.
+func TestCleanUsernameLength(t *testing.T) {
+	if _, err := account.CleanUsername(strings.Repeat("a", 64)); err != nil {
+		t.Errorf("64 letters: %v", err)
+	}
+	if _, err := account.CleanUsername("e" + strings.Repeat("\u0301", 1) + strings.Repeat("a", 63)); err != nil {
+		t.Errorf("64 code points after NFC: %v", err)
+	}
+	for _, n := range []string{strings.Repeat("a", 65), strings.Repeat("\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", 10)} {
+		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameLength) {
+			t.Errorf("CleanUsername(%d code points) = %v, want ErrUsernameLength", len([]rune(n)), err)
+		}
+	}
+	long := "\U0001f3f4" + strings.Repeat("\U000e0067", 100000) + "\U000e007f"
+	if _, err := account.CleanUsername(long); err == nil {
+		t.Error("a 100,000-tag flag was accepted")
 	}
 }
 

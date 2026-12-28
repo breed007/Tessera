@@ -48,7 +48,7 @@ func TestInMemoryDatabaseInSettings(t *testing.T) {
 	}
 	cipher, _ := secret.New(secret.GenerateKey())
 	for dsn, want := range map[string]string{
-		"file::memory:?cache=shared&k=synthetic-secret":     `"database":"in memory"`,
+		"file::memory:?cache=shared&k=synthetic-secret":      `"database":"in memory"`,
 		filepath.Join(dir, "mem.db") + "?k=synthetic-secret": `"database":"` + filepath.Join(dir, "mem.db") + `"`,
 	} {
 		srv := New(Options{

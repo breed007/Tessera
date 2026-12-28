@@ -95,6 +95,11 @@ func (s *Server) handleUploadIcon(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "the SVG contains scripts or event handlers — icons must be static shapes only")
 		return
 	}
+	if err := s.checkDataDir(); err != nil {
+		s.log.Error("icon upload refused", "err", err)
+		writeErr(w, http.StatusInternalServerError, "the data directory cannot be written")
+		return
+	}
 	if err := os.MkdirAll(s.iconDir(), 0o750); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -114,6 +119,11 @@ func (s *Server) handleDeleteIcon(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !iconIDRe.MatchString(id) {
 		writeErr(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	if err := s.checkDataDir(); err != nil {
+		s.log.Error("icon delete refused", "err", err)
+		writeErr(w, http.StatusInternalServerError, "the data directory cannot be written")
 		return
 	}
 	if err := os.Remove(filepath.Join(s.iconDir(), id+".svg")); err != nil {

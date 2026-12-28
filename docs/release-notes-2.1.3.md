@@ -87,6 +87,34 @@ configuration, and installs over 2.1.2 in place.
   off, an in-memory run used to delete any `unifi-device-list.json` in the
   working directory.
 
+  The temporary directory (`TMPDIR`, or `/tmp`) must be an absolute path,
+  owned by the service user or root, and either writable only by its owner
+  or sticky like `/tmp`. Otherwise another user could swap the private
+  directory for one of their own, so Tessera refuses to start and says to
+  set `TMPDIR` to a private directory. Before each write and before the
+  removal at shutdown, it also checks that the directory is still the one
+  it made. A crash or `kill -9` leaves the directory behind. It holds no
+  key, only the setup token, which is useless once that instance has
+  stopped, and any certificate, icons and device list it saved. The
+  packaged service uses a private `/tmp` that systemd discards when the
+  service stops. Tessera does not clean up leftovers at startup: in-memory
+  runs take no lock, so it could not tell a leftover from a directory
+  another running instance is using.
+
+### API
+
+- **The daemon stops when its API server fails.** If the API server
+  stopped after startup, the daemon logged `api server stopped with error`
+  and kept running with nothing to connect to until it got a signal, then
+  exited with status 0. It now shuts down and exits with status 1, so
+  systemd restarts it and `systemctl status` shows the failure.
+- **Your certificate and key are checked at startup.** With `api.tls` on,
+  a `tls_cert_file` or `tls_key_file` that is missing, unreadable or not a
+  matching pair failed only once the API tried to serve. Tessera now loads
+  them before it starts anything and stops with a message naming the
+  setting. Setting only one of the two is refused too. It used to fall back
+  to a self-signed certificate without saying so. See Upgrading.
+
 ### User names
 
 - **Subdivision flags must spell a real subdivision code.** 2.1.2 accepted
@@ -121,6 +149,10 @@ An empty `mode=` or `vfs=`, and a bad `%` in the query, already failed in
 also replace the URI with the plain path of the file 2.1.2 opened, such as
 `/var/lib/tessera/tessera.db`. The packaged config uses a plain path and
 needs no change.
+
+If `api.tls` is on and the config sets only one of `api.tls_cert_file`
+and `api.tls_key_file`, set both, or remove the one that is set to keep
+the self-signed certificate 2.1.2 was using.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
 Nothing needs to be migrated.

@@ -32,6 +32,9 @@ func (s *Server) ensureTLS() (certFile, keyFile string, err error) {
 	if fileExists(cert) && fileExists(key) {
 		return cert, key, nil
 	}
+	if err := s.checkDataDir(); err != nil {
+		return "", "", err
+	}
 	if err := os.MkdirAll(tlsDir, 0o750); err != nil {
 		return "", "", err
 	}

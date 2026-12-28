@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -64,7 +65,7 @@ type App struct {
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
 	deviceList *devicelist.Source            // the opted-in UniFi device list download; nil when off
 	held       *claim                        // data directory lock (and the socket until the API takes it)
-	scratch    string                        // an in-memory instance's private directory, removed by Close; "" otherwise
+	scratch    *scratchDir                   // an in-memory instance's private directory, removed by Close; nil otherwise
 	closeOnce  sync.Once                     // Close runs once (a restart in place closes early)
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
 	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
@@ -101,6 +102,9 @@ func NewDaemon(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*A
 }
 
 func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *claim) (*App, error) {
+	if err := checkTLSFiles(fileCfg.API); err != nil {
+		return nil, err
+	}
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
 	if fileCfg.Storage.Driver == "sqlite" {
 		applyPendingRestore(fileCfg.Storage.DSN, log)
@@ -121,19 +125,20 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	// its own that Close removes, so nothing it writes outlives it or lands
 	// in the directory it was started in.
 	dataDir, onDisk := dataDirOf(fileCfg.Storage.DSN)
-	var scratch string
+	var scratch *scratchDir
+	var dirCheck func() error // run before each write into the directory; nil when it is the data directory
 	if !onDisk {
 		if scratch, err = newScratchDir(); err != nil {
 			_ = st.Close()
 			return nil, err
 		}
-		dataDir = scratch
-		log.Info("in-memory database: this run's files are kept in a private directory removed at shutdown", "dir", scratch)
+		dataDir, dirCheck = scratch.path, scratch.check
+		log.Info("in-memory database: this run's files are kept in a private directory removed at shutdown", "dir", scratch.path)
 	}
 	built := false
 	defer func() {
-		if !built && scratch != "" {
-			_ = os.RemoveAll(scratch)
+		if !built && scratch != nil {
+			_ = scratch.remove()
 		}
 	}()
 
@@ -183,7 +188,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	if firstRun {
 		if cfg.API.RequireSetupToken {
 			// Hardened: completing setup needs a one-time token (host access).
-			if setupToken, setupTokenFile, err = newSetupToken(dataDir); err != nil {
+			if setupToken, setupTokenFile, err = newSetupToken(dataDir, dirCheck); err != nil {
 				_ = st.Close()
 				return nil, err
 			}
@@ -209,7 +214,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		_ = st.Close()
 		return nil, err
 	}
-	deviceList := deviceListSource(cfg, dataDir, log)
+	deviceList := deviceListSource(cfg, dataDir, dirCheck, log)
 
 	// Collector health (2.0 E6). The stored samples load before any
 	// collector runs, so a collapse or an outage in progress survives a
@@ -273,6 +278,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 			Token:           cfg.Secrets.APIToken,
 			TLS:             api.TLSOptions{Enabled: cfg.API.TLS, CertFile: cfg.API.TLSCertFile, KeyFile: cfg.API.TLSKeyFile},
 			DataDir:         dataDir,
+			DataDirCheck:    dirCheck,
 			DSN:             cfg.Storage.DSN,
 			AllowInsecure:   cfg.API.AllowInsecure,
 			FirstRun:        firstRun,
@@ -365,8 +371,12 @@ func (a *App) requestRestart() {
 // opted in and a controller is configured, else nil. With the option off,
 // any copy an earlier run downloaded is removed: off means none of
 // Ubiquiti's data on this machine.
-func deviceListSource(cfg config.Config, dataDir string, log *slog.Logger) *devicelist.Source {
+func deviceListSource(cfg config.Config, dataDir string, dirCheck func() error, log *slog.Logger) *devicelist.Source {
 	if !cfg.UniFi.DeviceList {
+		if dirCheck != nil {
+			devicelist.Use(nil) // a new private directory holds no copy to remove
+			return nil
+		}
 		if err := devicelist.Disable(dataDir); err != nil {
 			log.Warn("unifi device list: could not remove the downloaded copy", "err", err)
 		}
@@ -375,7 +385,9 @@ func deviceListSource(cfg config.Config, dataDir string, log *slog.Logger) *devi
 	if !cfg.UniFi.Enabled {
 		return nil
 	}
-	return devicelist.NewSource(dataDir, log)
+	src := devicelist.NewSource(dataDir, log)
+	src.Check = dirCheck
+	return src
 }
 
 // The returned gate is the UniFi poller's first honeypot sync, nil when no
@@ -796,6 +808,12 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	a.log.Info("tessera running", "collectors", len(a.collectors), "reconcile_interval", reconcileInterval)
 
+	// A failed API server stops the daemon: running on without one leaves
+	// nothing to sign in to, and exiting non-zero lets systemd restart it
+	// and show why.
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+
 	var wg sync.WaitGroup
 
 	// The buffered writer drains collector observations into the store; it flushes
@@ -826,8 +844,9 @@ func (a *App) Run(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := a.api.ListenAndServe(ctx); err != nil {
-				a.log.Error("api server stopped with error", "err", err)
+			if err := a.api.ListenAndServe(ctx); err != nil && ctx.Err() == nil {
+				a.log.Error("api server stopped with error; shutting down", "err", err)
+				stop(&apiFailed{err})
 			}
 		}()
 	}
@@ -865,6 +884,12 @@ func (a *App) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			var failed *apiFailed
+			if errors.As(context.Cause(ctx), &failed) {
+				a.log.Info("stopping collectors")
+				wg.Wait()
+				return failed
+			}
 			a.log.Info("shutdown signal received, stopping collectors")
 			wg.Wait()
 			return nil
@@ -878,6 +903,30 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 }
+
+// checkTLSFiles loads the operator's certificate and key at startup, so a
+// missing or unreadable file stops the start with a message that names it,
+// rather than the API failing after everything else has started. Setting
+// one of the two without the other is refused too: it used to fall back to
+// a self-signed certificate without saying so.
+func checkTLSFiles(c config.API) error {
+	if !c.Enabled || !c.TLS || (c.TLSCertFile == "" && c.TLSKeyFile == "") {
+		return nil
+	}
+	if c.TLSCertFile == "" || c.TLSKeyFile == "" {
+		return errors.New("api: tls: set both api.tls_cert_file and api.tls_key_file, or neither for a self-signed certificate")
+	}
+	if _, err := tls.LoadX509KeyPair(c.TLSCertFile, c.TLSKeyFile); err != nil {
+		return fmt.Errorf("api: tls: cannot load api.tls_cert_file and api.tls_key_file: %w", err)
+	}
+	return nil
+}
+
+// apiFailed is the API server stopping on its own while the daemon runs.
+type apiFailed struct{ err error }
+
+func (e *apiFailed) Error() string { return "api server failed: " + e.err.Error() }
+func (e *apiFailed) Unwrap() error { return e.err }
 
 // processAlerts dispatches notifications for the latest reconcile delta. Failures
 // never disrupt the loop.
@@ -1092,9 +1141,9 @@ func (a *App) Close() error {
 		a.log.Info("closing storage")
 		err = a.store.Close()
 		a.held.release()
-		if a.scratch != "" {
-			if rerr := os.RemoveAll(a.scratch); rerr != nil {
-				a.log.Warn("in-memory database: could not remove this run's private directory", "dir", a.scratch, "err", rerr)
+		if a.scratch != nil {
+			if rerr := a.scratch.remove(); rerr != nil {
+				a.log.Warn("in-memory database: did not remove this run's private directory", "dir", a.scratch.path, "err", rerr)
 			}
 		}
 	})

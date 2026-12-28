@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,10 +31,10 @@ func TestInMemoryInstanceKeepsOutOfWorkingDir(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewDaemon: %v", err)
 			}
-			scratch := a.scratch
-			if scratch == "" {
+			if a.scratch == nil {
 				t.Fatal("no private directory for the in-memory instance")
 			}
+			scratch := a.scratch.path
 			if rel, err := filepath.Rel(cwd, scratch); err == nil && filepath.IsLocal(rel) {
 				t.Errorf("private directory %s is inside the working directory", scratch)
 			}
@@ -74,12 +75,107 @@ func TestFileInstanceKeepsDataDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if a.scratch != "" {
-		t.Errorf("file-backed instance got a private directory %s", a.scratch)
+	if a.scratch != nil {
+		t.Errorf("file-backed instance got a private directory %s", a.scratch.path)
 	}
 	for _, name := range []string{"secret.key", "setup-token"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("%s not in the data directory: %v", name, err)
 		}
 	}
+}
+
+// The temporary directory must be absolute, and no other user may be able
+// to replace an entry in it (2.1.3 QA).
+func TestPrivateTempRoot(t *testing.T) {
+	base := t.TempDir()
+	mk := func(name string, mode os.FileMode) string {
+		d := filepath.Join(base, name)
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, mode); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	private := mk("private", 0o700)
+	sticky := mk("sticky", 0o777|os.ModeSticky)
+	open := mk("open", 0o777)
+	group := mk("group", 0o770)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(open, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{private, sticky} {
+		if _, err := privateTempRoot(dir); err != nil {
+			t.Errorf("%s refused: %v", filepath.Base(dir), err)
+		}
+	}
+	for _, dir := range []string{".", "tmp", open, group, link, filepath.Join(base, "missing")} {
+		_, err := privateTempRoot(dir)
+		if err == nil {
+			t.Errorf("%s accepted", dir)
+		} else if !strings.Contains(err.Error(), "TMPDIR") {
+			t.Errorf("%s: error does not say to set TMPDIR: %v", dir, err)
+		}
+	}
+}
+
+// A relative TMPDIR is refused before anything is written, rather than
+// putting the private directory in the working directory.
+func TestInMemoryRelativeTMPDIRRefused(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	t.Setenv("TMPDIR", ".")
+	cfg := daemonConfig(cwd, "127.0.0.1:0")
+	cfg.Storage.DSN = ":memory:"
+	if a, err := NewDaemon(context.Background(), cfg, quiet); err == nil {
+		a.Close()
+		t.Fatal("NewDaemon accepted TMPDIR=.")
+	}
+	if entries, _ := os.ReadDir(cwd); len(entries) > 0 {
+		t.Errorf("refused start left %v in the working directory", entries)
+	}
+}
+
+// A private directory moved away and replaced is noticed: writes are
+// refused, and shutdown does not remove the replacement.
+func TestScratchDirReplaced(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	d, err := newScratchDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.check(); err != nil {
+		t.Fatalf("fresh directory: %v", err)
+	}
+	moved := d.path + "-moved"
+	if err := os.Rename(d.path, moved); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	if err := os.Mkdir(d.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.check(); err == nil {
+		t.Error("check accepted a replaced directory")
+	}
+	if _, _, err := newSetupToken(d.path, d.check); err == nil {
+		t.Error("setup token written into a replaced directory")
+	}
+	if err := d.remove(); err == nil {
+		t.Error("remove deleted a replaced directory")
+	}
+	if _, err := os.Stat(d.path); err != nil {
+		t.Errorf("replacement was removed: %v", err)
+	}
+	_ = os.RemoveAll(d.path)
+	if err := os.Symlink(moved, d.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.check(); err == nil {
+		t.Error("check accepted a symlink to the original directory")
+	}
+	_ = os.Remove(d.path)
 }

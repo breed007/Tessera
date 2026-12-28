@@ -364,8 +364,11 @@ const maxMarks = 4
 
 // emojiJoiner reports whether rs[i] is an invisible character that is part
 // of a well-formed emoji: a variation selector after a symbol ("❤️"), the
-// emoji selector of a keycap ("1️⃣"), or a zero-width joiner between two
-// emoji ("👩‍💻"). Anywhere else such a character draws nothing.
+// emoji selector of a keycap ("1️⃣"), a zero-width joiner between two
+// emoji ("👩‍💻"), including one whose first emoji carries a skin-tone
+// modifier ("🧑🏽‍🚀"), or a tag character of a subdivision flag (the black
+// flag U+1F3F4, tags U+E0020-U+E007E, then the cancel tag U+E007F, as in the
+// flag of England). Anywhere else such a character draws nothing.
 func emojiJoiner(rs []rune, i int) bool {
 	at := func(j int) rune {
 		if j < 0 || j >= len(rs) {
@@ -374,20 +377,55 @@ func emojiJoiner(rs []rune, i int) bool {
 		return rs[j]
 	}
 	keycapBase := func(r rune) bool { return r >= '0' && r <= '9' || r == '#' || r == '*' }
-	// emoji is a symbol, or a symbol with its presentation selector.
+	// emoji is a symbol, a symbol with its presentation selector, or a
+	// symbol with a skin-tone modifier.
 	emoji := func(j int) bool {
-		if at(j) == '\ufe0f' {
+		if at(j) == '\ufe0f' || emojiModifier(at(j)) {
 			j--
 		}
 		return unicode.Is(unicode.So, at(j))
 	}
-	switch r := rs[i]; r {
-	case '\ufe0e', '\ufe0f':
+	switch r := rs[i]; {
+	case r == '\ufe0e', r == '\ufe0f':
 		return unicode.Is(unicode.So, at(i-1)) || r == '\ufe0f' && keycapBase(at(i-1)) && at(i+1) == '\u20e3'
-	case '\u200d':
+	case r == '\u200d':
 		return emoji(i-1) && unicode.Is(unicode.So, at(i+1))
+	case tagSpec(r) || r == tagCancel:
+		return inTagSequence(rs, i)
 	}
 	return false
+}
+
+// emojiModifier reports a skin-tone modifier, U+1F3FB to U+1F3FF.
+func emojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
+
+const (
+	blackFlag = '\U0001f3f4'
+	tagCancel = '\U000e007f'
+)
+
+// tagSpec reports a tag character that may spell a subdivision code.
+func tagSpec(r rune) bool { return r >= 0xe0020 && r <= 0xe007e }
+
+// inTagSequence reports whether rs[i], a tag character, belongs to a
+// well-formed emoji tag sequence: the black flag, one or more tag
+// characters, and the cancel tag that ends it.
+func inTagSequence(rs []rune, i int) bool {
+	start := i
+	if rs[i] == tagCancel {
+		start--
+	}
+	for start >= 0 && tagSpec(rs[start]) {
+		start--
+	}
+	end := i
+	for end < len(rs) && tagSpec(rs[end]) {
+		end++
+	}
+	// start is now the rune before the tags and end the rune after them
+	// (for the cancel tag, end stays on it).
+	tags := end - start - 1
+	return tags > 0 && start >= 0 && rs[start] == blackFlag && end < len(rs) && rs[end] == tagCancel
 }
 
 // ignorable reports a default-ignorable code point that is not a format

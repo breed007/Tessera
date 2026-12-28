@@ -249,7 +249,7 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 		perGroup = min(n, maxPerGroup)
 	}
 
-	hidden, err := s.hiddenSubjects(r)
+	hidden, red, err := s.hiddenForEvents(r)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -274,7 +274,7 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 	devices := newDeviceIndex(snap)
 
 	if g := q.Get("group"); g != "" {
-		s.pageChanges(w, r, f, g, devices)
+		s.pageChanges(w, r, f, g, devices, red)
 		return
 	}
 
@@ -339,7 +339,7 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			continue
 		}
-		it := devices.item(eventFor(r, e))
+		it := devices.item(red.event(eventFor(r, e)))
 		if e.Cause != "" {
 			if b := batches[batchKey(e.Kind, e.Cause, sqliteTime(e.RecordedAt))]; b != nil {
 				b.Members = append(b.Members, it)
@@ -399,7 +399,7 @@ func (s *Server) handleEventsSummary(w http.ResponseWriter, r *http.Request) {
 
 // pageChanges serves the rest of one group (or one batch) the summary
 // capped, newest first.
-func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.EventSummaryFilter, group string, devices deviceIndex) {
+func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.EventSummaryFilter, group string, devices deviceIndex, red eventRedactor) {
 	q := r.URL.Query()
 	kinds := groupKinds(group)
 	if kinds == nil {
@@ -444,7 +444,7 @@ func (s *Server) pageChanges(w http.ResponseWriter, r *http.Request, f entity.Ev
 	}
 	items := make([]changeItem, 0, len(evs))
 	for _, e := range evs {
-		items = append(items, devices.item(eventFor(r, e)))
+		items = append(items, devices.item(red.event(eventFor(r, e))))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"group": group, "offset": offset, "upto": upto, "items": items, "more": more})
 }

@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/breed007/Tessera/internal/entity"
@@ -120,13 +119,8 @@ func (s *Store) CollectorsForSubjects(ctx context.Context, subjects []string, si
 	if len(subjects) == 0 {
 		return nil, nil
 	}
-	args := make([]any, 0, len(subjects)+1)
-	for _, sub := range subjects {
-		args = append(args, sub)
-	}
-	args = append(args, ft(since))
-	q := `SELECT DISTINCT collector_id FROM observations WHERE subject IN (?` +
-		strings.Repeat(",?", len(subjects)-1) + `) AND observed_at >= ? ORDER BY collector_id`
+	args := []any{jsonList(subjects), ft(since)}
+	q := `SELECT DISTINCT collector_id FROM observations WHERE subject IN (SELECT value FROM json_each(?)) AND observed_at >= ? ORDER BY collector_id`
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: collectors for subjects: %w", err)

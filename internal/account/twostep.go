@@ -167,24 +167,31 @@ func (m *Manager) needsSecondStep(ctx context.Context, u User) (Step, bool, erro
 // SignIn checks the password and either opens a session or starts the
 // second step. It never opens a session for an account that needs one.
 func (m *Manager) SignIn(ctx context.Context, username, password string) (SignInResult, error) {
-	u, ok, err := m.userForSignIn(ctx, username)
-	if errors.Is(err, ErrAmbiguousName) {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
-		_ = m.store.Audit(ctx, "", "login.ambiguous_name", username)
-		return SignInResult{}, err
-	}
+	cands, work, err := m.signInCandidates(ctx, username)
 	if err != nil {
 		return SignInResult{}, err
 	}
-	if !ok {
-		// Spend the same bcrypt time as a real account, so a missing user
-		// does not answer faster than a wrong password.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
-		return SignInResult{}, ErrInvalidCredentials
+	// The password is checked against every candidate, and the checks are
+	// padded with a dummy to the same count for every name, so neither the
+	// answer nor its time says that a name matches several accounts until
+	// the password is right for more than one of them.
+	var right []User
+	for _, c := range cands {
+		if comparePassword([]byte(c.PasswordHash), []byte(password)) == nil {
+			right = append(right, c)
+		}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
-		return SignInResult{}, ErrInvalidCredentials
+	for range work - len(cands) {
+		_ = comparePassword(dummyHash, []byte(password))
 	}
+	switch {
+	case len(right) == 0:
+		return SignInResult{}, ErrInvalidCredentials
+	case len(right) > 1:
+		_ = m.store.Audit(ctx, "", "login.ambiguous_name", username)
+		return SignInResult{}, ErrAmbiguousName
+	}
+	u := right[0]
 	step, recoveryOnly, err := m.needsSecondStep(ctx, u)
 	if err != nil {
 		return SignInResult{}, err
@@ -201,6 +208,9 @@ func (m *Manager) SignIn(ctx context.Context, username, password string) (SignIn
 		RecoveryOnly: recoveryOnly, RecoveryLeft: -1,
 	}, nil
 }
+
+// comparePassword is bcrypt's check; a test counts the calls.
+var comparePassword = bcrypt.CompareHashAndPassword
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("not-a-real-password"), bcrypt.DefaultCost)
 

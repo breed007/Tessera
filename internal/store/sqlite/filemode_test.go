@@ -200,3 +200,26 @@ func TestOwnedSiblingsLoseOtherAccess(t *testing.T) {
 		t.Errorf("a file Tessera does not own changed to %o", got)
 	}
 }
+
+// A sibling planted as a symbolic link is not followed when other access is
+// removed (2.1.1): the link's target keeps its mode.
+func TestLinkedSiblingIsNotFollowed(t *testing.T) {
+	withUmask(t, 0)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tessera.db")
+	canary := filepath.Join(t.TempDir(), "canary")
+	if err := os.WriteFile(canary, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(canary, path+".prev"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if got := perm(t, canary); got != 0o644 {
+		t.Errorf("the link's target changed to %o", got)
+	}
+}

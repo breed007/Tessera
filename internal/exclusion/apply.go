@@ -197,6 +197,30 @@ func (r *Registry) HiddenAddressTargets() map[string]bool {
 	return out
 }
 
+// HiddenNameTargets returns the host names hidden FQDN exclusions in effect
+// name, in ParseTarget's form (lower case, no trailing dot). A device the
+// log has seen with one of these names is hidden before the entity layer is
+// rebuilt with it (2.1.1).
+func (r *Registry) HiddenNameTargets() map[string]bool {
+	out := map[string]bool{}
+	if r == nil {
+		return out
+	}
+	now := r.now()
+	for _, ru := range r.view.Load().rules {
+		if ru.ex.Kind == entity.TargetFQDN && ru.ex.Reach.Hidden() && ru.ex.InEffect(now) {
+			out[ru.ex.Target] = true
+		}
+	}
+	return out
+}
+
+// NormalizeName puts a host name as a collector recorded it into the form
+// ParseTarget gives an FQDN target: trimmed, lower case, no trailing dot.
+func NormalizeName(name string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+}
+
 // ControllerAddresses returns the addresses a controller has declared (its
 // honeypots) with the exclusion in effect. Whatever answers ARP for one, the
 // gateway that hosts it, does not own it, so the read API does not hide that

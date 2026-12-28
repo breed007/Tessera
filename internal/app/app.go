@@ -112,7 +112,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		_ = st.Close()
 		return nil, fmt.Errorf("app: migrate: %w", err)
 	}
-	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "dsn", fileCfg.Storage.DSN)
+	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
 
 	// An in-memory database keeps its secret key in the working directory.
 	dataDir, ok := dataDirOf(fileCfg.Storage.DSN)
@@ -746,7 +746,7 @@ func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err := st.Migrate(ctx); err != nil {
 		return fmt.Errorf("app: migrate: %w", err)
 	}
-	log.Info("migrations applied", "driver", cfg.Storage.Driver, "dsn", cfg.Storage.DSN)
+	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))
 	return nil
 }
 

@@ -308,9 +308,16 @@ func TestCheckDSNRefusesAmbiguousURIs(t *testing.T) {
 		"file:x%00.db",
 		"file:x.db?mode=bogus",
 		"file://otherhost/x.db",
+		"file:x.db?mode=rwc&mode=rwc",
+		"file:x.db?mode", "file:x.db?mode=", "file:x.db?_pragma=a(1)&mode=",
+		"file:x.db?vfs", "file:x.db?vfs=",
+		"file:x.db?secret-token=synthetic&mode=",
 	} {
-		if err := CheckDSN(dsn); err == nil || !strings.Contains(err.Error(), "storage.dsn") {
+		err := CheckDSN(dsn)
+		if err == nil || !strings.Contains(err.Error(), "storage.dsn in the config file") {
 			t.Errorf("CheckDSN(%q) = %v, want a storage.dsn error", dsn, err)
+		} else if strings.Contains(err.Error(), "x.db") || strings.Contains(err.Error(), "synthetic") {
+			t.Errorf("CheckDSN(%q) repeats the DSN: %v", dsn, err)
 		}
 		if st, err := Open(dsn); err == nil {
 			st.Close()

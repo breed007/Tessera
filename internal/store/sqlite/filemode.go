@@ -73,8 +73,8 @@ func DatabaseFile(dsn string) (string, bool) {
 // DatabaseFile, so the lock, the file modes and the database could land in
 // different places: a fragment (#), a percent sign that does not start a
 // two-digit hex escape, an escaped NUL, a mode or vfs given twice (SQLite
-// takes the last, a reader of the URI the first), a host other than
-// localhost, or a mode SQLite does not know. A plain path or ":memory:" is
+// takes the last, a reader of the URI the first) or with no value, a host
+// other than localhost, or a mode SQLite does not know. A plain path or ":memory:" is
 // not a URI and passes.
 func CheckDSN(dsn string) error {
 	_, err := parseFileURI(dsn)
@@ -101,17 +101,19 @@ func parseFileURI(dsn string) (parsedURI, error) {
 	if !ok {
 		return parsedURI{}, errNotURI
 	}
+	// The message says what to change and never repeats the DSN, whose
+	// query could carry something private.
 	bad := func(why string) (parsedURI, error) {
-		return parsedURI{}, fmt.Errorf("storage.dsn: the file: URI %s; write it without, or use a plain path", why)
+		return parsedURI{}, fmt.Errorf("storage.dsn in the config file is a file: URI that %s, or use a plain path such as /var/lib/tessera/tessera.db", why)
 	}
 	if strings.Contains(rest, "#") {
-		return bad("has a # fragment, which SQLite ignores the rest of the URI after")
+		return bad("has a # (SQLite ignores everything after it); remove the # and what follows it (write a # that belongs in the path as %23)")
 	}
 	rest, query, _ := strings.Cut(rest, "?")
 	if a, ok := strings.CutPrefix(rest, "//"); ok {
 		host, path, _ := strings.Cut(a, "/")
 		if host != "" && host != "localhost" {
-			return bad("names a host other than localhost, which SQLite refuses")
+			return bad("names a host other than localhost, which SQLite refuses; write file:///path or file://localhost/path")
 		}
 		rest = "/" + path
 	}
@@ -131,15 +133,20 @@ func parseFileURI(dsn string) (parsedURI, error) {
 		if err != nil {
 			return bad(err.Error())
 		}
-		if _, dup := u.params[k]; dup && (k == "mode" || k == "vfs") {
-			return bad("gives " + k + "= more than once")
+		if k == "mode" || k == "vfs" {
+			if _, dup := u.params[k]; dup {
+				return bad("gives " + k + "= more than once (SQLite uses the last); keep one")
+			}
+			if v == "" {
+				return bad("gives " + k + "= with no value; give one or remove it")
+			}
 		}
 		u.params[k] = v
 	}
 	switch u.params["mode"] {
 	case "", "ro", "rw", "rwc", "memory":
 	default:
-		return bad("asks for a mode other than ro, rw, rwc or memory")
+		return bad("asks for a mode SQLite does not know; use mode=ro, rw, rwc or memory")
 	}
 	return u, nil
 }
@@ -159,11 +166,11 @@ func uriUnescape(s string) (string, error) {
 			continue
 		}
 		if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
-			return "", errors.New("has a % that is not followed by two hex digits (write a literal % as %25)")
+			return "", errors.New("has a % not followed by two hex digits; write a literal % as %25")
 		}
 		c := unhex(s[i+1])<<4 | unhex(s[i+2])
 		if c == 0 {
-			return "", errors.New("has an escaped NUL (%00)")
+			return "", errors.New("has an escaped NUL (%00), which SQLite reads as the end of the name; remove it")
 		}
 		b.WriteByte(c)
 		i += 2

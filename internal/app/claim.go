@@ -90,6 +90,15 @@ func dataDirOf(dsn string) (string, bool) {
 	return filepath.Dir(p), true
 }
 
+// logDatabase is how the log names the database: the file, without the
+// query a DSN may carry (it could hold something private), or "in memory".
+func logDatabase(dsn string) string {
+	if p, ok := sqlite.DatabaseFile(dsn); ok {
+		return p
+	}
+	return "in memory"
+}
+
 // lockStore takes the data directory lock for the configured database, or
 // returns nil without one for an in-memory database. A file: URI that
 // SQLite would read differently is refused first, so the lock is never taken

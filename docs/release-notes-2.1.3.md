@@ -43,25 +43,27 @@ configuration, and installs over 2.1.2 in place.
   data directory under a path starting with `file:`, so they could not lock
   it and would not start. (A URI naming a file in the working directory,
   such as `file:tessera.db`, worked.) They now find the directory the same
-  way `tessera user reset-2fa` does. The secret key, backups, restores, the saved listen address and
-  `tessera fixture` use the same rule. A relative path, with or without
-  `file:`, is relative to the directory Tessera is started in, as SQLite
-  reads it.
+  way `tessera user reset-2fa` does. The secret key, backups, restores,
+  the saved listen address and `tessera fixture` use the same rule. A
+  relative path, with or without `file:`, is relative to the directory
+  Tessera is started in, as SQLite reads it.
 - **`file:` URIs that SQLite reads differently are refused.** A URI with a
   `#` fragment, a `%` not followed by two hex digits, an escaped NUL, or
-  `mode=` or `vfs=` given twice could lock one directory while SQLite opened
-  a file somewhere else, or not at all. Tessera now refuses such a
-  `storage.dsn` with a message naming the problem, before it creates or
-  locks anything. Valid escapes such as `%20` resolve as SQLite resolves
-  them.
+  `mode=` or `vfs=` given twice or with no value could lock one directory
+  while SQLite opened a file somewhere else, or not at all. Tessera now
+  refuses such a `storage.dsn` before it creates or locks anything, with a
+  message that says what to change and does not repeat the DSN. Valid
+  escapes such as `%20` resolve as SQLite resolves them. See Upgrading.
 - **A database opened through a `file:` URI is private.** A database named
   by a plain path is created readable only by its owner, and other users'
   access is removed from an existing one. A database named by a `file:` URI
   was left as SQLite made it. It now gets the same treatment, unless the URI
   opens it read-only.
-- **Messages name the database file, not the whole DSN.** When SQLite
-  couldn't open a database named by a `file:` URI, the message repeated the
-  URI's query (`?mode=…&_pragma=…`). It now names only the file.
+- **Messages and logs name the database file, not the whole DSN.** When
+  SQLite couldn't open a database named by a `file:` URI, the message
+  repeated the URI's query (`?mode=…&_pragma=…`). It now names only the
+  file. The startup and `tessera migrate` log lines also name the file
+  instead of logging the DSN with its query.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
   in. Nothing is kept on disk, so they now take no lock.
@@ -79,5 +81,14 @@ configuration, and installs over 2.1.2 in place.
 
 ## Upgrading
 
-Install 2.1.3 over 2.1.2 the same way you installed 2.1.2. Nothing needs to
-be migrated or reconfigured.
+Before installing, check `storage.dsn` in the config file if it is a
+`file:` URI. 2.1.3 refuses to start with one that has a `#`, a `%` not
+followed by two hex digits, `%00`, or `mode=` or `vfs=` given twice or with
+no value, where 2.1.2 opened it. Remove the `#` and what follows it, write a
+literal `%` as `%25`, remove `%00`, and keep one `mode=` or `vfs=` with a
+value (or drop it), or replace the URI with the plain path of the database
+file, such as `/var/lib/tessera/tessera.db`. The packaged config uses a
+plain path and needs no change.
+
+Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
+Nothing needs to be migrated.

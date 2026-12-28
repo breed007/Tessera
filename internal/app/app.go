@@ -64,6 +64,7 @@ type App struct {
 	probeGate  <-chan struct{}               // closed after the controller's first honeypot sync; nil without a controller
 	deviceList *devicelist.Source            // the opted-in UniFi device list download; nil when off
 	held       *claim                        // data directory lock (and the socket until the API takes it)
+	scratch    string                        // an in-memory instance's private directory, removed by Close; "" otherwise
 	closeOnce  sync.Once                     // Close runs once (a restart in place closes early)
 	decoys     decoy.Store                   // where the decoy heuristic writes its suggestions
 	started    time.Time                     // when New ran; bounds the wait for the first honeypot sync
@@ -114,16 +115,36 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	}
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
 
-	// An in-memory database keeps its secret key in the working directory.
-	dataDir, ok := dataDirOf(fileCfg.Storage.DSN)
-	if !ok {
-		dataDir = "."
+	// The data directory holds the secret key, the setup token, the
+	// self-signed certificate, custom icons and the device list. An
+	// in-memory database has none: its instance gets a private directory of
+	// its own that Close removes, so nothing it writes outlives it or lands
+	// in the directory it was started in.
+	dataDir, onDisk := dataDirOf(fileCfg.Storage.DSN)
+	var scratch string
+	if !onDisk {
+		if scratch, err = newScratchDir(); err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		dataDir = scratch
+		log.Info("in-memory database: this run's files are kept in a private directory removed at shutdown", "dir", scratch)
 	}
+	built := false
+	defer func() {
+		if !built && scratch != "" {
+			_ = os.RemoveAll(scratch)
+		}
+	}()
 
 	// Secrets cipher: use the env key, or load/create a persisted one (§M11).
+	// An in-memory instance generates one for this run and never writes it:
+	// the secrets it encrypts vanish with the database at exit.
 	masterKey := fileCfg.Secrets.SecretKey
 	if masterKey == "" {
-		if masterKey, err = loadOrCreateMasterKey(dataDir); err != nil {
+		if !onDisk {
+			masterKey = secret.GenerateKey()
+		} else if masterKey, err = loadOrCreateMasterKey(dataDir); err != nil {
 			_ = st.Close()
 			return nil, err
 		}
@@ -279,10 +300,12 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		}
 	}
 	a.held = held
+	a.scratch = scratch
 
 	a.alerts.SetAbsenceHold(a.holdAbsence)
 	a.alerts.SetCatchUp(a.health.Params().Window)
 
+	built = true
 	return a, nil
 }
 
@@ -1069,6 +1092,11 @@ func (a *App) Close() error {
 		a.log.Info("closing storage")
 		err = a.store.Close()
 		a.held.release()
+		if a.scratch != "" {
+			if rerr := os.RemoveAll(a.scratch); rerr != nil {
+				a.log.Warn("in-memory database: could not remove this run's private directory", "dir", a.scratch, "err", rerr)
+			}
+		}
 	})
 	return err
 }

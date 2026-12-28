@@ -231,7 +231,10 @@ storage:
   # and a SQLite file: URI works too ("file:/var/lib/tessera/tessera.db",
   # "file:///var/lib/tessera/tessera.db"). Either way, the directory holding
   # the file is the data directory: the lock, secret.key and backups live
-  # there. An in-memory database (":memory:") keeps nothing and takes no lock.
+  # there. An in-memory database (":memory:") takes no lock and keeps nothing
+  # once it stops: its master key is never written, and the setup token and
+  # other files go in a private temporary directory, logged at startup and
+  # removed at shutdown.
   # A file: URI with a # fragment, a % not followed by two hex digits, an
   # escaped NUL (%00), or mode= or vfs= given twice or with no value is
   # refused: SQLite would read it differently.

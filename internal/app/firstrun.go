@@ -51,3 +51,16 @@ func newSetupToken(dataDir string) (token, file string, err error) {
 	}
 	return token, file, nil
 }
+
+// newScratchDir makes the private directory an in-memory instance uses in
+// place of a data directory. os.MkdirTemp creates it 0700 under the system
+// temporary directory, so only the user Tessera runs as can read the setup
+// token written there, and starting in a directory that user cannot write
+// does not matter.
+func newScratchDir() (string, error) {
+	dir, err := os.MkdirTemp("", "tessera-memory-")
+	if err != nil {
+		return "", fmt.Errorf("app: in-memory database: create a private directory: %w", err)
+	}
+	return dir, nil
+}

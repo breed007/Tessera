@@ -72,6 +72,20 @@ configuration, and installs over 2.1.2 in place.
   in. Nothing is kept on disk, so they now take no lock. Backup and restore
   report that they are unavailable for an in-memory database rather than
   working on files named after the DSN in that directory.
+- **An in-memory database keeps nothing in the working directory.** It
+  still wrote `secret.key`, and with `api.require_setup_token` the
+  `setup-token` file, into the directory Tessera was started in. Started
+  in `/` or a home directory, that left a secret behind, and where the
+  service user could not write there, the daemon stopped with
+  `mkdir .: permission denied`. Now the master key for an in-memory run is
+  generated at startup and never written (or comes from
+  `TESSERA_SECRET_KEY`), since what it encrypts disappears with the
+  database. The setup token, a self-signed certificate and uploaded icons
+  go in a new directory under the system temporary directory that only the
+  service user can read. The startup log gives its path, and it is removed
+  at shutdown. The UniFi device list is cached there too; with that option
+  off, an in-memory run used to delete any `unifi-device-list.json` in the
+  working directory.
 
 ### User names
 

@@ -39,14 +39,22 @@ type Store struct {
 // write, enforced foreign keys, and a busy timeout so the append path and the
 // reconcile transaction don't trip over each other under load.
 func Open(dsn string) (*Store, error) {
-	if path, ok := FilePath(dsn); ok {
-		if err := restrictDBFiles(path); err != nil {
-			return nil, fmt.Errorf("sqlite: set the mode of %q: %w", path, err)
+	if err := CheckDSN(dsn); err != nil {
+		return nil, err
+	}
+	// A file: URI gets the same owner-only modes as a plain path, unless
+	// it opens read-only (nothing to create or change) or read-write
+	// without create (SQLite must not find a file it would not make).
+	if path, ok := DatabaseFile(dsn); ok {
+		if mode := uriMode(dsn); mode == "" || mode == "rwc" || mode == "rw" {
+			if err := restrictDBFiles(path, mode != "rw"); err != nil {
+				return nil, fmt.Errorf("sqlite: set the mode of %q: %w", path, err)
+			}
 		}
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: open %q: %w", dsn, err)
+		return nil, fmt.Errorf("sqlite: open %q: %w", dsnPath(dsn), err)
 	}
 	// SQLite is single-writer; serialize writes and keep one long-lived conn pool.
 	db.SetMaxOpenConns(1)
@@ -67,9 +75,10 @@ func Open(dsn string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// dsnPath is the database file a DSN names, or the DSN itself.
+// dsnPath is the database file a DSN names, without the query a plain path
+// or a file: URI may carry, or the DSN itself for an in-memory database.
 func dsnPath(dsn string) string {
-	if p, ok := FilePath(dsn); ok {
+	if p, ok := DatabaseFile(dsn); ok {
 		return p
 	}
 	return dsn

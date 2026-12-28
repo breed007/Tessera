@@ -227,4 +227,12 @@ storage:
   driver: sqlite                     # abstracted; postgres swappable later
   # Production path is /var/lib/tessera/tessera.db. This example uses a
   # cwd-relative path so `tessera demo` runs out of the box.
+  # A plain path may carry a query ("tessera.db?_pragma=busy_timeout(5000)"),
+  # and a SQLite file: URI works too ("file:/var/lib/tessera/tessera.db",
+  # "file:///var/lib/tessera/tessera.db"). Either way, the directory holding
+  # the file is the data directory: the lock, secret.key and backups live
+  # there. An in-memory database (":memory:") keeps nothing and takes no lock.
+  # A file: URI with a # fragment, a % not followed by two hex digits, an
+  # escaped NUL (%00), or mode= or vfs= given twice or with no value is
+  # refused: SQLite would read it differently.
   dsn: tessera.db

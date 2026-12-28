@@ -57,7 +57,16 @@ func cmdFixture(args []string) error {
 	if cfg.Storage.Driver != "sqlite" {
 		return fmt.Errorf("fixture: storage driver %q is not supported", cfg.Storage.Driver)
 	}
-	st, err := sqlite.OpenReadOnly(cfg.Storage.DSN)
+	// OpenReadOnly takes a file, so a query or a file: URI is resolved to
+	// the file it names first.
+	if err := sqlite.CheckDSN(cfg.Storage.DSN); err != nil {
+		return fmt.Errorf("fixture: %w", err)
+	}
+	dbFile, ok := sqlite.DatabaseFile(cfg.Storage.DSN)
+	if !ok {
+		return errors.New("fixture: storage.dsn names an in-memory database; point it at the database file")
+	}
+	st, err := sqlite.OpenReadOnly(dbFile)
 	if err != nil {
 		return fmt.Errorf("fixture: %w", err)
 	}
@@ -65,11 +74,11 @@ func cmdFixture(args []string) error {
 	if err := st.CheckSchemaIsCurrent(ctx); err != nil {
 		switch {
 		case errors.Is(err, sqlite.ErrNewerSchema):
-			return fmt.Errorf("fixture: %s was %w; capture with that version of tessera", cfg.Storage.DSN, err)
+			return fmt.Errorf("fixture: %s was %w; capture with that version of tessera", dbFile, err)
 		case errors.Is(err, sqlite.ErrOlderSchema):
-			return fmt.Errorf("fixture: %s is %w; start the upgraded daemon once (or run tessera migrate with it stopped), then capture", cfg.Storage.DSN, err)
+			return fmt.Errorf("fixture: %s is %w; start the upgraded daemon once (or run tessera migrate with it stopped), then capture", dbFile, err)
 		}
-		return fmt.Errorf("fixture: %s: %w", cfg.Storage.DSN, err)
+		return fmt.Errorf("fixture: %s: %w", dbFile, err)
 	}
 	a := readOnlyInstall{st}
 

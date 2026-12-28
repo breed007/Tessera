@@ -1,0 +1,112 @@
+# Tessera 2.1.3
+
+A maintenance release for 2.1.2. It changes no database schema and no
+configuration, and installs over 2.1.2 in place.
+
+## Fixes
+
+### Setup
+
+- **`tessera setup` checks the admin name.** Setup wrote any admin name it
+  was given, and a name the daemon refuses, such as one longer than 64
+  characters, stopped the first start instead. Setup now applies the rules
+  every new user name gets and gives the same message. At a terminal, it
+  asks for the name again.
+- **Setup checks its other answers too.** The probe subnets must be network
+  prefixes such as `192.0.2.0/24`, separated by commas if there are
+  several; anything else, including a trailing comment, used to be written
+  into the config as typed. The API port must be from 1 to 65535, `-bind`
+  must be `local` or `lan`, and the interface names and the UniFi URL
+  cannot contain control characters. At a terminal, setup asks again. From
+  flags or piped input, it stops with an error and writes nothing. Errors
+  name the question, never the answer.
+- **Admin names that YAML reads differently are written quoted.** Setup
+  wrote the admin name into the config file as it was typed. A name starting with
+  `#` was read back as a comment, so the install started with no admin, and
+  a name such as `ops: east` made the config fail to load. The admin name,
+  the interface names and the UniFi URL are now quoted wherever YAML needs
+  it.
+- **A piped password is read.** When the answers to an interactive setup
+  came from a pipe rather than a terminal, the admin password line was lost
+  and setup stopped, saying a password is required. It is now read in order
+  with the other answers. A refused answer in piped input stops setup rather
+  than reading the next line as a second try, which would shift every later
+  answer by one.
+
+### Database location
+
+- **A `file:` URI in `storage.dsn` works with `tessera run` and
+  `tessera migrate`.** SQLite accepts `file:/var/lib/tessera/tessera.db`
+  and `file:///var/lib/tessera/tessera.db` as well as a plain path. With an
+  absolute URI, or a relative one naming a subdirectory such as
+  `file:data/tessera.db`, the daemon and `tessera migrate` looked for the
+  data directory under a path starting with `file:`, so they could not lock
+  it and would not start. (A URI naming a file in the working directory,
+  such as `file:tessera.db`, worked.) They now find the directory the same
+  way `tessera user reset-2fa` does. The secret key, backups, restores,
+  the saved listen address and `tessera fixture` use the same rule. A
+  relative path, with or without `file:`, is relative to the directory
+  Tessera is started in, as SQLite reads it.
+- **`file:` URIs that SQLite reads differently are refused.** A URI with a
+  `#` fragment, a `%` not followed by two hex digits, an escaped NUL, or
+  `mode=` or `vfs=` given twice or with no value could lock one directory
+  while SQLite opened a file somewhere else, or not at all. Tessera now
+  refuses such a `storage.dsn` before it creates or locks anything, with a
+  message that says what to change and does not repeat the DSN. Valid
+  escapes such as `%20` resolve as SQLite resolves them. See Upgrading.
+- **A database opened through a `file:` URI is private.** A database named
+  by a plain path is created readable only by its owner, and other users'
+  access is removed from an existing one. A database named by a `file:` URI
+  was left as SQLite made it. It now gets the same treatment, unless the URI
+  opens it read-only.
+- **Messages and logs name the database file, not the whole DSN.** When
+  SQLite couldn't open a database named by a `file:` URI, the message
+  repeated the URI's query (`?mode=…&_pragma=…`). It now names only the
+  file. The startup and `tessera migrate` log lines also name the file
+  instead of logging the DSN with its query. For an in-memory database,
+  Settings > About shows "in memory", and `tessera user reset-2fa` and
+  `tessera fixture` say they need a database file; none of them repeats the
+  DSN.
+- **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
+  the daemon and `tessera migrate` locked the directory they were started
+  in. Nothing is kept on disk, so they now take no lock. Backup and restore
+  report that they are unavailable for an in-memory database rather than
+  working on files named after the DSN in that directory.
+
+### User names
+
+- **Subdivision flags must spell a real subdivision code.** 2.1.2 accepted
+  a flag whose tag characters spelled any two to seven lowercase letters and
+  digits. A subdivision code is a two-letter region followed by one to four
+  letters or digits, such as `gbeng` for England or `usca` for California,
+  so a new name's flag must now have that shape: three to six tag
+  characters, the first two of them letters. Names saved by 2.1.2 are kept
+  and still sign in, and a new name that differs from one of them only in
+  its flag still counts as the same name.
+
+## Upgrading
+
+Before installing, check `storage.dsn` in the config file if it is a
+`file:` URI. 2.1.3 refuses to start with the forms below, and 2.1.2 opened
+most of them. Change each one so it names the file 2.1.2 actually opened;
+otherwise 2.1.3 starts on a new, empty database while your data stays in
+the old file.
+
+- A `#`: remove it and everything after it. SQLite ignored them, so
+  `file:t.db#x` opened `t.db`.
+- A `%` in the path not followed by two hex digits: write that `%` as
+  `%25`. SQLite read it as a literal `%`, so `file:x%zz.db` opened
+  `x%zz.db`.
+- `%00` in the path: end the path where the `%00` was. SQLite used the name
+  up to it, so `file:t%00x.db` opened `t`.
+- `mode=` or `vfs=` given twice: keep only the last one, which is the one
+  SQLite used.
+
+An empty `mode=` or `vfs=`, and a bad `%` in the query, already failed in
+2.1.2; 2.1.3 refuses them with a message that says what to change. You can
+also replace the URI with the plain path of the file 2.1.2 opened, such as
+`/var/lib/tessera/tessera.db`. The packaged config uses a plain path and
+needs no change.
+
+Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
+Nothing needs to be migrated.

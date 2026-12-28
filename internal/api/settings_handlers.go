@@ -46,7 +46,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"data_dir": s.dataDir,
 		// Values in effect that the sweep cannot use, kept until changed.
 		"scan_warnings": nonNil(settings.ScanWarnings(editable)),
-		"database":      s.dsn,
+		"database":      s.databaseLabel(),
 	})
 }
 

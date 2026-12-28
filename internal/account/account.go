@@ -377,9 +377,9 @@ const maxMarks = 4
 // emoji selector of a keycap ("1️⃣"), a zero-width joiner between two
 // emoji ("👩‍💻"), including one whose first emoji carries a skin-tone
 // modifier ("🧑🏽‍🚀"), or a tag character of a subdivision flag (the black
-// flag U+1F3F4, two to seven tag letters or digits spelling a subdivision
-// code such as "gbeng", then the cancel tag U+E007F, as in the flag of
-// England). Anywhere else such a character draws nothing.
+// flag U+1F3F4, tag characters spelling a subdivision code such as "gbeng",
+// then the cancel tag U+E007F, as in the flag of England). Anywhere else
+// such a character draws nothing.
 func emojiJoiner(rs []rune, i int) bool {
 	at := func(j int) rune {
 		if j < 0 || j >= len(rs) {
@@ -418,12 +418,23 @@ const (
 // tagSpec reports a tag character that may spell a subdivision code: a
 // tag digit or lowercase tag letter. Other tag characters (capitals,
 // spaces, punctuation) could spell hidden text and are refused.
-func tagSpec(r rune) bool { return r >= 0xe0030 && r <= 0xe0039 || r >= 0xe0061 && r <= 0xe007a }
+func tagSpec(r rune) bool { return tagLetter(r) || r >= 0xe0030 && r <= 0xe0039 }
+
+// tagLetter reports a lowercase tag letter, U+E0061 to U+E007A.
+func tagLetter(r rune) bool { return r >= 0xe0061 && r <= 0xe007a }
+
+// A subdivision code (Unicode CLDR, UTS #35) is a two-letter region and a
+// suffix of one to four letters or digits: "gbeng", "gbsct", "usca". So a
+// flag holds three to six tag characters, the first two of them letters.
+const (
+	minFlagTags = 3
+	maxFlagTags = 6
+)
 
 // inTagSequence reports whether rs[i], a tag character, belongs to a
-// well-formed subdivision flag: the black flag, two to seven tag letters or
-// digits (the form of Unicode subdivision codes), and the cancel tag that
-// ends it.
+// well-formed subdivision flag: the black flag, tag characters spelling a
+// subdivision code (two tag letters, then one to four tag letters or
+// digits), and the cancel tag that ends it.
 func inTagSequence(rs []rune, i int) bool {
 	start := i
 	if rs[i] == tagCancel {
@@ -439,7 +450,8 @@ func inTagSequence(rs []rune, i int) bool {
 	// start is now the rune before the tags and end the rune after them
 	// (for the cancel tag, end stays on it).
 	tags := end - start - 1
-	return tags >= 2 && tags <= 7 && start >= 0 && rs[start] == blackFlag && end < len(rs) && rs[end] == tagCancel
+	return tags >= minFlagTags && tags <= maxFlagTags && start >= 0 && rs[start] == blackFlag &&
+		end < len(rs) && rs[end] == tagCancel && tagLetter(rs[start+1]) && tagLetter(rs[start+2])
 }
 
 // ignorable reports a default-ignorable code point that is not a format

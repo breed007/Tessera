@@ -4,19 +4,24 @@ import (
 	"bufio"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/user"
 	"strconv"
 	"strings"
 	"syscall"
 	"text/template"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
+	"gopkg.in/yaml.v3"
 
+	"github.com/breed007/Tessera/internal/account"
 	"github.com/breed007/Tessera/internal/secret"
 )
 
@@ -44,6 +49,9 @@ func cmdSetup(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *bind != "local" && *bind != "lan" {
+		return errors.New("setup: -bind must be local or lan")
+	}
 
 	preflight()
 
@@ -66,10 +74,15 @@ func cmdSetup(args []string) error {
 			s.MgmtIface = defaultIface(nics)
 		}
 		s.ProbeSubnet = resolveProbeSubnet(*probeSubnet, s.MgmtIface, nics)
-	} else {
-		askInteractive(&s, in, nics)
+	} else if err := askInteractive(&s, in, nics, stdinIsTerminal()); err != nil {
+		return err
 	}
 
+	// Every answer is checked before anything is written, whether it came
+	// from a flag, a pipe or a terminal.
+	if err := checkAnswers(&s); err != nil {
+		return err
+	}
 	if s.AdminPass == "" {
 		return fmt.Errorf("setup: an admin password is required (use -admin-password or run interactively)")
 	}
@@ -122,13 +135,20 @@ type setupAnswers struct {
 	Token       string
 	MgmtIface   string
 	SpanNIC     string
-	ProbeSubnet string // "" = disabled
+	ProbeSubnet string // as answered: one prefix or a comma list; "" = disabled
 	UnifiURL    string
-	TLS         bool
-	SecretKey   string
+
+	// ProbeSubnets is ProbeSubnet checked and split (checkAnswers).
+	ProbeSubnets []string
+	TLS          bool
+	SecretKey    string
 }
 
-func askInteractive(s *setupAnswers, in *bufio.Reader, nics []nic) {
+// askInteractive asks the setup questions. On a terminal a refused answer
+// is asked for again. Piped, it is an error: the next line answers the next
+// question, so asking again would shift every answer after it (a refused
+// admin name would take the password line as the name).
+func askInteractive(s *setupAnswers, in *bufio.Reader, nics []nic, tty bool) error {
 	fmt.Println("Tessera setup — answer a few questions (Enter accepts the [default]).")
 	fmt.Println()
 
@@ -145,35 +165,126 @@ func askInteractive(s *setupAnswers, in *bufio.Reader, nics []nic) {
 		}
 		fmt.Printf("  %s%-12s %s\n", mark, n.name, n.cidr)
 	}
-	s.MgmtIface = ask(in, "Management interface (probes egress here)", def)
+	var err error
+	if s.MgmtIface, err = askChecked(in, tty, "Management interface (probes egress here)", def, defaultIface(nics), checkText("the management interface")); err != nil {
+		return err
+	}
 
 	// Optional SPAN/tap.
-	s.SpanNIC = ask(in, "SPAN/tap interface for passive capture (blank = none)", s.SpanNIC)
+	if s.SpanNIC, err = askChecked(in, tty, "SPAN/tap interface for passive capture (blank = none)", s.SpanNIC, "", checkText("the SPAN interface")); err != nil {
+		return err
+	}
 	if s.SpanNIC != "" {
 		fmt.Println("  note: passive capture needs a -tags pcap build; recorded in config either way.")
 	}
 
 	// Port + exposure.
-	s.Port = askInt(in, "API port", s.Port)
+	port, err := askChecked(in, tty, "API port", strconv.Itoa(s.Port), "10404", func(v string) error {
+		_, err := parsePort(v)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.Port, _ = parsePort(port)
 	s.LANBind = askYesNo(in, "Expose the UI on the LAN (not just localhost)?", s.LANBind)
 
-	// Admin account.
-	s.AdminUser = ask(in, "Admin username", s.AdminUser)
-	s.AdminPass = askPassword("Admin password")
+	// Admin account. "admin" is offered after a refusal, so Enter (or the
+	// end of input) at a terminal moves on rather than asking forever.
+	if s.AdminUser, err = askChecked(in, tty, "Admin username", s.AdminUser, "admin", func(v string) error {
+		_, err := cleanAdminUser(v)
+		return err
+	}); err != nil {
+		return err
+	}
+	s.AdminPass = askPassword(in, "Admin password")
 
 	// Active probe.
 	subnetDef := subnetOf(s.MgmtIface, nics)
 	if askYesNo(in, "Actively probe a subnet to discover hosts now?", subnetDef != "") {
-		s.ProbeSubnet = ask(in, "  subnet (CIDR)", subnetDef)
+		if s.ProbeSubnet, err = askChecked(in, tty, "  subnet (CIDR, or several separated by commas)", subnetDef, subnetDef, func(v string) error {
+			_, err := parseSubnets(v)
+			return err
+		}); err != nil {
+			return err
+		}
 	}
 
 	// UniFi (optional).
 	if askYesNo(in, "Configure a UniFi controller?", s.UnifiURL != "") {
-		s.UnifiURL = ask(in, "  UniFi base URL", s.UnifiURL)
+		if s.UnifiURL, err = askChecked(in, tty, "  UniFi base URL", s.UnifiURL, "", checkText("the UniFi URL")); err != nil {
+			return err
+		}
 	}
 
 	// TLS (recommended when exposed on the LAN).
 	s.TLS = askYesNo(in, "Serve the UI over HTTPS (self-signed certificate)?", s.LANBind)
+	return nil
+}
+
+// checkAnswers refuses an answer setup cannot write safely and puts the
+// rest in the form written: the admin name cleaned (account.CleanUsername,
+// as for any new user name, so the daemon does not refuse it at first run)
+// and the subnets split. Its errors name the question, never the answer,
+// which may be a password typed one line too early.
+func checkAnswers(s *setupAnswers) error {
+	name, err := cleanAdminUser(s.AdminUser)
+	if err != nil {
+		return err
+	}
+	s.AdminUser = name
+	if _, err := parsePort(strconv.Itoa(s.Port)); err != nil {
+		return err
+	}
+	for _, f := range []struct{ what, v string }{
+		{"the management interface", s.MgmtIface},
+		{"the SPAN interface", s.SpanNIC},
+		{"the UniFi URL", s.UnifiURL},
+	} {
+		if err := checkText(f.what)(f.v); err != nil {
+			return err
+		}
+	}
+	s.ProbeSubnets, err = parseSubnets(s.ProbeSubnet)
+	return err
+}
+
+// checkText refuses an answer with a control character (a tab, a carriage
+// return, a newline from a flag): no interface name or URL has one, and one
+// written into the config can break it.
+func checkText(what string) func(string) error {
+	return func(v string) error {
+		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
+			return fmt.Errorf("setup: %s cannot contain control characters", what)
+		}
+		return nil
+	}
+}
+
+// parsePort reads an API port, 1 to 65535.
+func parsePort(v string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 1 || n > 65535 {
+		return 0, errors.New("setup: the API port must be a number from 1 to 65535")
+	}
+	return n, nil
+}
+
+// parseSubnets reads the probe subnet answer: one network prefix such as
+// 192.0.2.0/24, or several separated by commas. "" means none.
+func parseSubnets(v string) ([]string, error) {
+	if strings.TrimSpace(v) == "" {
+		return nil, nil
+	}
+	var out []string
+	for i, part := range strings.Split(v, ",") {
+		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil {
+			return nil, fmt.Errorf("setup: probe subnet %d is not a network prefix such as 192.0.2.0/24", i+1)
+		}
+		out = append(out, p.String())
+	}
+	return out, nil
 }
 
 // ── preflight resource check (warn only; never blocks or changes anything) ────
@@ -317,14 +428,6 @@ func ask(in *bufio.Reader, label, def string) string {
 	return line
 }
 
-func askInt(in *bufio.Reader, label string, def int) int {
-	v := ask(in, label, strconv.Itoa(def))
-	if n, err := strconv.Atoi(v); err == nil {
-		return n
-	}
-	return def
-}
-
 func askYesNo(in *bufio.Reader, label string, def bool) bool {
 	d := "y/N"
 	if def {
@@ -342,10 +445,34 @@ func askYesNo(in *bufio.Reader, label string, def bool) bool {
 	}
 }
 
-func askPassword(label string) string {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		// Non-TTY (piped) — read a plain line.
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+// askChecked asks until check accepts the answer. On a terminal a refusal
+// is shown and the question asked again, offering fallback. Piped (tty
+// false), the refusal is returned: the next line answers the next question.
+func askChecked(in *bufio.Reader, tty bool, label, def, fallback string, check func(string) error) (string, error) {
+	for {
+		v := ask(in, label, def)
+		err := check(v)
+		if err == nil {
+			return v, nil
+		}
+		if !tty {
+			return "", err
+		}
+		fmt.Printf("  %v\n", err)
+		def = fallback
+	}
+}
+
+// stdinIsTerminal reports whether the password can be read without echo;
+// a test replaces it.
+var stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+func askPassword(in *bufio.Reader, label string) string {
+	if !stdinIsTerminal() {
+		// Non-TTY (piped): read a plain line from the same reader as the
+		// other answers. A second reader on stdin would find the line
+		// already taken into the first one's buffer.
+		line, _ := in.ReadString('\n')
 		return strings.TrimSpace(line)
 	}
 	for {
@@ -393,6 +520,17 @@ func dirOf(path string) string {
 	return ""
 }
 
+// cleanAdminUser applies the rules for a new user name
+// (account.CleanUsername) to the admin name setup writes: it is trimmed, put
+// in NFC and refused when the daemon would refuse it at first run.
+func cleanAdminUser(name string) (string, error) {
+	clean, err := account.CleanUsername(name)
+	if err != nil {
+		return "", fmt.Errorf("setup: admin user name: %w", err)
+	}
+	return clean, nil
+}
+
 func render(s setupAnswers) (configText, envText string) {
 	var cfg strings.Builder
 	_ = configTmpl.Execute(&cfg, s)
@@ -414,23 +552,35 @@ func render(s setupAnswers) (configText, envText string) {
 	return cfg.String(), env.String()
 }
 
-var configTmpl = template.Must(template.New("cfg").Parse(`# Tessera configuration — generated by 'tessera setup'.
+// yamlScalar writes s as a YAML scalar, quoted when YAML needs it. Answers
+// are free text: an admin name such as "#ops" or "ops: east" written bare
+// would read back as a comment or a mapping, and the daemon would start with
+// no admin, or not at all.
+func yamlScalar(s string) string {
+	b, err := yaml.Marshal(s)
+	if err != nil {
+		return strconv.Quote(s)
+	}
+	return strings.TrimSuffix(string(b), "\n")
+}
+
+var configTmpl = template.Must(template.New("cfg").Funcs(template.FuncMap{"yaml": yamlScalar}).Parse(`# Tessera configuration — generated by 'tessera setup'.
 sensor:
 {{- if .SpanNIC}}
   enabled: true
   sources:
     - kind: span
-      nic: {{.SpanNIC}}
+      nic: {{yaml .SpanNIC}}
 {{- else}}
   enabled: false
 {{- end}}
   dedupe_window_ms: 50
 
 active_probe:
-{{- if .ProbeSubnet}}
+{{- if .ProbeSubnets}}
   enabled: true
-  subnets: [{{.ProbeSubnet}}]
-  interface: {{.MgmtIface}}
+  subnets: [{{range $i, $n := .ProbeSubnets}}{{if $i}}, {{end}}{{yaml $n}}{{end}}]
+  interface: {{yaml .MgmtIface}}
   icmp: true
   tcp_ports: [22, 80, 443, 445, 3389, 161]
   udp_ports: [5353, 1900]   # mDNS (Bonjour) + SSDP — liveness for TVs/speakers/IoT
@@ -445,7 +595,7 @@ active_probe:
 unifi:
 {{- if .UnifiURL}}
   enabled: true
-  base_url: {{.UnifiURL}}
+  base_url: {{yaml .UnifiURL}}
   path_prefix: /proxy/network
   site: default
   verify_tls: false
@@ -470,7 +620,7 @@ storage:
 api:
   enabled: true
   listen_addr: {{.ListenAddr}}
-  auth_user: {{.AdminUser}}
+  auth_user: {{yaml .AdminUser}}
   tls: {{.TLS}}
   # Admin password hash, API token, and secret key are in the env file.
 `))

@@ -47,9 +47,10 @@ configuration, and installs over 2.1.0 in place.
   new name given in a rename, is refused if it contains an invisible
   character (such as U+3164) or a space other than an ordinary space, or if
   it mixes scripts, such as Latin letters with Cyrillic ones, or if one
-  letter carries more than three accents or other combining marks. Names
+  letter carries more than four accents or other combining marks. Names
   that combine Latin with Chinese, Japanese or Korean script, as is common,
-  are accepted, and so are emoji such as "❤️". Existing names are not checked again. Look-alike names that are
+  are accepted, and so are pointed Hebrew and emoji such as "❤️", "👩‍💻"
+  and "1️⃣". Existing names are not checked again. Look-alike names that are
   each written in one script can still coexist; see Known limits in
   SECURITY.md.
 - **Sign-in no longer reveals a shared name before the password.** If a name
@@ -69,11 +70,17 @@ configuration, and installs over 2.1.0 in place.
   a packaged install) before opening it. Before, root opened SQLite's files
   in a directory the service account can write to, and could leave
   `tessera.db-wal` and `tessera.db-shm` owned by root, which the service
-  then couldn't open. On systems other than Linux, where the switch isn't
-  offered, ownership is handed back on every way out, including a
-  `-journal` file. A database path followed by options
-  (`tessera.db?_pragma=...`) and a `file:` URI are also accepted; before,
-  the command said there was no database.
+  then couldn't open. As root, it refuses a database path or data directory
+  that is a symbolic link, and a root-owned database in a directory another
+  account can write to; run it as the owner instead
+  (`sudo -u tessera tessera user reset-2fa ...`). Off Linux it refuses as
+  root unless root owns the database. A relative database path, a path
+  followed by options (`tessera.db?_pragma=...`) and a `file:` URI are all
+  accepted; before, the last two were reported as no database.
+- **Files beside the database that are symbolic links are left alone.**
+  Opening the database removes other users' access from the files Tessera
+  keeps beside it. A file there that is a symbolic link is now skipped
+  rather than followed.
 
 ## Checking reset-2fa on a host
 

@@ -18,14 +18,15 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 	for _, n := range []string{
 		"ad\u3164a", "ada\u3164", "\u3164", "ad\u115fa", "ad\uffa0a", // Hangul fillers
 		"ad\u034fa", "ada\ufe0f", // combining grapheme joiner, variation selector
+		"ad\u200da", "\U0001f469\u200da", "a\u200d\U0001f4bb", "a\ufe0f\u20e3", // ZWJ not between emoji, selector off a keycap
 		"ad\u00a0a", "ad\u2003a", "ad\u3000a", "ad\u2800a", // no-break, em, ideographic, braille blank
 	} {
 		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameChars) {
 			t.Errorf("CleanUsername(%q) = %v, want ErrUsernameChars", n, err)
 		}
 	}
-	if _, err := account.CleanUsername("za\u0301\u0300\u0302\u0303\u0308lgo"); !errors.Is(err, account.ErrUsernameMarks) {
-		t.Errorf("five marks on one letter (four after NFC) = %v, want ErrUsernameMarks", err)
+	if _, err := account.CleanUsername("za\u0301\u0300\u0302\u0303\u0308\u0304lgo"); !errors.Is(err, account.ErrUsernameMarks) {
+		t.Errorf("six marks on one letter (five after NFC) = %v, want ErrUsernameMarks", err)
 	}
 	for _, n := range []string{"\u0430dmin", "p\u0430ypal", "ad\u03bfa"} { // Cyrillic a, Greek omicron
 		if _, err := account.CleanUsername(n); !errors.Is(err, account.ErrUsernameScripts) {
@@ -33,7 +34,9 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 		}
 	}
 	for _, n := range []string{"ada lovelace", "jos\u00e9", "\u0430\u0434\u0430", "\u7530\u4e2d\u305f\u308d\u3046", "kim \ud55c\uad6d", "ops-2", "\uff41\uff44\uff41",
-		"\u2764\ufe0f ada", "ada \u2600\ufe0e", "vi\u1ec7t", "a\u0301\u0300\u0302"} { // emoji with VS16/VS15, Vietnamese, three marks
+		"\u2764\ufe0f ada", "ada \u2600\ufe0e", "vi\u1ec7t", "a\u0301\u0300\u0302",
+		"\U0001f469\u200d\U0001f4bb ada", "\U0001f3f3\ufe0f\u200d\U0001f308", "team 1\ufe0f\u20e3", "#\ufe0f\u20e3 ops",
+		"\u05e9\u05bc\u05c1\u05b8\u0591\u05dd"} { // emoji with VS16/VS15, Vietnamese, three marks, ZWJ and keycap emoji, Hebrew shin with four marks
 		if _, err := account.CleanUsername(n); err != nil {
 			t.Errorf("CleanUsername(%q) = %v, want it kept", n, err)
 		}

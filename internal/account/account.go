@@ -136,7 +136,7 @@ var (
 	ErrUserNotFound       = errors.New("user not found")
 	ErrEmptyUsername      = errors.New("username cannot be empty")
 	ErrUsernameChars      = errors.New("user names cannot contain control or invisible characters, or spaces other than an ordinary space")
-	ErrUsernameMarks      = errors.New("user names cannot stack more than three accents or other combining marks on one letter")
+	ErrUsernameMarks      = errors.New("user names cannot stack more than four accents or other combining marks on one letter")
 	ErrUsernameScripts    = errors.New("user names cannot mix letters from different scripts, such as Latin and Cyrillic")
 	// ErrAmbiguousName is a sign-in whose password is right for more than
 	// one account its name matches (signInCandidates). It counts as a failed
@@ -329,16 +329,15 @@ func CleanUsername(name string) (string, error) {
 	if name == "" {
 		return "", ErrEmptyUsername
 	}
-	var prev rune
-	for _, r := range name {
-		// A variation selector after a symbol picks emoji or text
-		// presentation ("❤️"); anywhere else it draws nothing.
-		presentation := (r == '\ufe0e' || r == '\ufe0f') && unicode.Is(unicode.So, prev)
-		if unicode.In(r, unicode.Cc, unicode.Cf) || ignorable(r) && !presentation ||
+	rs := []rune(name)
+	for i, r := range rs {
+		if emojiJoiner(rs, i) {
+			continue
+		}
+		if unicode.In(r, unicode.Cc, unicode.Cf) || ignorable(r) ||
 			r != ' ' && (unicode.IsSpace(r) || unicode.In(r, unicode.Zs)) || r == '\u2800' {
 			return "", ErrUsernameChars
 		}
-		prev = r
 	}
 	if mixedScripts(name) {
 		return "", ErrUsernameScripts
@@ -359,8 +358,37 @@ func CleanUsername(name string) (string, error) {
 
 // maxMarks is how many combining marks one letter may carry in a new name
 // (after NFC, which folds the common accents into the letter). Vietnamese
-// needs two; a stack of a dozen draws over the names around it.
-const maxMarks = 3
+// needs two and pointed Hebrew up to four; a stack of a dozen draws over
+// the names around it.
+const maxMarks = 4
+
+// emojiJoiner reports whether rs[i] is an invisible character that is part
+// of a well-formed emoji: a variation selector after a symbol ("❤️"), the
+// emoji selector of a keycap ("1️⃣"), or a zero-width joiner between two
+// emoji ("👩‍💻"). Anywhere else such a character draws nothing.
+func emojiJoiner(rs []rune, i int) bool {
+	at := func(j int) rune {
+		if j < 0 || j >= len(rs) {
+			return 0
+		}
+		return rs[j]
+	}
+	keycapBase := func(r rune) bool { return r >= '0' && r <= '9' || r == '#' || r == '*' }
+	// emoji is a symbol, or a symbol with its presentation selector.
+	emoji := func(j int) bool {
+		if at(j) == '\ufe0f' {
+			j--
+		}
+		return unicode.Is(unicode.So, at(j))
+	}
+	switch r := rs[i]; r {
+	case '\ufe0e', '\ufe0f':
+		return unicode.Is(unicode.So, at(i-1)) || r == '\ufe0f' && keycapBase(at(i-1)) && at(i+1) == '\u20e3'
+	case '\u200d':
+		return emoji(i-1) && unicode.Is(unicode.So, at(i+1))
+	}
+	return false
+}
 
 // ignorable reports a default-ignorable code point that is not a format
 // character (Cf is checked on its own): the Hangul fillers, the combining

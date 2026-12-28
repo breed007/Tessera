@@ -83,6 +83,9 @@ func cmdResetTwoStep(args []string) error {
 	if errors.Is(err, account.ErrUserNotFound) {
 		return fmt.Errorf("user reset-2fa: there is no account called %q", *name)
 	}
+	if sqlite.ReadOnly(err) {
+		return fmt.Errorf("user reset-2fa: the database at %s can be read but not written: check that the account running the command (the service user, tessera on a packaged install) can write the file, the files beside it and its directory (%w)", dbPath, err)
+	}
 	if sqlite.CannotOpen(err) {
 		return fmt.Errorf("user reset-2fa: cannot open the database at %s: check storage.dsn, that the account running the command (the service user, tessera on a packaged install) can read and write it, and that the data directory exists (%w)", dbPath, err)
 	}

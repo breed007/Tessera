@@ -169,6 +169,38 @@ func TestResetTwoStepAsRootRefusesHardLinks(t *testing.T) {
 	}
 }
 
+// A database the account can read but not write is reported as that, not
+// as one that needs migrating (2.1.2 QA). Read-only file and read-only
+// directory both count.
+func TestResetTwoStepReadOnly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write a file whatever its mode")
+	}
+	for _, tc := range []struct {
+		name          string
+		dir           bool
+		mode, restore os.FileMode
+	}{
+		{"read-only file (SQLITE_READONLY)", false, 0o400, 0o600},
+		{"read-only directory (SQLITE_READONLY_DIRECTORY)", true, 0o500, 0o700},
+	} {
+		dbPath := seedDB(t)
+		target := dbPath
+		if tc.dir {
+			target = filepath.Dir(dbPath)
+		}
+		if err := os.Chmod(target, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		cfg := writeConfig(t, t.TempDir(), dbPath)
+		err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+		_ = os.Chmod(target, tc.restore)
+		if err == nil || !strings.Contains(err.Error(), "can be read but not written") || !strings.Contains(err.Error(), dbPath) || strings.Contains(err.Error(), "migrate") {
+			t.Errorf("%s: err = %v, want the read-only advice naming the path, no mention of migrate", tc.name, err)
+		}
+	}
+}
+
 // A database SQLite cannot open is reported as that, with what to check,
 // rather than as a database that needs migrating (2.1.1 QA backlog).
 func TestResetTwoStepCannotOpen(t *testing.T) {

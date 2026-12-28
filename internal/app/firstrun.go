@@ -80,7 +80,7 @@ type scratchDir struct {
 func newScratchDir() (*scratchDir, error) {
 	parent, err := privateTempRoot(os.TempDir())
 	if err != nil {
-		return nil, err
+		return nil, Refused(err)
 	}
 	dir, err := os.MkdirTemp(parent, "tessera-memory-")
 	if err != nil {
@@ -112,13 +112,28 @@ func privateTempRoot(tmp string) (string, error) {
 	if !fi.IsDir() {
 		return "", fmt.Errorf("app: in-memory database: the temporary directory %s is not a directory; %s", resolved, fix)
 	}
-	if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
-		return "", fmt.Errorf("app: in-memory database: other users can write the temporary directory %s and it does not have the sticky bit, so they could replace Tessera's private directory in it; %s", resolved, fix)
+	// The same rule holds for every directory above it: another user who
+	// can rename an entry anywhere on the path can swap the whole subtree.
+	for dir := resolved; ; dir = filepath.Dir(dir) {
+		if dir != resolved {
+			if fi, err = os.Stat(dir); err != nil {
+				return "", fmt.Errorf("app: in-memory database: temporary directory: %w; %s", err, fix)
+			}
+		}
+		what := "the temporary directory " + resolved
+		if dir != resolved {
+			what = "the directory " + dir + " above the temporary directory"
+		}
+		if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
+			return "", fmt.Errorf("app: in-memory database: other users can write %s and it does not have the sticky bit, so they could replace Tessera's private directory; %s", what, fix)
+		}
+		if uid, ok := ownerOf(fi); ok && uid != 0 && uid != os.Geteuid() {
+			return "", fmt.Errorf("app: in-memory database: %s belongs to another user; %s", what, fix)
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return resolved, nil
+		}
 	}
-	if uid, ok := ownerOf(fi); ok && uid != 0 && uid != os.Geteuid() {
-		return "", fmt.Errorf("app: in-memory database: the temporary directory %s belongs to another user; %s", resolved, fix)
-	}
-	return resolved, nil
 }
 
 // ownerOf is the user that owns a file, where the platform reports one.

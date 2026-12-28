@@ -103,7 +103,7 @@ func NewDaemon(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*A
 
 func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *claim) (*App, error) {
 	if err := checkTLSFiles(fileCfg.API); err != nil {
-		return nil, err
+		return nil, Refused(err)
 	}
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
 	if fileCfg.Storage.Driver == "sqlite" {
@@ -157,7 +157,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	cipher, err := secret.New(masterKey)
 	if err != nil {
 		_ = st.Close()
-		return nil, fmt.Errorf("app: secret key: %w", err)
+		return nil, Refused(fmt.Errorf("app: secret key: %w", err))
 	}
 	settingsSvc := settings.New(st, cipher)
 	cfg, err := settingsSvc.Effective(ctx, fileCfg)
@@ -271,7 +271,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		// first-run OR auth is explicitly disabled (§M8/§M11).
 		if err := api.CheckBindSecurity(cfg.API.ListenAddr, authConfigured || firstRun, cfg.API.AllowInsecure); err != nil {
 			_ = st.Close()
-			return nil, err
+			return nil, Refused(err)
 		}
 		a.api = api.New(api.Options{
 			ListenAddr:      cfg.API.ListenAddr,
@@ -752,7 +752,7 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 	case "sqlite":
 		return sqlite.Open(cfg.Storage.DSN)
 	default:
-		return nil, fmt.Errorf("app: unsupported storage driver %q", cfg.Storage.Driver)
+		return nil, Refused(fmt.Errorf("app: unsupported storage driver %q", cfg.Storage.Driver))
 	}
 }
 

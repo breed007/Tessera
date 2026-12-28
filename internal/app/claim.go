@@ -42,8 +42,30 @@ func (e noLock) Error() string {
 }
 func (e noLock) Is(target error) bool { return target == ErrNoLock }
 
-// ExitInUse is the exit status for ErrInUse and ErrNoLock (EX_CONFIG from
-// sysexits.h).
+// ErrConfig means the configuration or the environment Tessera was started
+// in is refused: a bad TLS certificate or key, an unsafe TMPDIR, a storage.dsn
+// SQLite would read differently, a LAN bind without auth, a malformed
+// TESSERA_SECRET_KEY, or a config file that cannot be loaded. Restarting
+// cannot fix any of them, so it exits with ExitInUse too.
+var ErrConfig = errors.New("configuration refused")
+
+// configErr is an ErrConfig wrapping the refusal, whose message it keeps.
+type configErr struct{ err error }
+
+func (e configErr) Error() string        { return e.err.Error() }
+func (e configErr) Unwrap() error        { return e.err }
+func (e configErr) Is(target error) bool { return target == ErrConfig }
+
+// Refused marks err as a configuration refusal (ErrConfig); nil stays nil.
+func Refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	return configErr{err}
+}
+
+// ExitInUse is the exit status for ErrInUse, ErrNoLock and ErrConfig
+// (EX_CONFIG from sysexits.h).
 const ExitInUse = 78
 
 // lockFileName is the lock taken on the data directory.
@@ -105,7 +127,7 @@ func logDatabase(dsn string) string {
 // on one directory while SQLite opens a file in another.
 func lockStore(cfg config.Config) (*os.File, error) {
 	if err := sqlite.CheckDSN(cfg.Storage.DSN); err != nil {
-		return nil, err
+		return nil, Refused(err)
 	}
 	dir, ok := dataDirOf(cfg.Storage.DSN)
 	if !ok {

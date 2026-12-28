@@ -50,10 +50,11 @@ func main() {
 		os.Exit(st.code)
 	}
 	fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
-	// The port or the data directory is held, or the directory cannot be
-	// locked: a distinct status, which the systemd unit does not restart on,
-	// since restarting cannot fix either.
-	if errors.Is(err, app.ErrInUse) || errors.Is(err, app.ErrNoLock) {
+	// The port or the data directory is held, the directory cannot be
+	// locked, or the configuration is refused: a distinct status, which the
+	// systemd unit does not restart on, since restarting cannot fix any of
+	// them.
+	if errors.Is(err, app.ErrInUse) || errors.Is(err, app.ErrNoLock) || errors.Is(err, app.ErrConfig) {
 		os.Exit(app.ExitInUse)
 	}
 	os.Exit(1)
@@ -177,7 +178,7 @@ func requireConfigFile(cmd, path string) error {
 func cmdRun(args []string) error {
 	cfg, log, err := loadConfig(args, "run", true)
 	if err != nil {
-		return err
+		return app.Refused(err) // restarting cannot fix a config file that does not load
 	}
 
 	sigs := watchShutdownSignals(context.Background(), signal.Notify, signal.Stop)

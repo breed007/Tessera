@@ -19,8 +19,10 @@ ExecStart=/usr/bin/tessera run -config /etc/tessera/config.yaml
 Restart=always
 RestartSec=3
 # Exit status 78: the port or the data directory is held by another process
-# (often a second Tessera), or the data directory cannot be locked at all.
-# Restarting cannot fix either, so don't; the journal says which one.
+# (often a second Tessera), the data directory cannot be locked at all, or
+# the configuration is refused (a bad TLS certificate or key, an unsafe
+# TMPDIR, a storage.dsn or config file that cannot be used). Restarting
+# cannot fix any of them, so don't; the journal says which one.
 RestartPreventExitStatus=78
 
 # Secrets (TESSERA_API_TOKEN, TESSERA_UNIFI_*, TESSERA_FINGERBANK_KEY, ...)

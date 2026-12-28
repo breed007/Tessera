@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/breed007/Tessera/internal/config"
 )
 
 // An in-memory instance writes nothing into the directory it is started in,
@@ -178,4 +181,61 @@ func TestScratchDirReplaced(t *testing.T) {
 		t.Error("check accepted a symlink to the original directory")
 	}
 	_ = os.Remove(d.path)
+}
+
+// Every directory above TMPDIR must pass the same rule: a private TMPDIR
+// under a directory others can write without the sticky bit is refused
+// (2.1.3 QA).
+func TestPrivateTempRootChecksParents(t *testing.T) {
+	base := t.TempDir()
+	open := filepath.Join(base, "open")
+	inner := filepath.Join(open, "inner")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(open, 0o700) })
+	_, err := privateTempRoot(inner)
+	if err == nil {
+		t.Fatal("a private TMPDIR under a world-writable, non-sticky directory was accepted")
+	}
+	if !strings.Contains(err.Error(), open) || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Errorf("error does not name the parent or say to set TMPDIR: %v", err)
+	}
+	if err := os.Chmod(open, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := privateTempRoot(inner); err != nil {
+		t.Errorf("a sticky parent was refused: %v", err)
+	}
+}
+
+// The start-up refusals exit with the status systemd does not restart on.
+func TestStartupRefusalsAreConfigErrors(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	t.Setenv("TMPDIR", ".")
+	mem := daemonConfig(cwd, "127.0.0.1:0")
+	mem.Storage.DSN = ":memory:"
+	tlsCfg := daemonConfig(t.TempDir(), "127.0.0.1:0")
+	tlsCfg.API.TLS = true
+	tlsCfg.API.TLSCertFile = filepath.Join(cwd, "missing.pem")
+	tlsCfg.API.TLSKeyFile = tlsCfg.API.TLSCertFile
+	dsn := daemonConfig(t.TempDir(), "127.0.0.1:0")
+	dsn.Storage.DSN = "file:frag.db#x"
+	key := daemonConfig(t.TempDir(), "127.0.0.1:0")
+	key.Secrets.SecretKey = "not-a-key"
+	for name, cfg := range map[string]config.Config{"relative TMPDIR": mem, "missing cert": tlsCfg, "bad file: URI": dsn, "bad secret key": key} {
+		a, err := NewDaemon(context.Background(), cfg, quiet)
+		if err == nil {
+			a.Close()
+			t.Errorf("%s: started", name)
+			continue
+		}
+		if !errors.Is(err, ErrConfig) {
+			t.Errorf("%s: %v is not ErrConfig", name, err)
+		}
+	}
 }

@@ -316,7 +316,7 @@ func TestCheckDSNRefusesAmbiguousURIs(t *testing.T) {
 		err := CheckDSN(dsn)
 		if err == nil || !strings.Contains(err.Error(), "storage.dsn in the config file") {
 			t.Errorf("CheckDSN(%q) = %v, want a storage.dsn error", dsn, err)
-		} else if strings.Contains(err.Error(), "x.db") || strings.Contains(err.Error(), "synthetic") {
+		} else if strings.Contains(err.Error(), dsn) || strings.Contains(err.Error(), "synthetic") {
 			t.Errorf("CheckDSN(%q) repeats the DSN: %v", dsn, err)
 		}
 		if st, err := Open(dsn); err == nil {
@@ -367,5 +367,22 @@ func TestOpenEscapedFileURI(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "a%20b")); err == nil {
 		t.Error("a%20b was created")
+	}
+}
+
+// Where 2.1.2 opened a refused DSN, the fix-it line keeps the file it
+// opened, so an upgrade does not start on a new, empty database (2.1.3 QA).
+func TestCheckDSNAdviceKeepsTheFile(t *testing.T) {
+	for dsn, want := range map[string]string{
+		"file:t%00x.db":                    "end the path where the %00 was",
+		"file:t.db#x":                      "remove the # and everything after it",
+		"file:x%zz.db":                     "write that % as %25",
+		"file:x.db?mode=memory&mode=rwc":   "keep only the last one",
+		"file:x.db?vfs=unix&vfs=unix-none": "keep only the last one",
+		"file:x.db?k=a%00b":                "remove the %00 and the rest of that name or value",
+	} {
+		if err := CheckDSN(dsn); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckDSN(%q) = %v, want advice %q", dsn, err, want)
+		}
 	}
 }

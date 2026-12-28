@@ -102,7 +102,8 @@ type Server struct {
 	token         string
 	tls           TLSOptions
 	dataDir       string
-	dsn           string
+	dsn           string // the database file; "" when there is none
+	dbInMemory    bool   // the DSN names an in-memory database
 	allowInsecure bool
 	setupToken    string
 	setupFile     string
@@ -144,6 +145,7 @@ func New(opts Options) *Server {
 		tls:           opts.TLS,
 		dataDir:       opts.DataDir,
 		dsn:           dbPath(opts.DSN),
+		dbInMemory:    opts.DSN != "" && dbPath(opts.DSN) == "",
 		allowInsecure: opts.AllowInsecure,
 		setupToken:    opts.SetupToken,
 		setupFile:     opts.SetupTokenFile,
@@ -726,11 +728,22 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 }
 
 // dbPath is the database file the backup, restore and size code works on:
-// the file a plain path or a file: URI names, without its query, or the DSN
-// unchanged for an in-memory database.
+// the file a plain path or a file: URI names, without its query, or "" for
+// an in-memory database, which has no file to back up or restore into
+// (those report themselves unavailable). The DSN itself is never kept: its
+// query could carry something private, and Settings shows this value.
 func dbPath(dsn string) string {
 	if path, ok := sqlite.DatabaseFile(dsn); ok {
 		return path
 	}
-	return dsn
+	return ""
+}
+
+// databaseLabel is what Settings > About shows for the database: its file,
+// "in memory", or "" when the server was given no DSN.
+func (s *Server) databaseLabel() string {
+	if s.dsn == "" && s.dbInMemory {
+		return "in memory"
+	}
+	return s.dsn
 }

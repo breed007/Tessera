@@ -64,7 +64,7 @@ func cmdFixture(args []string) error {
 	}
 	dbFile, ok := sqlite.DatabaseFile(cfg.Storage.DSN)
 	if !ok {
-		return fmt.Errorf("fixture: storage.dsn must name a database file, not %q", cfg.Storage.DSN)
+		return errors.New("fixture: storage.dsn names an in-memory database; point it at the database file")
 	}
 	st, err := sqlite.OpenReadOnly(dbFile)
 	if err != nil {

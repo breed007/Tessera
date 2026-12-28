@@ -20,8 +20,8 @@ configuration, and installs over 2.1.2 in place.
   cannot contain control characters. At a terminal, setup asks again. From
   flags or piped input, it stops with an error and writes nothing. Errors
   name the question, never the answer.
-- **Admin names that YAML reads differently are written quoted.** Setup wrote
-  the admin name into the config file as it was typed. A name starting with
+- **Admin names that YAML reads differently are written quoted.** Setup
+  wrote the admin name into the config file as it was typed. A name starting with
   `#` was read back as a comment, so the install started with no admin, and
   a name such as `ops: east` made the config fail to load. The admin name,
   the interface names and the UniFi URL are now quoted wherever YAML needs
@@ -63,10 +63,15 @@ configuration, and installs over 2.1.2 in place.
   SQLite couldn't open a database named by a `file:` URI, the message
   repeated the URI's query (`?mode=…&_pragma=…`). It now names only the
   file. The startup and `tessera migrate` log lines also name the file
-  instead of logging the DSN with its query.
+  instead of logging the DSN with its query. For an in-memory database,
+  Settings > About shows "in memory", and `tessera user reset-2fa` and
+  `tessera fixture` say they need a database file; none of them repeats the
+  DSN.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
-  in. Nothing is kept on disk, so they now take no lock.
+  in. Nothing is kept on disk, so they now take no lock. Backup and restore
+  report that they are unavailable for an in-memory database rather than
+  working on files named after the DSN in that directory.
 
 ### User names
 
@@ -82,13 +87,26 @@ configuration, and installs over 2.1.2 in place.
 ## Upgrading
 
 Before installing, check `storage.dsn` in the config file if it is a
-`file:` URI. 2.1.3 refuses to start with one that has a `#`, a `%` not
-followed by two hex digits, `%00`, or `mode=` or `vfs=` given twice or with
-no value, where 2.1.2 opened it. Remove the `#` and what follows it, write a
-literal `%` as `%25`, remove `%00`, and keep one `mode=` or `vfs=` with a
-value (or drop it), or replace the URI with the plain path of the database
-file, such as `/var/lib/tessera/tessera.db`. The packaged config uses a
-plain path and needs no change.
+`file:` URI. 2.1.3 refuses to start with the forms below, and 2.1.2 opened
+most of them. Change each one so it names the file 2.1.2 actually opened;
+otherwise 2.1.3 starts on a new, empty database while your data stays in
+the old file.
+
+- A `#`: remove it and everything after it. SQLite ignored them, so
+  `file:t.db#x` opened `t.db`.
+- A `%` in the path not followed by two hex digits: write that `%` as
+  `%25`. SQLite read it as a literal `%`, so `file:x%zz.db` opened
+  `x%zz.db`.
+- `%00` in the path: end the path where the `%00` was. SQLite used the name
+  up to it, so `file:t%00x.db` opened `t`.
+- `mode=` or `vfs=` given twice: keep only the last one, which is the one
+  SQLite used.
+
+An empty `mode=` or `vfs=`, and a bad `%` in the query, already failed in
+2.1.2; 2.1.3 refuses them with a message that says what to change. You can
+also replace the URI with the plain path of the file 2.1.2 opened, such as
+`/var/lib/tessera/tessera.db`. The packaged config uses a plain path and
+needs no change.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
 Nothing needs to be migrated.

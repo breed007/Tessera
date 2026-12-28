@@ -298,3 +298,20 @@ func TestAbsoluteDSN(t *testing.T) {
 		t.Error("an in-memory DSN was accepted")
 	}
 }
+
+// reset-2fa and fixture refuse an in-memory DSN without repeating it: its
+// query could hold something private (2.1.3 QA).
+func TestInMemoryDSNErrorsDoNotRepeatTheQuery(t *testing.T) {
+	dir := t.TempDir()
+	cfg := writeConfig(t, dir, "file::memory:?cache=shared&k=synthetic-secret")
+	for _, args := range [][]string{
+		{"user", "reset-2fa", "-config", cfg, "-user", "otto"},
+		{"fixture", "-config", cfg, "-subject", "192.0.2.77", "-out", filepath.Join(dir, "f.json")},
+	} {
+		var err error
+		_ = captureStderr(t, func() { err = run(args) })
+		if err == nil || !strings.Contains(err.Error(), "in-memory database") || strings.Contains(err.Error(), "synthetic-secret") {
+			t.Errorf("%s: err = %v, want the in-memory refusal without the query", args[0], err)
+		}
+	}
+}

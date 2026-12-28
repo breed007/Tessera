@@ -198,7 +198,7 @@ func absoluteDSN(dsn string) (string, string, error) {
 	}
 	p, ok := sqlite.DatabaseFile(dsn)
 	if !ok {
-		return "", "", fmt.Errorf("storage.dsn must name a database file, not %q", dsn)
+		return "", "", errors.New("storage.dsn names an in-memory database; point it at the database file")
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {

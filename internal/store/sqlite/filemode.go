@@ -102,12 +102,14 @@ func parseFileURI(dsn string) (parsedURI, error) {
 		return parsedURI{}, errNotURI
 	}
 	// The message says what to change and never repeats the DSN, whose
-	// query could carry something private.
+	// query could carry something private. Where 2.1.2 opened the DSN, the
+	// change keeps the file SQLite opened then, so an upgrade does not
+	// start on a new, empty database beside the old one.
 	bad := func(why string) (parsedURI, error) {
 		return parsedURI{}, fmt.Errorf("storage.dsn in the config file is a file: URI that %s, or use a plain path such as /var/lib/tessera/tessera.db", why)
 	}
 	if strings.Contains(rest, "#") {
-		return bad("has a # (SQLite ignores everything after it); remove the # and what follows it (write a # that belongs in the path as %23)")
+		return bad("has a #; remove the # and everything after it, because SQLite ignored them (file:t.db#x opened t.db)")
 	}
 	rest, query, _ := strings.Cut(rest, "?")
 	if a, ok := strings.CutPrefix(rest, "//"); ok {
@@ -118,8 +120,11 @@ func parseFileURI(dsn string) (parsedURI, error) {
 		rest = "/" + path
 	}
 	path, err := uriUnescape(rest)
-	if err != nil {
-		return bad(err.Error())
+	switch {
+	case errors.Is(err, errBadEscape):
+		return bad("has a % in its path not followed by two hex digits; write that % as %25, because SQLite read it as a literal % (file:x%zz.db opened x%zz.db)")
+	case errors.Is(err, errEscapedNUL):
+		return bad("has an escaped NUL (%00) in its path; end the path where the %00 was, because SQLite used the name up to it (file:t%00x.db opened t)")
 	}
 	u := parsedURI{path: path, params: map[string]string{}}
 	if query == "" {
@@ -130,12 +135,15 @@ func parseFileURI(dsn string) (parsedURI, error) {
 		if k, err = uriUnescape(k); err == nil {
 			v, err = uriUnescape(v)
 		}
-		if err != nil {
-			return bad(err.Error())
+		switch {
+		case errors.Is(err, errBadEscape):
+			return bad("has a % in its query not followed by two hex digits; write a literal % as %25")
+		case errors.Is(err, errEscapedNUL):
+			return bad("has an escaped NUL (%00) in its query; remove the %00 and the rest of that name or value, up to the next = or &, because SQLite ignored them")
 		}
 		if k == "mode" || k == "vfs" {
 			if _, dup := u.params[k]; dup {
-				return bad("gives " + k + "= more than once (SQLite uses the last); keep one")
+				return bad("gives " + k + "= more than once; keep only the last one, which is the one SQLite used")
 			}
 			if v == "" {
 				return bad("gives " + k + "= with no value; give one or remove it")
@@ -150,6 +158,11 @@ func parseFileURI(dsn string) (parsedURI, error) {
 	}
 	return u, nil
 }
+
+var (
+	errBadEscape  = errors.New("a % not followed by two hex digits")
+	errEscapedNUL = errors.New("an escaped NUL (%00)")
+)
 
 // uriUnescape decodes %HH escapes as SQLite does. SQLite copies a % that
 // does not start two hex digits as it is, where a URL reader would refuse
@@ -166,11 +179,11 @@ func uriUnescape(s string) (string, error) {
 			continue
 		}
 		if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
-			return "", errors.New("has a % not followed by two hex digits; write a literal % as %25")
+			return "", errBadEscape
 		}
 		c := unhex(s[i+1])<<4 | unhex(s[i+2])
 		if c == 0 {
-			return "", errors.New("has an escaped NUL (%00), which SQLite reads as the end of the name; remove it")
+			return "", errEscapedNUL
 		}
 		b.WriteByte(c)
 		i += 2

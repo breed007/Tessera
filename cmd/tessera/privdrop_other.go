@@ -2,6 +2,6 @@
 
 package main
 
-// dropPrivileges is not offered off Linux, where Go's setuid does not
-// cover every thread; reset-2fa hands the files back afterward instead.
+// dropPrivileges is offered on Linux only. Elsewhere reset-2fa run as root
+// refuses a database another account owns rather than open it as root.
 func dropPrivileges(int, int) error { return errDropUnsupported }

@@ -66,6 +66,12 @@ func restrictDBFiles(path string) error {
 		return err
 	}
 	for _, sfx := range ownedSiblings {
+		// A sibling that is a symbolic link is left alone: whoever can
+		// write the directory could point it at any file, and chmod would
+		// follow it. SQLite and Tessera create these as plain files.
+		if fi, err := os.Lstat(path + sfx); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			continue
+		}
 		if err := stripOther(path + sfx); err != nil {
 			return err
 		}

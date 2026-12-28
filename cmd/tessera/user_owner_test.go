@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,93 +13,9 @@ import (
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
-// reset-2fa hands the database and every SQLite file beside it back to the
-// database's owner on each way out, after the database is closed, and names
-// the files from the path when the DSN carries a query (2.1.1 item 7). Run
-// as root with the service stopped, SQLite creates the -wal and -shm (or a
-// -journal) owned by root; this test records the hand-back instead of
-// running as root. The manual check on a host is in the 2.1.1 release
-// notes.
-func TestResetTwoStepHandsTheFilesBack(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "tessera.db")
-	ctx := context.Background()
-	st, err := sqlite.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := account.NewManager(st).CreateUser(ctx, "seed", "otto", "synthetic-pass-1", account.RoleViewer); err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
-	owner, ok := fileOwner(dbPath)
-	if !ok {
-		t.Fatal("no owner for the test database")
-	}
-
-	type call struct {
-		path     string
-		uid, gid int
-		open     bool // whether the database was still open (its -shm there)
-	}
-	var calls []call
-	prev := lchown
-	lchown = func(p string, uid, gid int) error {
-		_, err := os.Stat(dbPath + "-shm")
-		calls = append(calls, call{p, uid, gid, err == nil})
-		return prev(p, uid, gid)
-	}
-	t.Cleanup(func() { lchown = prev })
-
-	cfg := filepath.Join(dir, "config.yaml")
-	for _, tc := range []struct {
-		name, dsn, user, wantErr string
-	}{
-		{"reset", dbPath, "otto", ""},
-		{"unknown account", dbPath, "nobody", "no account"},
-		{"DSN with a query", dbPath + "?_pragma=busy_timeout(5000)", "otto", ""},
-		{"file: URI", "file:" + dbPath + "?_pragma=busy_timeout(5000)", "otto", ""},
-	} {
-		calls = nil
-		if err := os.WriteFile(cfg, []byte("storage:\n  driver: sqlite\n  dsn: \""+tc.dsn+"\"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", tc.user})
-		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.wantErr)
-		}
-		want := []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal"}
-		if len(calls) != len(want) {
-			t.Fatalf("%s: %d ownership calls %+v, want %d", tc.name, len(calls), calls, len(want))
-		}
-		for i, c := range calls {
-			if c.path != want[i] || c.uid != owner.uid || c.gid != owner.gid {
-				t.Errorf("%s: call %d = %+v, want %s to %d:%d", tc.name, i, c, want[i], owner.uid, owner.gid)
-			}
-			if c.open {
-				t.Errorf("%s: %s handed back while the database was still open", tc.name, c.path)
-			}
-		}
-	}
-}
-
-// Nothing is handed to an owner that could not be read.
-func TestRestoreOwnerWithoutAnOwner(t *testing.T) {
-	prev := lchown
-	n := 0
-	lchown = func(string, int, int) error { n++; return nil }
-	t.Cleanup(func() { lchown = prev })
-	restoreOwner(filepath.Join(t.TempDir(), "tessera.db"), uidGid{-1, -1})
-	if n != 0 {
-		t.Errorf("%d ownership calls without an owner, want 0", n)
-	}
-}
-
-// seedDB makes a database with one viewer and returns its path and owner.
-func seedDB(t *testing.T) (string, uidGid) {
+// seedDB makes a database with one viewer in a new directory and returns
+// its path.
+func seedDB(t *testing.T) string {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "tessera.db")
 	ctx := context.Background()
@@ -113,61 +30,185 @@ func seedDB(t *testing.T) (string, uidGid) {
 		t.Fatal(err)
 	}
 	st.Close()
-	o, _ := fileOwner(dbPath)
-	return dbPath, o
+	return dbPath
+}
+
+func writeConfig(t *testing.T, dir, dsn string) string {
+	t.Helper()
+	cfg := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfg, []byte("storage:\n  driver: sqlite\n  dsn: \""+dsn+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// fakeRoot makes reset-2fa believe it runs as root and records the switch.
+func fakeRoot(t *testing.T, drop func(uid, gid int) error) {
+	t.Helper()
+	prevE, prevD := geteuid, dropTo
+	t.Cleanup(func() { geteuid, dropTo = prevE, prevD })
+	geteuid = func() int { return 0 }
+	dropTo = drop
 }
 
 // Run as root, reset-2fa becomes the database's owner before it opens the
-// database (2.1.1 QA round 1), so a symbolic link planted as a sidecar in
-// the service's directory is never followed by root. Where switching is not
-// offered it hands the files back afterward; a switch that fails stops the
+// database, so nothing planted in the service's directory is followed by
+// root. A platform without the switch, or a switch that fails, stops the
 // command before anything is opened. Root is faked: the test records the
 // calls.
 func TestResetTwoStepAsRootSwitchesToTheOwner(t *testing.T) {
-	prevE, prevD, prevL := geteuid, dropTo, lchown
-	t.Cleanup(func() { geteuid, dropTo, lchown = prevE, prevD, prevL })
-	geteuid = func() int { return 0 }
 	for _, tc := range []struct {
-		name      string
-		dropErr   error
-		wantErr   string
-		wantChown bool
+		name, dsnSuffix string
+		dropErr         error
+		wantErr         string
 	}{
-		{"switched", nil, "", false},
-		{"not offered", errDropUnsupported, "", true},
-		{"switch failed", errors.New("operation not permitted"), "could not switch", false},
+		{"switched", "", nil, ""},
+		{"switched, DSN with a query", "?_pragma=busy_timeout(5000)", nil, ""},
+		{"not offered", "", errDropUnsupported, "cannot switch"},
+		{"switch failed", "", errors.New("operation not permitted"), "could not switch"},
 	} {
-		dbPath, owner := seedDB(t)
-		if owner.uid == 0 {
+		dbPath := seedDB(t)
+		want, err := lstatFacts(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.uid == 0 {
 			t.Skip("the test database is owned by root; nothing to switch to")
 		}
 		var dropped []uidGid
-		var opened bool
-		dropTo = func(uid, gid int) error {
+		opened := false
+		fakeRoot(t, func(uid, gid int) error {
 			_, err := os.Stat(dbPath + "-shm")
 			opened = opened || err == nil
 			dropped = append(dropped, uidGid{uid, gid})
 			return tc.dropErr
-		}
-		chowns := 0
-		lchown = func(string, int, int) error { chowns++; return nil }
-		cfg := filepath.Join(filepath.Dir(dbPath), "config.yaml")
-		if err := os.WriteFile(cfg, []byte("storage:\n  driver: sqlite\n  dsn: \""+dbPath+"\"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+		})
+		cfg := writeConfig(t, filepath.Dir(dbPath), dbPath+tc.dsnSuffix)
+		err = run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
 		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.wantErr)
 		}
-		if len(dropped) != 1 || dropped[0] != owner {
-			t.Errorf("%s: switched to %v, want once to %v", tc.name, dropped, owner)
+		if len(dropped) != 1 || dropped[0] != (uidGid{want.uid, want.gid}) {
+			t.Errorf("%s: switched to %v, want once to %d:%d", tc.name, dropped, want.uid, want.gid)
 		}
 		if opened {
 			t.Errorf("%s: the database was open before the switch", tc.name)
 		}
-		if got := chowns > 0; got != tc.wantChown {
-			t.Errorf("%s: %d ownership calls, want them %v", tc.name, chowns, tc.wantChown)
+	}
+}
+
+// A database path or directory that is a symbolic link is refused as root,
+// before anything is opened or switched: Lstat decides, and root never acts
+// on the file a link names (2.1.1 QA round 2). The canary keeps its mode;
+// before, the store's permission tightening stripped other access from it.
+func TestResetTwoStepAsRootRefusesLinks(t *testing.T) {
+	real := seedDB(t)
+	canary := filepath.Join(t.TempDir(), "canary")
+	if err := os.WriteFile(canary, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(canary, 0o644); err != nil { // past the umask
+		t.Fatal(err)
+	}
+	linkedDB := filepath.Join(t.TempDir(), "tessera.db")
+	if err := os.Symlink(canary, linkedDB); err != nil {
+		t.Fatal(err)
+	}
+	linkedDir := filepath.Join(t.TempDir(), "data")
+	if err := os.Symlink(filepath.Dir(real), linkedDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, dsn, wantErr string }{
+		{"database is a link", linkedDB, "symbolic link"},
+		{"directory is a link", filepath.Join(linkedDir, "tessera.db"), "symbolic link"},
+	} {
+		switched := false
+		fakeRoot(t, func(int, int) error { switched = true; return nil })
+		cfg := writeConfig(t, t.TempDir(), tc.dsn)
+		err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"})
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "sudo -u tessera") {
+			t.Errorf("%s: err = %v, want a refusal naming the link and the way around it", tc.name, err)
 		}
+		if switched {
+			t.Errorf("%s: switched user for a linked database", tc.name)
+		}
+	}
+	if fi, err := os.Stat(canary); err != nil || fi.Mode().Perm() != 0o644 || fi.Size() != 1 {
+		t.Errorf("canary changed: %v, %v", fi, err)
+	}
+	if _, err := os.Lstat(linkedDB + "-wal"); err == nil {
+		t.Error("a -wal was created beside the linked database")
+	}
+}
+
+// rootPlan opens a root-owned database as root only in a directory no
+// other account can write; anything it cannot tell refuses.
+func TestRootPlan(t *testing.T) {
+	dir := func(uid, gid int, perm fs.FileMode) fileFacts {
+		return fileFacts{uid: uid, gid: gid, mode: fs.ModeDir | perm}
+	}
+	file := func(uid int) fileFacts { return fileFacts{uid: uid, gid: uid, mode: 0o640} }
+	for _, tc := range []struct {
+		name     string
+		dir, db  fileFacts
+		switchTo bool
+		refused  bool
+	}{
+		{"service-owned", dir(998, 998, 0o750), file(998), true, false},
+		{"root-owned in a root-only directory", dir(0, 0, 0o755), file(0), false, false},
+		{"root-owned, group root may write", dir(0, 0, 0o775), file(0), false, false},
+		{"root-owned in the service's directory", dir(998, 998, 0o750), file(0), false, true},
+		{"root-owned, group writable by another group", dir(0, 998, 0o770), file(0), false, true},
+		{"root-owned, world writable", dir(0, 0, 0o777), file(0), false, true},
+		{"database is a link", dir(998, 998, 0o750), fileFacts{uid: 0, mode: fs.ModeSymlink | 0o777}, false, true},
+		{"directory is a link", fileFacts{uid: 998, mode: fs.ModeSymlink | 0o777}, file(998), false, true},
+		{"not a regular file", dir(998, 998, 0o750), fileFacts{uid: 998, mode: fs.ModeNamedPipe | 0o640}, false, true},
+		{"owner unknown", dir(-1, -1, 0o750), file(-1), false, true},
+	} {
+		owner, switchTo, err := rootPlan("/var/lib/tessera/tessera.db", tc.dir, tc.db)
+		if (err != nil) != tc.refused || switchTo != tc.switchTo {
+			t.Errorf("%s: switch %v, err %v; want switch %v, refused %v", tc.name, switchTo, err, tc.switchTo, tc.refused)
+		}
+		if tc.switchTo && owner != (uidGid{tc.db.uid, tc.db.gid}) {
+			t.Errorf("%s: owner %v", tc.name, owner)
+		}
+	}
+}
+
+// A relative storage.dsn is resolved before the switch: the owner may not
+// be able to read the directory root started in (/root). The fake switch
+// moves to another directory, so a path left relative would open a new,
+// empty database there.
+func TestResetTwoStepResolvesARelativeDSN(t *testing.T) {
+	dbPath := seedDB(t)
+	t.Chdir(filepath.Dir(dbPath))
+	elsewhere := t.TempDir()
+	fakeRoot(t, func(int, int) error { return os.Chdir(elsewhere) })
+	cfg := writeConfig(t, filepath.Dir(dbPath), "tessera.db?_pragma=busy_timeout(5000)")
+	if err := run([]string{"user", "reset-2fa", "-config", cfg, "-user", "otto"}); err != nil {
+		t.Errorf("relative DSN: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "tessera.db")); err == nil {
+		t.Error("opened a database relative to the directory after the switch")
+	}
+}
+
+func TestAbsoluteDSN(t *testing.T) {
+	cwd, _ := os.Getwd()
+	for dsn, want := range map[string][2]string{
+		"/var/lib/tessera/tessera.db":                   {"/var/lib/tessera/tessera.db", "/var/lib/tessera/tessera.db"},
+		"tessera.db?_pragma=busy_timeout(5000)":         {filepath.Join(cwd, "tessera.db") + "?_pragma=busy_timeout(5000)", filepath.Join(cwd, "tessera.db")},
+		"file:tessera.db?_pragma=foreign_keys(1)":       {"file:" + filepath.Join(cwd, "tessera.db") + "?_pragma=foreign_keys(1)", filepath.Join(cwd, "tessera.db")},
+		"file:///var/lib/tessera/tessera.db":            {"file:/var/lib/tessera/tessera.db", "/var/lib/tessera/tessera.db"},
+		"file://localhost/var/lib/my%20data/tessera.db": {"file:/var/lib/my data/tessera.db", "/var/lib/my data/tessera.db"},
+	} {
+		gotDSN, gotPath, err := absoluteDSN(dsn)
+		if err != nil || gotDSN != want[0] || gotPath != want[1] {
+			t.Errorf("absoluteDSN(%q) = %q, %q, %v; want %q, %q", dsn, gotDSN, gotPath, err, want[0], want[1])
+		}
+	}
+	if _, _, err := absoluteDSN(":memory:"); err == nil {
+		t.Error("an in-memory DSN was accepted")
 	}
 }
 

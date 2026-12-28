@@ -5,8 +5,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -53,38 +55,24 @@ func cmdResetTwoStep(args []string) error {
 	if cfg.Storage.Driver != "sqlite" {
 		return fmt.Errorf("user reset-2fa: unsupported storage driver %q", cfg.Storage.Driver)
 	}
-	dsn := cfg.Storage.DSN
-	dbPath, ok := dbFileOf(dsn)
-	if !ok {
-		return fmt.Errorf("user reset-2fa: storage.dsn must name a database file, not %q", dsn)
+	dsn, dbPath, err := absoluteDSN(cfg.Storage.DSN)
+	if err != nil {
+		return fmt.Errorf("user reset-2fa: %w", err)
 	}
-	owner, haveOwner := fileOwner(dbPath)
-	if !haveOwner {
+	if _, err := os.Lstat(dbPath); err != nil {
 		return fmt.Errorf("user reset-2fa: no database at %s; check storage.dsn in the config", dbPath)
 	}
 	// Run as root, the command becomes the database's owner before it opens
-	// anything. The directory is the service account's to write in, so a
-	// -wal or -journal planted there as a symbolic link would otherwise be
-	// followed by root. Where that is not offered (off Linux), the files
-	// are handed back afterward.
-	dropped := false
-	if geteuid() == 0 && owner.uid > 0 {
-		switch err := dropTo(owner.uid, owner.gid); {
-		case err == nil:
-			dropped = true
-		case !errors.Is(err, errDropUnsupported):
-			return fmt.Errorf("user reset-2fa: could not switch to the database owner (uid %d): %w", owner.uid, err)
+	// anything, and refuses what it cannot do safely as root. The data
+	// directory is the service account's to write in: as root, SQLite (and
+	// the store's permission tightening) would follow a symbolic link
+	// planted there as the database or a sidecar, onto any file.
+	if geteuid() == 0 {
+		if err := becomeOwner(dbPath); err != nil {
+			return fmt.Errorf("user reset-2fa: %w", err)
 		}
 	}
 	u, err := func() (account.User, error) {
-		// Without the switch, SQLite run as root may create the -wal, -shm
-		// or -journal file owned by root, which the service could not then
-		// open; with the service stopped none of them exists beforehand.
-		// Every way out, an error included, hands the files back after the
-		// database is closed (the deferred calls run in reverse order).
-		if !dropped {
-			defer restoreOwner(dbPath, owner)
-		}
 		st, err := sqlite.Open(dsn)
 		if err != nil {
 			return account.User{}, err
@@ -108,27 +96,113 @@ func cmdResetTwoStep(args []string) error {
 
 type uidGid struct{ uid, gid int }
 
-func fileOwner(path string) (uidGid, bool) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return uidGid{}, false
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		return uidGid{int(st.Uid), int(st.Gid)}, true
-	}
-	return uidGid{-1, -1}, true
+// fileFacts is what Lstat says about a path, without following a link.
+type fileFacts struct {
+	uid, gid int // -1 when the platform does not say
+	mode     fs.FileMode
 }
 
-// lchown, geteuid and dropTo are the system calls reset-2fa makes about
-// ownership; a test records them instead.
+func lstatFacts(path string) (fileFacts, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return fileFacts{}, err
+	}
+	f := fileFacts{uid: -1, gid: -1, mode: fi.Mode()}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		f.uid, f.gid = int(st.Uid), int(st.Gid)
+	}
+	return f, nil
+}
+
+// geteuid and dropTo are the system calls reset-2fa makes about who it
+// runs as; a test records them instead.
 var (
-	lchown  = os.Lchown
 	geteuid = os.Geteuid
 	dropTo  = dropPrivileges
 )
 
 // errDropUnsupported is dropPrivileges where the platform does not offer it.
 var errDropUnsupported = errors.New("switching user is not supported on this platform")
+
+// asOwner is the advice for every refusal: running as the owner needs none
+// of this.
+const asOwner = "run the command as the database's owner instead (for example sudo -u tessera tessera user reset-2fa ...)"
+
+// rootPlan decides, for a command run as root, how the database may be
+// opened: as its owner (switch true), as root (a root-owned database in a
+// directory only root can write), or not at all. Both facts come from Lstat,
+// so neither the directory nor the database may be a symbolic link: root
+// would otherwise act on whatever the link names.
+func rootPlan(dbPath string, dir, db fileFacts) (owner uidGid, switchTo bool, err error) {
+	switch {
+	case dir.mode&fs.ModeSymlink != 0 || !dir.mode.IsDir():
+		return owner, false, fmt.Errorf("the database directory %s is a symbolic link or not a directory; as root that is not followed; %s", filepath.Dir(dbPath), asOwner)
+	case db.mode&fs.ModeSymlink != 0:
+		return owner, false, fmt.Errorf("%s is a symbolic link; as root that is not followed; point storage.dsn at the file itself, or %s", dbPath, asOwner)
+	case !db.mode.IsRegular():
+		return owner, false, fmt.Errorf("%s is not a regular file", dbPath)
+	case db.uid < 0 || dir.uid < 0:
+		return owner, false, fmt.Errorf("cannot tell who owns %s; %s", dbPath, asOwner)
+	case db.uid > 0:
+		return uidGid{db.uid, db.gid}, true, nil
+	}
+	// A root-owned database is opened as root only where no other account
+	// can plant anything beside it.
+	perm := dir.mode.Perm()
+	if dir.uid != 0 || perm&0o002 != 0 || perm&0o020 != 0 && dir.gid != 0 {
+		return owner, false, fmt.Errorf("%s is owned by root in a directory another account can write to; give the database to the service account, or %s", dbPath, asOwner)
+	}
+	return owner, false, nil
+}
+
+// becomeOwner applies rootPlan: it switches to the database's owner, or
+// returns why it may not open the database as root.
+func becomeOwner(dbPath string) error {
+	dir, err := lstatFacts(filepath.Dir(dbPath))
+	if err != nil {
+		return err
+	}
+	db, err := lstatFacts(dbPath)
+	if err != nil {
+		return err
+	}
+	owner, switchTo, err := rootPlan(dbPath, dir, db)
+	if err != nil || !switchTo {
+		return err
+	}
+	if err := dropTo(owner.uid, owner.gid); errors.Is(err, errDropUnsupported) {
+		return fmt.Errorf("this platform cannot switch to the database owner (uid %d); %s", owner.uid, asOwner)
+	} else if err != nil {
+		return fmt.Errorf("could not switch to the database owner (uid %d): %w", owner.uid, err)
+	}
+	return nil
+}
+
+// absoluteDSN returns dsn with its database path made absolute, and that
+// path. The path is resolved before reset-2fa switches user, since the
+// owner may not be able to read the directory the command was started in.
+// A plain path keeps its query; a file: URI is written as file:<path>.
+func absoluteDSN(dsn string) (string, string, error) {
+	p, ok := dbFileOf(dsn)
+	if !ok {
+		return "", "", fmt.Errorf("storage.dsn must name a database file, not %q", dsn)
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", "", err
+	}
+	if strings.ContainsAny(abs, "?#") {
+		return "", "", fmt.Errorf("the database path %s contains ? or #, which a DSN cannot carry", abs)
+	}
+	if rest, isURI := strings.CutPrefix(dsn, "file:"); isURI {
+		out := "file:" + strings.ReplaceAll(abs, "%", "%25")
+		if _, q, ok := strings.Cut(rest, "?"); ok {
+			out += "?" + q
+		}
+		return out, abs, nil
+	}
+	return abs + dsn[len(p):], abs, nil
+}
 
 // dbFileOf returns the database file a DSN names: a plain path, with or
 // without a query, or a file: URI ("file:/var/lib/tessera/tessera.db?...",
@@ -159,21 +233,4 @@ func dbFileOf(dsn string) (string, bool) {
 		return "", false
 	}
 	return rest, true
-}
-
-// dbSidecars are the files SQLite keeps beside a database.
-var dbSidecars = []string{"", "-wal", "-shm", "-journal"}
-
-// restoreOwner gives the database and its SQLite files back to o, the
-// database's owner before the command ran. Lchown, not Chown: a sidecar
-// that is a symbolic link is not followed, so root never hands the link's
-// target to the database's owner. A file that is not there is skipped.
-// Best effort; as anyone but root it changes nothing.
-func restoreOwner(dbPath string, o uidGid) {
-	if o.uid < 0 {
-		return
-	}
-	for _, suffix := range dbSidecars {
-		_ = lchown(dbPath+suffix, o.uid, o.gid)
-	}
 }

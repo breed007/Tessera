@@ -41,9 +41,12 @@ func TestCleanUsernameRefusesLookAlikeForms(t *testing.T) {
 	for _, n := range []string{"ada lovelace", "jos\u00e9", "\u0430\u0434\u0430", "\u7530\u4e2d\u305f\u308d\u3046", "kim \ud55c\uad6d", "ops-2", "\uff41\uff44\uff41",
 		"\u2764\ufe0f ada", "ada \u2600\ufe0e", "vi\u1ec7t", "a\u0301\u0300\u0302",
 		"\U0001f469\u200d\U0001f4bb ada", "\U0001f3f3\ufe0f\u200d\U0001f308", "team 1\ufe0f\u20e3", "#\ufe0f\u20e3 ops",
-		"\u05e9\u05bc\u05c1\u05b8\u0591\u05dd", // emoji with VS16/VS15, Vietnamese, three marks, ZWJ and keycap emoji, Hebrew shin with four marks
-		"\U0001f9d1\U0001f3fd\u200d\U0001f680", "ada \U0001f469\U0001f3fd\u200d\U0001f4bb", "\U0001f469\U0001f3ff\u200d\U0001f91d\u200d\U0001f469\U0001f3fb", // skin tone then ZWJ
-		"\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f fan", "ops \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f", // England, Scotland
+		// emoji with VS16/VS15, Vietnamese, three marks, ZWJ and keycap emoji, Hebrew shin with four marks
+		"\u05e9\u05bc\u05c1\u05b8\u0591\u05dd",
+		// a skin tone, then ZWJ
+		"\U0001f9d1\U0001f3fd\u200d\U0001f680", "ada \U0001f469\U0001f3fd\u200d\U0001f4bb", "\U0001f469\U0001f3ff\u200d\U0001f91d\u200d\U0001f469\U0001f3fb",
+		// the flags of England and Scotland
+		"\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f fan", "ops \U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
 	} {
 		if _, err := account.CleanUsername(n); err != nil {
 			t.Errorf("CleanUsername(%q) = %v, want it kept", n, err)

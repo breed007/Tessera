@@ -59,6 +59,9 @@ func cmdFixture(args []string) error {
 	}
 	// OpenReadOnly takes a file, so a query or a file: URI is resolved to
 	// the file it names first.
+	if err := sqlite.CheckDSN(cfg.Storage.DSN); err != nil {
+		return fmt.Errorf("fixture: %w", err)
+	}
 	dbFile, ok := sqlite.DatabaseFile(cfg.Storage.DSN)
 	if !ok {
 		return fmt.Errorf("fixture: storage.dsn must name a database file, not %q", cfg.Storage.DSN)

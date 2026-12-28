@@ -10,8 +10,16 @@ configuration, and installs over 2.1.2 in place.
 - **`tessera setup` checks the admin name.** Setup wrote any admin name it
   was given, and a name the daemon refuses, such as one longer than 64
   characters, stopped the first start instead. Setup now applies the rules
-  every new user name gets and gives the same message. Run interactively,
-  it asks for the name again.
+  every new user name gets and gives the same message. At a terminal, it
+  asks for the name again.
+- **Setup checks its other answers too.** The probe subnets must be network
+  prefixes such as `192.0.2.0/24`, separated by commas if there are
+  several; anything else, including a trailing comment, used to be written
+  into the config as typed. The API port must be from 1 to 65535, `-bind`
+  must be `local` or `lan`, and the interface names and the UniFi URL
+  cannot contain control characters. At a terminal, setup asks again. From
+  flags or piped input, it stops with an error and writes nothing. Errors
+  name the question, never the answer.
 - **Admin names that YAML reads differently are written quoted.** Setup wrote
   the admin name into the config file as it was typed. A name starting with
   `#` was read back as a comment, so the install started with no admin, and
@@ -21,20 +29,31 @@ configuration, and installs over 2.1.2 in place.
 - **A piped password is read.** When the answers to an interactive setup
   came from a pipe rather than a terminal, the admin password line was lost
   and setup stopped, saying a password is required. It is now read in order
-  with the other answers.
+  with the other answers. A refused answer in piped input stops setup rather
+  than reading the next line as a second try, which would shift every later
+  answer by one.
 
 ### Database location
 
 - **A `file:` URI in `storage.dsn` works with `tessera run` and
   `tessera migrate`.** SQLite accepts `file:/var/lib/tessera/tessera.db`
-  and `file:///var/lib/tessera/tessera.db` as well as a plain path. With
-  such a URI, the daemon and `tessera migrate` looked for the data directory under
-  a path starting with `file:`, so they could not lock it and would not
-  start. They now find the directory the same way `tessera user reset-2fa`
-  does. The secret key, backups, restores, the saved listen address and
+  and `file:///var/lib/tessera/tessera.db` as well as a plain path. With an
+  absolute URI, or a relative one naming a subdirectory such as
+  `file:data/tessera.db`, the daemon and `tessera migrate` looked for the
+  data directory under a path starting with `file:`, so they could not lock
+  it and would not start. (A URI naming a file in the working directory,
+  such as `file:tessera.db`, worked.) They now find the directory the same
+  way `tessera user reset-2fa` does. The secret key, backups, restores, the saved listen address and
   `tessera fixture` use the same rule. A relative path, with or without
   `file:`, is relative to the directory Tessera is started in, as SQLite
   reads it.
+- **`file:` URIs that SQLite reads differently are refused.** A URI with a
+  `#` fragment, a `%` not followed by two hex digits, an escaped NUL, or
+  `mode=` or `vfs=` given twice could lock one directory while SQLite opened
+  a file somewhere else, or not at all. Tessera now refuses such a
+  `storage.dsn` with a message naming the problem, before it creates or
+  locks anything. Valid escapes such as `%20` resolve as SQLite resolves
+  them.
 - **A database opened through a `file:` URI is private.** A database named
   by a plain path is created readable only by its owner, and other users'
   access is removed from an existing one. A database named by a `file:` URI

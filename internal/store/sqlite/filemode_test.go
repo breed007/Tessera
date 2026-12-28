@@ -239,7 +239,10 @@ func TestDatabaseFile(t *testing.T) {
 		"file://localhost/var/lib/my%20data/tessera.db":            "/var/lib/my data/tessera.db",
 		"file:tessera.db":                                          "tessera.db",
 		"file:data/tessera.db?cache=shared":                        "data/tessera.db",
-		"file:tessera.db#part":                                     "tessera.db",
+		"file:a%20b/x%25zz.db":                                     "a b/x%zz.db",
+		"file:x%2Fy.db?_pragma=a(1)&_pragma=b(2)":                  "x/y.db",
+		"file:x.db?mode=%6demory":                                  "",
+		"file:tessera.db#part":                                     "",
 		"file::memory:":                                            "",
 		"file::memory:?cache=shared":                               "",
 		"file:x.db?mode=memory":                                    "",
@@ -286,5 +289,76 @@ func TestOpenFileURI(t *testing.T) {
 	}
 	if msg := err.Error(); !strings.Contains(msg, missing+":") || strings.Contains(msg, "_pragma") || strings.Contains(msg, "mode=") {
 		t.Errorf("error %q should name %s without the query", msg, missing)
+	}
+}
+
+// A file: URI SQLite would read differently from DatabaseFile is refused
+// before anything is created (2.1.3 QA), so the lock, the file modes and the
+// database cannot land in different places.
+func TestCheckDSNRefusesAmbiguousURIs(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, dsn := range []string{
+		"file:dup.db?mode=memory&mode=rwc",
+		"file:dup.db?vfs=memdb&vfs=unix",
+		"file:frag.db#x?mode=memory",
+		"file:a%20b/x%zz.db",
+		"file:x.db?%zz=1",
+		"file:x%0.db",
+		"file:x%00.db",
+		"file:x.db?mode=bogus",
+		"file://otherhost/x.db",
+	} {
+		if err := CheckDSN(dsn); err == nil || !strings.Contains(err.Error(), "storage.dsn") {
+			t.Errorf("CheckDSN(%q) = %v, want a storage.dsn error", dsn, err)
+		}
+		if st, err := Open(dsn); err == nil {
+			st.Close()
+			t.Errorf("Open(%q) succeeded", dsn)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) > 0 {
+		t.Errorf("refused DSNs created %v", entries)
+	}
+	for _, dsn := range []string{"tessera.db", "tessera.db?_pragma=x(1)", ":memory:", "file::memory:?cache=shared",
+		"file:x.db?_pragma=a(1)&_pragma=b(2)", "file:a%20b/x%25zz.db", "file:///var/lib/tessera/tessera.db?mode=ro"} {
+		if err := CheckDSN(dsn); err != nil {
+			t.Errorf("CheckDSN(%q) = %v", dsn, err)
+		}
+	}
+}
+
+// A valid escape opens the file SQLite decodes it to, 0600, in the
+// directory DatabaseFile names.
+func TestOpenEscapedFileURI(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "a b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	dsn := "file:a%20b/x%25zz.db"
+	st, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	path, _ := DatabaseFile(dsn)
+	if got := perm(t, filepath.Join(dir, path)); got != newFileMode {
+		t.Errorf("%s has mode %o, want %o", path, got, newFileMode)
+	}
+	if n, err := countMigrations(filepath.Join(dir, path)); err != nil || n == 0 {
+		t.Errorf("SQLite did not write %s: %d migrations, %v", path, n, err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "a b"))
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "x%zz.db") {
+			t.Errorf("unexpected file %s in a b", e.Name())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a%20b")); err == nil {
+		t.Error("a%20b was created")
 	}
 }

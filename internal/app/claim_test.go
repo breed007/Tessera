@@ -270,3 +270,27 @@ func TestInMemoryDSNTakesNoLock(t *testing.T) {
 		t.Errorf("migrate of an in-memory database left %v", entries)
 	}
 }
+
+// A file: URI SQLite would read differently is refused before the lock, by
+// the daemon and by migrate, and leaves nothing behind (2.1.3 QA).
+func TestAmbiguousFileURIIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, dsn := range []string{"file:dup.db?mode=memory&mode=rwc", "file:frag.db#x?mode=memory", "file:a%20b/x%zz.db"} {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		cfg := daemonConfig(dir, "127.0.0.1:0")
+		cfg.Storage.DSN = dsn
+		if a, err := NewDaemon(ctx, cfg, quiet); err == nil || !strings.Contains(err.Error(), "storage.dsn") {
+			if err == nil {
+				a.Close()
+			}
+			t.Errorf("daemon with %q → %v, want a storage.dsn error", dsn, err)
+		}
+		if err := Migrate(ctx, cfg, quiet); err == nil || !strings.Contains(err.Error(), "storage.dsn") {
+			t.Errorf("migrate with %q → %v, want a storage.dsn error", dsn, err)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) > 0 {
+			t.Errorf("%q left %v", dsn, entries)
+		}
+	}
+}

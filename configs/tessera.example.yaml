@@ -232,4 +232,6 @@ storage:
   # "file:///var/lib/tessera/tessera.db"). Either way, the directory holding
   # the file is the data directory: the lock, secret.key and backups live
   # there. An in-memory database (":memory:") keeps nothing and takes no lock.
+  # A file: URI with a # fragment, a % not followed by two hex digits, or
+  # mode= or vfs= given twice is refused: SQLite would read it differently.
   dsn: tessera.db

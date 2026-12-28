@@ -193,6 +193,9 @@ func becomeOwner(dbPath string) error {
 // owner may not be able to read the directory the command was started in.
 // A plain path keeps its query; a file: URI is written as file:<path>.
 func absoluteDSN(dsn string) (string, string, error) {
+	if err := sqlite.CheckDSN(dsn); err != nil {
+		return "", "", err
+	}
 	p, ok := sqlite.DatabaseFile(dsn)
 	if !ok {
 		return "", "", fmt.Errorf("storage.dsn must name a database file, not %q", dsn)

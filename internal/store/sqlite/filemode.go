@@ -2,8 +2,8 @@ package sqlite
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"strings"
 )
@@ -55,48 +55,142 @@ func FilePath(dsn string) (string, bool) {
 //     percent-decoded as SQLite decodes it.
 //
 // An in-memory database (":memory:", "file::memory:", "file:x?mode=memory",
-// "file:/x?vfs=memdb") names no file, and neither does a file: URI with a host other than
-// localhost, which SQLite refuses.
+// "file:/x?vfs=memdb") names no file. Nor does a DSN CheckDSN refuses;
+// callers check it first (Open does), so that is never mistaken for an
+// in-memory one.
 func DatabaseFile(dsn string) (string, bool) {
 	if p, ok := FilePath(dsn); ok {
 		return p, true
 	}
+	u, err := parseFileURI(dsn)
+	if err != nil || u.memory() || u.path == "" || u.path == "/" || strings.HasPrefix(u.path, ":memory:") {
+		return "", false
+	}
+	return u.path, true
+}
+
+// CheckDSN refuses a file: URI that SQLite would read differently from
+// DatabaseFile, so the lock, the file modes and the database could land in
+// different places: a fragment (#), a percent sign that does not start a
+// two-digit hex escape, an escaped NUL, a mode or vfs given twice (SQLite
+// takes the last, a reader of the URI the first), a host other than
+// localhost, or a mode SQLite does not know. A plain path or ":memory:" is
+// not a URI and passes.
+func CheckDSN(dsn string) error {
+	_, err := parseFileURI(dsn)
+	if errors.Is(err, errNotURI) {
+		return nil
+	}
+	return err
+}
+
+// parsedURI is a parsed file: URI DSN.
+type parsedURI struct {
+	path   string            // percent-decoded, "" for file::memory: and the like
+	params map[string]string // percent-decoded query, for mode and vfs
+}
+
+func (u parsedURI) memory() bool { return u.params["mode"] == "memory" || u.params["vfs"] == "memdb" }
+
+var errNotURI = errors.New("not a file: URI")
+
+// parseFileURI reads a file: URI the way SQLite's sqlite3ParseUri does,
+// and refuses what CheckDSN describes.
+func parseFileURI(dsn string) (parsedURI, error) {
 	rest, ok := strings.CutPrefix(dsn, "file:")
 	if !ok {
-		return "", false
+		return parsedURI{}, errNotURI
+	}
+	bad := func(why string) (parsedURI, error) {
+		return parsedURI{}, fmt.Errorf("storage.dsn: the file: URI %s; write it without, or use a plain path", why)
+	}
+	if strings.Contains(rest, "#") {
+		return bad("has a # fragment, which SQLite ignores the rest of the URI after")
 	}
 	rest, query, _ := strings.Cut(rest, "?")
-	rest, _, _ = strings.Cut(rest, "#")
-	if q, _ := url.ParseQuery(query); q.Get("mode") == "memory" || q.Get("vfs") == "memdb" {
-		return "", false
-	}
 	if a, ok := strings.CutPrefix(rest, "//"); ok {
 		host, path, _ := strings.Cut(a, "/")
 		if host != "" && host != "localhost" {
-			return "", false
+			return bad("names a host other than localhost, which SQLite refuses")
 		}
 		rest = "/" + path
 	}
-	if p, err := url.PathUnescape(rest); err == nil {
-		rest = p
+	path, err := uriUnescape(rest)
+	if err != nil {
+		return bad(err.Error())
 	}
-	if rest == "" || rest == "/" || strings.HasPrefix(rest, ":memory:") {
-		return "", false
+	u := parsedURI{path: path, params: map[string]string{}}
+	if query == "" {
+		return u, nil
 	}
-	return rest, true
+	for _, kv := range strings.Split(query, "&") {
+		k, v, _ := strings.Cut(kv, "=")
+		if k, err = uriUnescape(k); err == nil {
+			v, err = uriUnescape(v)
+		}
+		if err != nil {
+			return bad(err.Error())
+		}
+		if _, dup := u.params[k]; dup && (k == "mode" || k == "vfs") {
+			return bad("gives " + k + "= more than once")
+		}
+		u.params[k] = v
+	}
+	switch u.params["mode"] {
+	case "", "ro", "rw", "rwc", "memory":
+	default:
+		return bad("asks for a mode other than ro, rw, rwc or memory")
+	}
+	return u, nil
+}
+
+// uriUnescape decodes %HH escapes as SQLite does. SQLite copies a % that
+// does not start two hex digits as it is, where a URL reader would refuse
+// or decode it; such a % is refused so both agree. So is an escaped NUL,
+// which SQLite treats as the end of the name.
+func uriUnescape(s string) (string, error) {
+	if !strings.Contains(s, "%") {
+		return s, nil
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
+			return "", errors.New("has a % that is not followed by two hex digits (write a literal % as %25)")
+		}
+		c := unhex(s[i+1])<<4 | unhex(s[i+2])
+		if c == 0 {
+			return "", errors.New("has an escaped NUL (%00)")
+		}
+		b.WriteByte(c)
+		i += 2
+	}
+	return b.String(), nil
+}
+
+func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' }
+
+func unhex(c byte) byte {
+	switch {
+	case c <= '9':
+		return c - '0'
+	case c <= 'F':
+		return c - 'A' + 10
+	}
+	return c - 'a' + 10
 }
 
 // uriMode is the mode= a file: URI asks for ("ro", "rw", "rwc"), or "" for
 // a plain path or a URI that does not say, which SQLite opens as rwc.
 func uriMode(dsn string) string {
-	rest, ok := strings.CutPrefix(dsn, "file:")
-	if !ok {
+	u, err := parseFileURI(dsn)
+	if err != nil {
 		return ""
 	}
-	_, query, _ := strings.Cut(rest, "?")
-	query, _, _ = strings.Cut(query, "#")
-	q, _ := url.ParseQuery(query)
-	return q.Get("mode")
+	return u.params["mode"]
 }
 
 // ownedSiblings are the files beside the database that Tessera writes: its

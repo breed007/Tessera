@@ -39,6 +39,9 @@ type Store struct {
 // write, enforced foreign keys, and a busy timeout so the append path and the
 // reconcile transaction don't trip over each other under load.
 func Open(dsn string) (*Store, error) {
+	if err := CheckDSN(dsn); err != nil {
+		return nil, err
+	}
 	// A file: URI gets the same owner-only modes as a plain path, unless
 	// it opens read-only (nothing to create or change) or read-write
 	// without create (SQLite must not find a file it would not make).

@@ -4,15 +4,18 @@ import (
 	"bufio"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/user"
 	"strconv"
 	"strings"
 	"syscall"
 	"text/template"
+	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
@@ -46,6 +49,9 @@ func cmdSetup(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *bind != "local" && *bind != "lan" {
+		return errors.New("setup: -bind must be local or lan")
+	}
 
 	preflight()
 
@@ -68,17 +74,15 @@ func cmdSetup(args []string) error {
 			s.MgmtIface = defaultIface(nics)
 		}
 		s.ProbeSubnet = resolveProbeSubnet(*probeSubnet, s.MgmtIface, nics)
-	} else {
-		askInteractive(&s, in, nics)
-	}
-
-	// The name gets the rules every new user name gets, so a name the
-	// daemon would refuse at first run is refused here instead.
-	name, err := cleanAdminUser(s.AdminUser)
-	if err != nil {
+	} else if err := askInteractive(&s, in, nics, stdinIsTerminal()); err != nil {
 		return err
 	}
-	s.AdminUser = name
+
+	// Every answer is checked before anything is written, whether it came
+	// from a flag, a pipe or a terminal.
+	if err := checkAnswers(&s); err != nil {
+		return err
+	}
 	if s.AdminPass == "" {
 		return fmt.Errorf("setup: an admin password is required (use -admin-password or run interactively)")
 	}
@@ -131,13 +135,20 @@ type setupAnswers struct {
 	Token       string
 	MgmtIface   string
 	SpanNIC     string
-	ProbeSubnet string // "" = disabled
+	ProbeSubnet string // as answered: one prefix or a comma list; "" = disabled
 	UnifiURL    string
-	TLS         bool
-	SecretKey   string
+
+	// ProbeSubnets is ProbeSubnet checked and split (checkAnswers).
+	ProbeSubnets []string
+	TLS          bool
+	SecretKey    string
 }
 
-func askInteractive(s *setupAnswers, in *bufio.Reader, nics []nic) {
+// askInteractive asks the setup questions. On a terminal a refused answer
+// is asked for again. Piped, it is an error: the next line answers the next
+// question, so asking again would shift every answer after it (a refused
+// admin name would take the password line as the name).
+func askInteractive(s *setupAnswers, in *bufio.Reader, nics []nic, tty bool) error {
 	fmt.Println("Tessera setup — answer a few questions (Enter accepts the [default]).")
 	fmt.Println()
 
@@ -154,35 +165,126 @@ func askInteractive(s *setupAnswers, in *bufio.Reader, nics []nic) {
 		}
 		fmt.Printf("  %s%-12s %s\n", mark, n.name, n.cidr)
 	}
-	s.MgmtIface = ask(in, "Management interface (probes egress here)", def)
+	var err error
+	if s.MgmtIface, err = askChecked(in, tty, "Management interface (probes egress here)", def, defaultIface(nics), checkText("the management interface")); err != nil {
+		return err
+	}
 
 	// Optional SPAN/tap.
-	s.SpanNIC = ask(in, "SPAN/tap interface for passive capture (blank = none)", s.SpanNIC)
+	if s.SpanNIC, err = askChecked(in, tty, "SPAN/tap interface for passive capture (blank = none)", s.SpanNIC, "", checkText("the SPAN interface")); err != nil {
+		return err
+	}
 	if s.SpanNIC != "" {
 		fmt.Println("  note: passive capture needs a -tags pcap build; recorded in config either way.")
 	}
 
 	// Port + exposure.
-	s.Port = askInt(in, "API port", s.Port)
+	port, err := askChecked(in, tty, "API port", strconv.Itoa(s.Port), "10404", func(v string) error {
+		_, err := parsePort(v)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.Port, _ = parsePort(port)
 	s.LANBind = askYesNo(in, "Expose the UI on the LAN (not just localhost)?", s.LANBind)
 
-	// Admin account.
-	s.AdminUser = askAdminUser(in, s.AdminUser)
+	// Admin account. "admin" is offered after a refusal, so Enter (or the
+	// end of input) at a terminal moves on rather than asking forever.
+	if s.AdminUser, err = askChecked(in, tty, "Admin username", s.AdminUser, "admin", func(v string) error {
+		_, err := cleanAdminUser(v)
+		return err
+	}); err != nil {
+		return err
+	}
 	s.AdminPass = askPassword(in, "Admin password")
 
 	// Active probe.
 	subnetDef := subnetOf(s.MgmtIface, nics)
 	if askYesNo(in, "Actively probe a subnet to discover hosts now?", subnetDef != "") {
-		s.ProbeSubnet = ask(in, "  subnet (CIDR)", subnetDef)
+		if s.ProbeSubnet, err = askChecked(in, tty, "  subnet (CIDR, or several separated by commas)", subnetDef, subnetDef, func(v string) error {
+			_, err := parseSubnets(v)
+			return err
+		}); err != nil {
+			return err
+		}
 	}
 
 	// UniFi (optional).
 	if askYesNo(in, "Configure a UniFi controller?", s.UnifiURL != "") {
-		s.UnifiURL = ask(in, "  UniFi base URL", s.UnifiURL)
+		if s.UnifiURL, err = askChecked(in, tty, "  UniFi base URL", s.UnifiURL, "", checkText("the UniFi URL")); err != nil {
+			return err
+		}
 	}
 
 	// TLS (recommended when exposed on the LAN).
 	s.TLS = askYesNo(in, "Serve the UI over HTTPS (self-signed certificate)?", s.LANBind)
+	return nil
+}
+
+// checkAnswers refuses an answer setup cannot write safely and puts the
+// rest in the form written: the admin name cleaned (account.CleanUsername,
+// as for any new user name, so the daemon does not refuse it at first run)
+// and the subnets split. Its errors name the question, never the answer,
+// which may be a password typed one line too early.
+func checkAnswers(s *setupAnswers) error {
+	name, err := cleanAdminUser(s.AdminUser)
+	if err != nil {
+		return err
+	}
+	s.AdminUser = name
+	if _, err := parsePort(strconv.Itoa(s.Port)); err != nil {
+		return err
+	}
+	for _, f := range []struct{ what, v string }{
+		{"the management interface", s.MgmtIface},
+		{"the SPAN interface", s.SpanNIC},
+		{"the UniFi URL", s.UnifiURL},
+	} {
+		if err := checkText(f.what)(f.v); err != nil {
+			return err
+		}
+	}
+	s.ProbeSubnets, err = parseSubnets(s.ProbeSubnet)
+	return err
+}
+
+// checkText refuses an answer with a control character (a tab, a carriage
+// return, a newline from a flag): no interface name or URL has one, and one
+// written into the config can break it.
+func checkText(what string) func(string) error {
+	return func(v string) error {
+		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
+			return fmt.Errorf("setup: %s cannot contain control characters", what)
+		}
+		return nil
+	}
+}
+
+// parsePort reads an API port, 1 to 65535.
+func parsePort(v string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 1 || n > 65535 {
+		return 0, errors.New("setup: the API port must be a number from 1 to 65535")
+	}
+	return n, nil
+}
+
+// parseSubnets reads the probe subnet answer: one network prefix such as
+// 192.0.2.0/24, or several separated by commas. "" means none.
+func parseSubnets(v string) ([]string, error) {
+	if strings.TrimSpace(v) == "" {
+		return nil, nil
+	}
+	var out []string
+	for i, part := range strings.Split(v, ",") {
+		p, err := netip.ParsePrefix(strings.TrimSpace(part))
+		if err != nil {
+			return nil, fmt.Errorf("setup: probe subnet %d is not a network prefix such as 192.0.2.0/24", i+1)
+		}
+		out = append(out, p.String())
+	}
+	return out, nil
 }
 
 // ── preflight resource check (warn only; never blocks or changes anything) ────
@@ -326,14 +428,6 @@ func ask(in *bufio.Reader, label, def string) string {
 	return line
 }
 
-func askInt(in *bufio.Reader, label string, def int) int {
-	v := ask(in, label, strconv.Itoa(def))
-	if n, err := strconv.Atoi(v); err == nil {
-		return n
-	}
-	return def
-}
-
 func askYesNo(in *bufio.Reader, label string, def bool) bool {
 	d := "y/N"
 	if def {
@@ -351,18 +445,21 @@ func askYesNo(in *bufio.Reader, label string, def bool) bool {
 	}
 }
 
-// askAdminUser asks for the admin name until it is one the daemon will
-// take. After a refusal it offers "admin", so Enter (or the end of piped
-// input) moves on rather than asking forever.
-func askAdminUser(in *bufio.Reader, def string) string {
+// askChecked asks until check accepts the answer. On a terminal a refusal
+// is shown and the question asked again, offering fallback. Piped (tty
+// false), the refusal is returned: the next line answers the next question.
+func askChecked(in *bufio.Reader, tty bool, label, def, fallback string, check func(string) error) (string, error) {
 	for {
-		name := ask(in, "Admin username", def)
-		_, err := cleanAdminUser(name)
+		v := ask(in, label, def)
+		err := check(v)
 		if err == nil {
-			return name
+			return v, nil
+		}
+		if !tty {
+			return "", err
 		}
 		fmt.Printf("  %v\n", err)
-		def = "admin"
+		def = fallback
 	}
 }
 
@@ -480,9 +577,9 @@ sensor:
   dedupe_window_ms: 50
 
 active_probe:
-{{- if .ProbeSubnet}}
+{{- if .ProbeSubnets}}
   enabled: true
-  subnets: [{{.ProbeSubnet}}]
+  subnets: [{{range $i, $n := .ProbeSubnets}}{{if $i}}, {{end}}{{yaml $n}}{{end}}]
   interface: {{yaml .MgmtIface}}
   icmp: true
   tcp_ports: [22, 80, 443, 445, 3389, 161]

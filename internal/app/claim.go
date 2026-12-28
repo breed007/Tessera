@@ -91,8 +91,13 @@ func dataDirOf(dsn string) (string, bool) {
 }
 
 // lockStore takes the data directory lock for the configured database, or
-// returns nil without one for an in-memory database.
+// returns nil without one for an in-memory database. A file: URI that
+// SQLite would read differently is refused first, so the lock is never taken
+// on one directory while SQLite opens a file in another.
 func lockStore(cfg config.Config) (*os.File, error) {
+	if err := sqlite.CheckDSN(cfg.Storage.DSN); err != nil {
+		return nil, err
+	}
 	dir, ok := dataDirOf(cfg.Storage.DSN)
 	if !ok {
 		return nil, nil

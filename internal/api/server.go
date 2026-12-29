@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -89,6 +90,7 @@ type TLSOptions struct {
 // Server is the HTTP(S) server.
 type Server struct {
 	restoreOutcome *restorestatus.Status // this start's restore attempt (Options.RestoreOutcome)
+	prevStatWarn   sync.Once             // the WARN for a .prev that cannot be checked, once per process
 	store          store.Store
 	exclusions     *exclusion.Registry
 	sink           *observation.Sink

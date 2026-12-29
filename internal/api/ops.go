@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -242,16 +243,34 @@ func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
 		// back by hand, so the live data is no longer the backup's. Say
 		// so rather than describe data that may not be there.
 		if v.Status != nil && v.Status.Outcome == restorestatus.Restored && v.Status.Previous != "" {
-			if _, err := os.Lstat(v.Status.Previous); err != nil {
+			switch _, err := lstatPrev(v.Status.Previous); {
+			case err == nil:
+			case errors.Is(err, fs.ErrNotExist):
 				cp := *v.Status
 				cp.Previous = ""
 				cp.Superseded = true
 				v.Status = &cp
+			default:
+				// Unreadable is not gone: a permission problem or an I/O
+				// error says nothing about where the data went. Keep the
+				// wording and say so once, naming only the file.
+				s.prevStatWarn.Do(func() {
+					cause := err
+					var pe *fs.PathError
+					if errors.As(err, &pe) {
+						cause = pe.Err
+					}
+					s.log.Warn("restore status: could not check the replaced database", "file", filepath.Base(v.Status.Previous), "err", cause)
+				})
 			}
 		}
 	}
 	writeJSON(w, http.StatusOK, v)
 }
+
+// lstatPrev is os.Lstat; tests replace it to fail as an unreadable disk
+// does.
+var lstatPrev = os.Lstat
 
 // handleRestoreCancel deletes a staged restore that has not been applied,
 // such as one kept for another try after a full disk, so the next start

@@ -43,7 +43,15 @@ func TestMigrateCanceledPartWayIsConsistent(t *testing.T) {
 		}
 		_ = st.Close()
 
-		st, err = Open(path)
+		// The interrupted statement can hold SQLite's lock for a moment
+		// after Close in this process; a real restart is a new process,
+		// which the lock does not outlive. Wait it out here.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			if st, err = Open(path); err == nil || time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

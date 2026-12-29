@@ -215,6 +215,14 @@ func (c *claim) takeListener(addr string) net.Listener {
 }
 
 // release lets go of everything still held.
+// lockFile is the held data directory lock, or nil (nil-safe).
+func (c *claim) lockFile() *os.File {
+	if c == nil {
+		return nil
+	}
+	return c.lock
+}
+
 func (c *claim) release() {
 	if c == nil {
 		return

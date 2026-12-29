@@ -113,17 +113,26 @@ configuration, and installs over 2.1.2 in place.
   followed by a restart destroyed the original key, and every stored
   controller credential and authenticator key became unreadable. With
   mode `000` the error said only that the key could not be written, which
-  hid the failed read. Now a key is generated only when the file does not
-  exist. A file that cannot be read stops the start with a message naming
-  the file and the read error (status 1, retried, since permissions can be
-  fixed). An empty or invalid file is refused with status 78 and a message
-  naming the file. Either way the file is left alone. To recover, restore
+  hid the failed read. Now a key is generated only when nothing at all
+  exists at that name. A file that cannot be read stops the start with a
+  message naming the file and the read error (status 1, retried, since
+  permissions can be fixed). So does a symbolic link to a file that does
+  not exist, which may point into a mount that is not up yet; the message
+  names the link's target, and no key is created through the link. An
+  empty or invalid file, a directory, a FIFO or another special file, or a
+  symbolic link loop is refused with status 78 and a message naming the
+  file. Either way the file is left alone. To recover, restore
   `secret.key` from a backup or set `TESSERA_SECRET_KEY` to the key.
-- **A new `secret.key` is written safely.** It is written to a temporary
-  file in the data directory, synced, and linked into place only if no
-  `secret.key` exists yet. A crash can no longer leave an empty or partial
-  key, and two starts at once agree on one key instead of each writing
-  its own.
+- **A new `secret.key` is written safely.** Tessera creates it only while
+  it holds the data directory lock, so two starts cannot each write their
+  own key. The key is written to a temporary file in the data directory
+  (`.secret.key-` followed by digits, mode `0600`), synced to disk, and
+  renamed to `secret.key`, and the directory is synced. A crash can no
+  longer leave an empty or partial key. A temporary file left by a crash
+  is removed at the next start; only regular files with exactly that kind
+  of name are touched, and symbolic links are never followed. The data
+  directory needs a file system that supports locking (as before) and
+  rename; hard links are not needed, so FAT32 and exFAT work.
 
 ### API
 
@@ -143,10 +152,12 @@ configuration, and installs over 2.1.2 in place.
     a symbolic link loop, passes through a file, or has an unsafe mode or
     owner on it or a directory above it;
   - a `storage.dsn` that is refused or names an unsupported driver;
-  - a malformed `TESSERA_SECRET_KEY`, or a `secret.key` file that is empty
-    or does not hold a valid key (the message names the file);
+  - a malformed `TESSERA_SECRET_KEY`, or a `secret.key` that is empty,
+    does not hold a valid key, is a directory, FIFO or other special file,
+    or is a symbolic link loop (the message names the file);
   - a config file that does not parse or validate, or a `-config` path
-    that is a directory.
+    that is a directory (for every command, `demo` and `fixture`
+    included).
 
   `systemctl status tessera` and the journal give the reason. Fix it, then
   run `systemctl restart tessera`.
@@ -155,8 +166,8 @@ configuration, and installs over 2.1.2 in place.
   the service keeps retrying while a mount comes up or a certificate is
   renewed. These are a config file, TLS certificate or key, `secret.key`
   or `TMPDIR` that is missing or cannot be read (a missing `secret.key` is
-  still created on first start), and a certificate and key that do not
-  match.
+  still created on first start), a `secret.key` that is a symbolic link to
+  nothing, and a certificate and key that do not match.
 
   `tessera migrate`, `tessera user reset-2fa` and `tessera fixture` follow
   the same rule.

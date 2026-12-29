@@ -22,10 +22,11 @@ RestartSec=3
 # (often a second Tessera), the data directory cannot be locked at all, or
 # the configuration's content is refused (an unsafe, relative or non-
 # directory TMPDIR, a refused storage.dsn or driver, a malformed
-# TESSERA_SECRET_KEY or secret.key file, a config file that does not parse
-# or is a directory). Restarting cannot fix any of them, so don't;
-# the journal says which one. A file that is missing or unreadable, such as
-# a TLS certificate on a mount not ready yet, exits 1 and is retried.
+# TESSERA_SECRET_KEY, a secret.key that is invalid or not a regular file,
+# a config file that does not parse or is a directory). Restarting cannot
+# fix any of them, so don't; the journal says which one. A file that is
+# missing or unreadable, such as a TLS certificate or a symlinked secret.key
+# on a mount not ready yet, exits 1 and is retried.
 RestartPreventExitStatus=78
 
 # Secrets (TESSERA_API_TOKEN, TESSERA_UNIFI_*, TESSERA_FINGERBANK_KEY, ...)

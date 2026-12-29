@@ -7,10 +7,47 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/breed007/Tessera/internal/secret"
 )
+
+// lockFor takes the data directory lock for dir, as a start does, and
+// releases it when the test ends.
+func lockFor(t *testing.T, dir string) *os.File {
+	t.Helper()
+	f, err := lockDataDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// others lists dir's entries other than the lock file.
+func others(dir string) []string {
+	var out []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != lockFileName {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// The key is only touched with the data directory lock held.
+func TestMasterKeyNeedsTheLock(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := loadOrCreateMasterKey(dir, nil); err == nil {
+		t.Fatal("created a key without the lock")
+	}
+	if left := others(dir); len(left) > 0 {
+		t.Errorf("left %v", left)
+	}
+}
 
 // secret.key is never written over (2.1.3 QA: a key that could not be read
 // was replaced, and every stored secret was lost with it).
@@ -38,7 +75,7 @@ func TestMasterKeyFileIsNeverReplaced(t *testing.T) {
 			if err := os.Chmod(path, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := loadOrCreateMasterKey(dir)
+			_, err := loadOrCreateMasterKey(dir, lockFor(t, dir))
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -55,18 +92,114 @@ func TestMasterKeyFileIsNeverReplaced(t *testing.T) {
 			if b, _ := os.ReadFile(path); string(b) != tc.body {
 				t.Errorf("secret.key was changed to %q", b)
 			}
-			if entries, _ := os.ReadDir(dir); len(entries) != 1 {
-				t.Errorf("left %v in the data directory", entries)
+			if left := others(dir); len(left) != 1 {
+				t.Errorf("left %v in the data directory", left)
 			}
 		})
 	}
 }
 
-// A missing key is created 0600; an existing valid one is used as it is.
+// secret.key that exists but is not a regular file is never replaced and
+// never read as a key. A link to nothing may point into a mount that is not
+// up yet (exit 1, retried); a directory or a FIFO is permanent (exit 78).
+// Each ends at once: the dangling link used to loop forever.
+func TestMasterKeyNotARegularFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		make    func(t *testing.T, dir, path string)
+		refused bool
+	}{
+		"dangling symlink": {func(t *testing.T, dir, path string) {
+			if err := os.Symlink(filepath.Join(dir, "secrets", "tessera.key"), path); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"directory": {func(t *testing.T, dir, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"fifo": {func(t *testing.T, dir, path string) {
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
+				t.Skipf("mkfifo: %v", err)
+			}
+		}, true},
+		"symlink to a directory": {func(t *testing.T, dir, path string) {
+			if err := os.Mkdir(filepath.Join(dir, "d"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(dir, "d"), path); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"symlink loop": {func(t *testing.T, dir, path string) {
+			if err := os.Symlink(path, path); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "secret.key")
+			tc.make(t, dir, path)
+			before, _ := os.Lstat(path)
+			start := time.Now()
+			_, err := loadOrCreateMasterKey(dir, lockFor(t, dir))
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			if time.Since(start) > 2*time.Second {
+				t.Errorf("took %v", time.Since(start))
+			}
+			if errors.Is(err, ErrConfig) != tc.refused {
+				t.Errorf("ErrConfig = %v, want %v: %v", errors.Is(err, ErrConfig), tc.refused, err)
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Errorf("error does not name %s: %v", path, err)
+			}
+			after, err := os.Lstat(path)
+			if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+				t.Errorf("secret.key was changed (%v)", err)
+			}
+			for _, n := range others(dir) {
+				if strings.HasPrefix(n, keyTempPrefix) {
+					t.Errorf("temporary file %s left behind", n)
+				}
+			}
+		})
+	}
+}
+
+// A symlink to a valid key is read through and left as it is.
+func TestMasterKeySymlinkToValidKey(t *testing.T) {
+	dir := t.TempDir()
+	key := secret.GenerateKey()
+	target := filepath.Join(dir, "elsewhere.key")
+	if err := os.WriteFile(target, []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "secret.key")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadOrCreateMasterKey(dir, lockFor(t, dir))
+	if err != nil || got != key {
+		t.Fatalf("load = %q, %v; want the linked key", got, err)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the symbolic link was replaced")
+	}
+	if b, _ := os.ReadFile(target); string(b) != key+"\n" {
+		t.Error("the linked key was rewritten")
+	}
+}
+
+// A missing key is created 0600 by rename, so it needs no hard links (FAT32
+// and exFAT have none); an existing valid one is used as it is.
 func TestMasterKeyCreatedOnceAndKept(t *testing.T) {
 	dir := t.TempDir()
+	lock := lockFor(t, dir)
 	path := filepath.Join(dir, "secret.key")
-	key, err := loadOrCreateMasterKey(dir)
+	key, err := loadOrCreateMasterKey(dir, lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,16 +213,17 @@ func TestMasterKeyCreatedOnceAndKept(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("secret.key mode = %o, want 600", fi.Mode().Perm())
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
-		t.Errorf("temporary file left behind: %v", entries)
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
+		t.Errorf("secret.key has %d links, want 1 (renamed, not linked)", st.Nlink)
 	}
-	before, _ := os.ReadFile(path)
-	// An existing key without a trailing newline stays exactly as written.
-	if err := os.WriteFile(path, bytes.TrimSpace(before), 0o600); err != nil {
+	if left := others(dir); len(left) != 1 {
+		t.Errorf("temporary file left behind: %v", left)
+	}
+	if err := os.WriteFile(path, []byte(key), 0o600); err != nil { // no trailing newline
 		t.Fatal(err)
 	}
-	before, _ = os.ReadFile(path)
-	again, err := loadOrCreateMasterKey(dir)
+	before, _ := os.ReadFile(path)
+	again, err := loadOrCreateMasterKey(dir, lock)
 	if err != nil || again != key {
 		t.Fatalf("second load = %q, %v; want the same key", again, err)
 	}
@@ -98,7 +232,8 @@ func TestMasterKeyCreatedOnceAndKept(t *testing.T) {
 	}
 }
 
-// Starts racing on a missing key agree on one key.
+// Starts racing on a missing key are serialized by the data directory lock
+// and agree on one key.
 func TestMasterKeyConcurrentCreate(t *testing.T) {
 	dir := t.TempDir()
 	keys := make([]string, 8)
@@ -107,7 +242,21 @@ func TestMasterKeyConcurrentCreate(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			k, err := loadOrCreateMasterKey(dir)
+			var lock *os.File
+			for deadline := time.Now().Add(10 * time.Second); ; {
+				f, err := lockDataDir(dir)
+				if err == nil {
+					lock = f
+					break
+				}
+				if !errors.Is(err, ErrInUse) || time.Now().After(deadline) {
+					t.Error(err)
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			defer lock.Close()
+			k, err := loadOrCreateMasterKey(dir, lock)
 			if err != nil {
 				t.Error(err)
 			}
@@ -120,8 +269,47 @@ func TestMasterKeyConcurrentCreate(t *testing.T) {
 			t.Fatalf("racing starts got different keys: %q", keys)
 		}
 	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
-		t.Errorf("left %v in the data directory", entries)
+	if left := others(dir); len(left) != 1 {
+		t.Errorf("left %v in the data directory", left)
+	}
+}
+
+// Temporary files a crash left while creating the key are removed at the
+// next start: only regular files named exactly like them.
+func TestMasterKeyLeftoversRemoved(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".secret.key-123456")
+	write(".secret.key-")     // no suffix: not ours
+	write(".secret.key-12ab") // not the pattern
+	write("secret.key.bak")   // an operator's copy
+	outside := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, ".secret.key-999")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".secret.key-42"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadOrCreateMasterKey(dir, lockFor(t, dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".secret.key-123456")); !os.IsNotExist(err) {
+		t.Error("leftover temporary file not removed")
+	}
+	for _, keep := range []string{".secret.key-", ".secret.key-12ab", "secret.key.bak", ".secret.key-999", ".secret.key-42"} {
+		if _, err := os.Lstat(filepath.Join(dir, keep)); err != nil {
+			t.Errorf("%s was removed", keep)
+		}
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep" {
+		t.Error("a symbolic link was followed")
 	}
 }
 

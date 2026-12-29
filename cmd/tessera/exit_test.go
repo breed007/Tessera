@@ -73,3 +73,20 @@ func TestConfigExitStatusAgreesAcrossCommands(t *testing.T) {
 		}
 	}
 }
+
+// A -config that is a directory is refused (78) by every command that
+// reads a config, including the ones where the config is optional.
+func TestConfigDirectoryRefusedEverywhere(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(t.TempDir())
+	for name, args := range map[string][]string{
+		"fixture": {"fixture", "-config", dir, "-subject", "00:00:5e:00:53:01"},
+		"demo":    {"demo", "-config", dir, "-data", filepath.Join(t.TempDir(), "demo")},
+	} {
+		var err error
+		_ = captureStderr(t, func() { err = run(args) })
+		if code, _ := exitFor(err); err == nil || code != 78 {
+			t.Errorf("%s: exit %d (%v), want 78", name, code, err)
+		}
+	}
+}

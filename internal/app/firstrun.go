@@ -14,85 +14,148 @@ import (
 	"github.com/breed007/Tessera/internal/secret"
 )
 
+// keyFileName is the master key's file in the data directory, and
+// keyTempPrefix starts the name of the temporary file a new key is written
+// to before it is renamed into place.
+const (
+	keyFileName   = "secret.key"
+	keyTempPrefix = ".secret.key-"
+)
+
 // loadOrCreateMasterKey returns the settings-secret master key. When no key is
 // supplied via env, one is generated and persisted in the data dir (0600) so
 // secrets-at-rest works out of the box for .deb/Docker first runs without an env
 // var to manage. The operator can still override with TESSERA_SECRET_KEY or
 // back up the file. (§M11)
 //
-// A key is generated only when the file does not exist. An existing file is
-// never written over: replacing a key that could not be read would make every
-// stored credential and authenticator key unreadable for good. A file that
-// cannot be read fails the start (exit 1, retried: permissions or a mount can
-// be fixed); one that is empty or not a key is refused (exit 78).
-func loadOrCreateMasterKey(dataDir string) (string, error) {
-	path := filepath.Join(dataDir, "secret.key")
+// The caller must hold the data directory lock (lock, as proof). Under it no
+// other Tessera can create the key at the same time, so the key is written
+// to a temporary file and renamed into place, which works on every file
+// system, including ones without hard links such as FAT32 and exFAT.
+//
+// An existing secret.key is never written over: replacing a key that could
+// not be read would make every stored credential and authenticator key
+// unreadable for good. How each kind of file that is not a usable key ends
+// the start:
+//
+//   - missing (nothing at the name): a key is created;
+//   - a regular file that cannot be read: exit 1, retried, since
+//     permissions or a mount can be fixed;
+//   - a symbolic link to nothing: exit 1, retried, since it may point into
+//     a mount that is not up yet; a key is never created through it;
+//   - empty, only spaces or not a key, a directory, a FIFO, a socket or a
+//     device, or a symbolic link loop or one onto any of those: refused
+//     (exit 78), since no retry turns them into a key.
+func loadOrCreateMasterKey(dataDir string, lock *os.File) (string, error) {
+	if lock == nil {
+		return "", errors.New("app: internal error: secret.key is read without the data directory lock")
+	}
+	path := filepath.Join(dataDir, keyFileName)
 	const recover = "restore secret.key from a backup, or set TESSERA_SECRET_KEY to the key; do not delete the file unless no stored secret needs it"
-	b, err := os.ReadFile(path)
+	removeKeyLeftovers(dataDir)
+
+	fi, err := os.Lstat(path)
 	switch {
-	case err == nil:
-		k := strings.TrimSpace(string(b))
-		if k == "" {
-			return "", Refused(fmt.Errorf("app: master key file %s is empty; %s", path, recover))
+	case errors.Is(err, fs.ErrNotExist):
+		return createMasterKey(dataDir, path)
+	case err != nil:
+		return "", fmt.Errorf("app: cannot inspect the master key file %s: %w", path, err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		target, _ := os.Readlink(path)
+		tfi, err := os.Stat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", fmt.Errorf("app: the master key file %s is a symbolic link to %s, which does not exist; mount or restore it, or set TESSERA_SECRET_KEY (no new key is created through a link)", path, target)
+		case errors.Is(err, syscall.ELOOP):
+			return "", Refused(fmt.Errorf("app: the master key file %s is a symbolic link loop; %s", path, recover))
+		case err != nil:
+			return "", fmt.Errorf("app: cannot follow the master key file %s to %s: %w", path, target, err)
 		}
-		if _, err := secret.New(k); err != nil {
-			return "", Refused(fmt.Errorf("app: master key file %s does not hold a valid key (%v); %s", path, err, recover))
-		}
-		return k, nil
-	case !errors.Is(err, fs.ErrNotExist):
+		fi = tfi
+	}
+	if !fi.Mode().IsRegular() {
+		return "", Refused(fmt.Errorf("app: the master key file %s is not a regular file (%s); %s", path, fi.Mode().Type(), recover))
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
 		return "", fmt.Errorf("app: cannot read the master key file %s: %w; make it readable by the user Tessera runs as (it is not replaced)", path, err)
 	}
+	k := strings.TrimSpace(string(b))
+	if k == "" {
+		return "", Refused(fmt.Errorf("app: master key file %s is empty; %s", path, recover))
+	}
+	if _, err := secret.New(k); err != nil {
+		return "", Refused(fmt.Errorf("app: master key file %s does not hold a valid key (%v); %s", path, err, recover))
+	}
+	return k, nil
+}
+
+// createMasterKey writes a new key to path, which the caller has just found
+// missing while holding the data directory lock. The key goes to a
+// temporary file in the same directory, 0600, is synced, and is renamed into
+// place; then the directory is synced so the name survives a crash. A crash
+// part way leaves a temporary file, never an empty or partial secret.key.
+func createMasterKey(dataDir, path string) (string, error) {
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return "", err
 	}
 	key := secret.GenerateKey()
-	switch err := writeNewSecret(path, []byte(key+"\n")); {
-	case err == nil:
-		return key, nil
-	case errors.Is(err, fs.ErrExist):
-		// Another start created it first: use that one.
-		return loadOrCreateMasterKey(dataDir)
-	default:
+	tmp, err := os.CreateTemp(dataDir, keyTempPrefix+"*")
+	if err != nil {
 		return "", fmt.Errorf("app: write master key: %w", err)
 	}
-}
-
-// writeNewSecret creates path holding data, 0600, only if path does not
-// exist (fs.ErrExist otherwise). The data goes to a temporary file in the
-// same directory, is synced, and is linked into place, so a crash never
-// leaves path empty or partial and two starts cannot both write it. The
-// directory is synced afterward so the new name survives a crash.
-func writeNewSecret(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
+	done := false
+	defer func() {
+		if !done {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
-		return err
+		return "", fmt.Errorf("app: write master key: %w", err)
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := tmp.WriteString(key + "\n"); err != nil {
 		tmp.Close()
-		return err
+		return "", fmt.Errorf("app: write master key: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return err
+		return "", fmt.Errorf("app: write master key: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return "", fmt.Errorf("app: write master key: %w", err)
 	}
-	// link, unlike rename, fails when path exists.
-	if err := os.Link(tmp.Name(), path); err != nil {
-		return err
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return "", fmt.Errorf("app: write master key: %w", err)
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
+	done = true
+	if d, err := os.Open(dataDir); err == nil {
+		_ = d.Sync() // best effort: not every file system syncs a directory
 		_ = d.Close()
 	}
-	return nil
+	return key, nil
+}
+
+// removeKeyLeftovers deletes temporary files a crash while creating the key
+// left in the data directory. The caller holds the lock, so none of them is
+// in use. Only regular files named exactly like createMasterKey's temporary
+// files are removed, judged by Lstat, so a symbolic link is never followed.
+func removeKeyLeftovers(dataDir string) {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), keyTempPrefix)
+		if !ok || rest == "" || strings.Trim(rest, "0123456789") != "" {
+			continue
+		}
+		p := filepath.Join(dataDir, e.Name())
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 // newSetupToken generates the one-time first-run setup token and persists it to a

@@ -151,6 +151,11 @@ func loadConfig(args []string, name string, required bool) (config.Config, *slog
 			return config.Config{}, log, err
 		}
 	}
+	// A config path that is a directory is refused for every command, as
+	// requireConfigFile refuses it for the ones that need a config.
+	if fi, err := os.Stat(*path); *path != "" && err == nil && fi.IsDir() {
+		return config.Config{}, log, app.Refused(fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", name, *path))
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
 		// A file that cannot be read may be on a mount not ready yet, so it

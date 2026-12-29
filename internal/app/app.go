@@ -78,10 +78,21 @@ type App struct {
 // bootstraps the admin user, and constructs the enabled collectors from the
 // EFFECTIVE config. The caller owns the lifecycle via Run/Close.
 //
-// New is for the tools that open an install's database (fixture, demo). The
-// daemon starts with NewDaemon.
+// New takes the data directory lock, as NewDaemon does, but binds no port.
+// The lock is what makes creating secret.key safe. `tessera run` and
+// `tessera demo` start with NewDaemon.
 func New(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*App, error) {
-	return newApp(ctx, fileCfg, log, nil)
+	lock, err := lockStore(fileCfg)
+	if err != nil {
+		return nil, err
+	}
+	held := &claim{lock: lock}
+	a, err := newApp(ctx, fileCfg, log, held)
+	if err != nil {
+		held.release()
+		return nil, err
+	}
+	return a, nil
 }
 
 // NewDaemon is New for `tessera run`. It first locks the data directory and
@@ -154,7 +165,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	if masterKey == "" {
 		if !onDisk {
 			masterKey = secret.GenerateKey()
-		} else if masterKey, err = loadOrCreateMasterKey(dataDir); err != nil {
+		} else if masterKey, err = loadOrCreateMasterKey(dataDir, held.lockFile()); err != nil {
 			_ = st.Close()
 			return nil, err
 		}

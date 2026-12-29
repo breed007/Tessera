@@ -20,9 +20,10 @@ Restart=always
 RestartSec=3
 # Exit status 78: the port or the data directory is held by another process
 # (often a second Tessera), the data directory cannot be locked at all, or
-# the configuration's content is refused (an unsafe or relative TMPDIR, a
-# refused storage.dsn or driver, a malformed TESSERA_SECRET_KEY, a config
-# file that does not parse). Restarting cannot fix any of them, so don't;
+# the configuration's content is refused (an unsafe, relative or non-
+# directory TMPDIR, a refused storage.dsn or driver, a malformed
+# TESSERA_SECRET_KEY or secret.key file, a config file that does not parse
+# or is a directory). Restarting cannot fix any of them, so don't;
 # the journal says which one. A file that is missing or unreadable, such as
 # a TLS certificate on a mount not ready yet, exits 1 and is retried.
 RestartPreventExitStatus=78

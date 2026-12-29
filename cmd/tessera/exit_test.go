@@ -56,9 +56,10 @@ func TestConfigExitStatusAgreesAcrossCommands(t *testing.T) {
 			cfg  string
 			code int
 		}{
-			"missing config": {missing, 1},
-			"broken config":  {broken, 78},
-			"refused DSN":    {badDSN, 78},
+			"missing config":  {missing, 1},
+			"config is a dir": {dir, 78},
+			"broken config":   {broken, 78},
+			"refused DSN":     {badDSN, 78},
 		} {
 			var err error
 			_ = captureStderr(t, func() { err = run(args(tc.cfg)) })

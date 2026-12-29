@@ -186,7 +186,8 @@ func requireConfigFile(cmd, path string) error {
 	case err != nil:
 		return fmt.Errorf("%s: config file: %w", cmd, err)
 	case fi.IsDir():
-		return fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", cmd, path)
+		// A refusal (exit 78): no retry turns a directory into a file.
+		return app.Refused(fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", cmd, path))
 	}
 	return nil
 }

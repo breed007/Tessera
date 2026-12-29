@@ -3,7 +3,9 @@ package app
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,21 +19,80 @@ import (
 // secrets-at-rest works out of the box for .deb/Docker first runs without an env
 // var to manage. The operator can still override with TESSERA_SECRET_KEY or
 // back up the file. (§M11)
+//
+// A key is generated only when the file does not exist. An existing file is
+// never written over: replacing a key that could not be read would make every
+// stored credential and authenticator key unreadable for good. A file that
+// cannot be read fails the start (exit 1, retried: permissions or a mount can
+// be fixed); one that is empty or not a key is refused (exit 78).
 func loadOrCreateMasterKey(dataDir string) (string, error) {
 	path := filepath.Join(dataDir, "secret.key")
-	if b, err := os.ReadFile(path); err == nil {
-		if k := strings.TrimSpace(string(b)); k != "" {
-			return k, nil
+	const recover = "restore secret.key from a backup, or set TESSERA_SECRET_KEY to the key; do not delete the file unless no stored secret needs it"
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		k := strings.TrimSpace(string(b))
+		if k == "" {
+			return "", Refused(fmt.Errorf("app: master key file %s is empty; %s", path, recover))
 		}
+		if _, err := secret.New(k); err != nil {
+			return "", Refused(fmt.Errorf("app: master key file %s does not hold a valid key (%v); %s", path, err, recover))
+		}
+		return k, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("app: cannot read the master key file %s: %w; make it readable by the user Tessera runs as (it is not replaced)", path, err)
 	}
-	key := secret.GenerateKey()
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+	key := secret.GenerateKey()
+	switch err := writeNewSecret(path, []byte(key+"\n")); {
+	case err == nil:
+		return key, nil
+	case errors.Is(err, fs.ErrExist):
+		// Another start created it first: use that one.
+		return loadOrCreateMasterKey(dataDir)
+	default:
 		return "", fmt.Errorf("app: write master key: %w", err)
 	}
-	return key, nil
+}
+
+// writeNewSecret creates path holding data, 0600, only if path does not
+// exist (fs.ErrExist otherwise). The data goes to a temporary file in the
+// same directory, is synced, and is linked into place, so a crash never
+// leaves path empty or partial and two starts cannot both write it. The
+// directory is synced afterward so the new name survives a crash.
+func writeNewSecret(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// link, unlike rename, fails when path exists.
+	if err := os.Link(tmp.Name(), path); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 // newSetupToken generates the one-time first-run setup token and persists it to a
@@ -105,14 +166,25 @@ func privateTempRoot(tmp string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(tmp)
 	if err != nil {
-		return "", fmt.Errorf("app: in-memory database: temporary directory: %w; %s", err, fix)
+		// EvalSymlinks does not say why in a form errors.Is can test, so
+		// ask stat: a symlink loop or a file where a directory should be is
+		// the setting's fault and no retry fixes it; anything else (not
+		// there yet, no permission) might clear up.
+		_, serr := os.Stat(tmp)
+		switch {
+		case errors.Is(serr, syscall.ELOOP):
+			return "", Refused(fmt.Errorf("app: in-memory database: the temporary directory %s is a symbolic link loop; %s", tmp, fix))
+		case errors.Is(serr, syscall.ENOTDIR):
+			return "", Refused(fmt.Errorf("app: in-memory database: the temporary directory %s passes through a file that is not a directory; %s", tmp, fix))
+		}
+		return "", fmt.Errorf("app: in-memory database: temporary directory %s: %w; %s", tmp, err, fix)
 	}
 	fi, err := os.Stat(resolved)
 	if err != nil {
-		return "", fmt.Errorf("app: in-memory database: temporary directory: %w; %s", err, fix)
+		return "", fmt.Errorf("app: in-memory database: temporary directory %s: %w; %s", resolved, err, fix)
 	}
 	if !fi.IsDir() {
-		return "", fmt.Errorf("app: in-memory database: the temporary directory %s is not a directory; %s", resolved, fix)
+		return "", Refused(fmt.Errorf("app: in-memory database: the temporary directory %s is not a directory; %s", resolved, fix))
 	}
 	// The same rule holds for every directory above it: another user who
 	// can rename an entry anywhere on the path can swap the whole subtree.

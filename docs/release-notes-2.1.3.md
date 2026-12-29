@@ -105,6 +105,26 @@ configuration, and installs over 2.1.2 in place.
   runs take no lock, so it could not tell a leftover from a directory
   another running instance is using.
 
+### Secret key
+
+- **A `secret.key` Tessera cannot use is never replaced.** If the master
+  key file could not be read, or was empty or held only spaces, Tessera
+  generated a new key and wrote it over the file. A permissions mistake
+  followed by a restart destroyed the original key, and every stored
+  controller credential and authenticator key became unreadable. With
+  mode `000` the error said only that the key could not be written, which
+  hid the failed read. Now a key is generated only when the file does not
+  exist. A file that cannot be read stops the start with a message naming
+  the file and the read error (status 1, retried, since permissions can be
+  fixed). An empty or invalid file is refused with status 78 and a message
+  naming the file. Either way the file is left alone. To recover, restore
+  `secret.key` from a backup or set `TESSERA_SECRET_KEY` to the key.
+- **A new `secret.key` is written safely.** It is written to a temporary
+  file in the data directory, synced, and linked into place only if no
+  `secret.key` exists yet. A crash can no longer leave an empty or partial
+  key, and two starts at once agree on one key instead of each writing
+  its own.
+
 ### API
 
 - **The daemon stops when its API server fails.** If the API server
@@ -117,25 +137,34 @@ configuration, and installs over 2.1.2 in place.
   it every three seconds forever. A refusal that no retry can fix, because
   the configuration itself is wrong, now exits with status 78, which the
   service does not restart on, the same as a data directory or port
-  already in use. These are: a relative `TMPDIR`, or one (or a directory
-  above it) with an unsafe mode or owner, for an in-memory database; a
-  `storage.dsn` that is refused or names an unsupported driver; a
-  malformed `TESSERA_SECRET_KEY`; and a config file that exists but does
-  not parse or validate. `systemctl status tessera` and the journal give
-  the reason. Fix it, then run `systemctl restart tessera`.
+  already in use. These are:
+
+  - for an in-memory database, a `TMPDIR` that is relative, is a file, is
+    a symbolic link loop, passes through a file, or has an unsafe mode or
+    owner on it or a directory above it;
+  - a `storage.dsn` that is refused or names an unsupported driver;
+  - a malformed `TESSERA_SECRET_KEY`, or a `secret.key` file that is empty
+    or does not hold a valid key (the message names the file);
+  - a config file that does not parse or validate, or a `-config` path
+    that is a directory.
+
+  `systemctl status tessera` and the journal give the reason. Fix it, then
+  run `systemctl restart tessera`.
 
   Problems that depend on the state of files still exit with status 1, so
   the service keeps retrying while a mount comes up or a certificate is
-  renewed. These are a config file, TLS certificate or key, or `TMPDIR`
-  that is missing or cannot be read, and a certificate and key that do not
+  renewed. These are a config file, TLS certificate or key, `secret.key`
+  or `TMPDIR` that is missing or cannot be read (a missing `secret.key` is
+  still created on first start), and a certificate and key that do not
   match.
 
-  `tessera migrate` and `tessera user reset-2fa` follow the same rule.
+  `tessera migrate`, `tessera user reset-2fa` and `tessera fixture` follow
+  the same rule.
   For `migrate`, a config file that does not parse or validate, or a
   refused `storage.dsn`, now exits with status 78 instead of 1. A missing
   config file exits with status 1 from `tessera run` as well as
-  `migrate`. `reset-2fa` now exits with status 78 for a refused or
-  in-memory `storage.dsn` or an unsupported driver.
+  `migrate`. `reset-2fa` and `fixture` now exit with status 78 for a
+  refused or in-memory `storage.dsn` or an unsupported driver.
 - **Your certificate and key are checked at startup.** With `api.tls` on,
   a `tls_cert_file` or `tls_key_file` that is missing, unreadable or not a
   matching pair failed only once the API tried to serve. Tessera now loads

@@ -253,12 +253,20 @@ func TestRestoreUploadRefusedUpFront(t *testing.T) {
 		}
 	}
 
-	// Declares 3 GiB; the server answers before reading the body.
-	code, body := send(io.LimitReader(zeroReader{}, 1<<20), 3<<30)
-	if code != http.StatusRequestEntityTooLarge || !strings.Contains(body, "larger than the 2.0 GB") {
-		t.Errorf("oversized → %d %s", code, body)
+	// Declares 3 GiB; the handler answers without reading a byte of the
+	// body. Called directly: over a real connection the client may report
+	// its own write error before it reads the early answer.
+	req := httptest.NewRequest(http.MethodPost, "/api/restore", unreadBody{t})
+	req.ContentLength = 3 << 30
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	srv.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "larger than the 2.0 GB") {
+		t.Errorf("oversized → %d %s", rec.Code, rec.Body.String())
 	}
 	leftovers()
+	var code int
+	var body string
 
 	size := int64(len(backup))
 	orig := freeSpace
@@ -288,11 +296,12 @@ func TestRestoreUploadRefusedUpFront(t *testing.T) {
 	}
 }
 
-type zeroReader struct{}
+// unreadBody fails the test if the handler reads it.
+type unreadBody struct{ t *testing.T }
 
-func (zeroReader) Read(p []byte) (int, error) {
-	clear(p)
-	return len(p), nil
+func (b unreadBody) Read([]byte) (int, error) {
+	b.t.Error("the body of an oversized upload was read")
+	return 0, io.EOF
 }
 
 func exists(path string) bool {

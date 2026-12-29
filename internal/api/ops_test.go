@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -307,4 +310,67 @@ func (b unreadBody) Read([]byte) (int, error) {
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// Only a .prev that is gone marks a restore superseded. One that cannot be
+// checked (a permission problem, an I/O error) keeps the normal wording and
+// is logged once, naming the file but not its directory.
+func TestRestoreStatusPrevUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ops.db")
+	st, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := restorestatus.Write(path, restorestatus.Status{At: time.Now().UTC(), Outcome: restorestatus.Restored, Previous: path + ".prev"}); err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	cipher, _ := secret.New(secret.GenerateKey())
+	srv := New(Options{
+		ListenAddr: "127.0.0.1:0", Token: testToken, Accounts: account.NewManager(st),
+		Settings: settings.New(st, cipher), EffectiveConfig: config.Default(), Store: st, DSN: path,
+		Log: slog.New(slog.NewTextHandler(&logged, nil)),
+	})
+	ts := httptest.NewServer(srv.routes())
+	t.Cleanup(ts.Close)
+	orig := lstatPrev
+	t.Cleanup(func() { lstatPrev = orig })
+	get := func() restoreStatusView {
+		var v restoreStatusView
+		r := authGet(t, ts.URL+"/api/restore")
+		defer r.Body.Close()
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, cause := range []error{syscall.EACCES, syscall.EIO} {
+		lstatPrev = func(name string) (os.FileInfo, error) {
+			return nil, &fs.PathError{Op: "lstat", Path: name, Err: cause}
+		}
+		for range 2 {
+			if v := get(); v.Status == nil || v.Status.Superseded || v.Status.Previous != path+".prev" {
+				t.Errorf("%v: served %+v, want the normal restored status", cause, v.Status)
+			}
+		}
+	}
+	out := logged.String()
+	if n := strings.Count(out, "could not check the replaced database"); n != 1 {
+		t.Errorf("warned %d times, want once:\n%s", n, out)
+	}
+	if !strings.Contains(out, "file=ops.db.prev") || strings.Contains(out, dir) {
+		t.Errorf("the warning should name the file only:\n%s", out)
+	}
+	// Gone is still superseded.
+	lstatPrev = func(name string) (os.FileInfo, error) {
+		return nil, &fs.PathError{Op: "lstat", Path: name, Err: fs.ErrNotExist}
+	}
+	if v := get(); v.Status == nil || !v.Status.Superseded {
+		t.Errorf("missing .prev: served %+v, want superseded", v.Status)
+	}
 }

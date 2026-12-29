@@ -134,3 +134,21 @@ func TestPrintOrphanRepair(t *testing.T) {
 		t.Errorf("got %q, want %q", b.String(), want)
 	}
 }
+
+func TestPrintPreUpgradeBackup(t *testing.T) {
+	var b strings.Builder
+	printPreUpgradeBackup(&b, app.MigrateResult{Backup: "backups/tessera-pre-0033-20261229T010203Z.db", BackupSize: 3 << 20})
+	if got := b.String(); got != "backup before upgrading: backups/tessera-pre-0033-20261229T010203Z.db in the data directory (3.0 MB)\n" {
+		t.Errorf("got %q", got)
+	}
+	b.Reset()
+	printPreUpgradeBackup(&b, app.MigrateResult{})
+	if got := b.String(); got != "nothing to migrate; no backup taken\n" {
+		t.Errorf("got %q", got)
+	}
+	b.Reset()
+	printPreUpgradeBackup(&b, app.MigrateResult{NewDatabase: true})
+	if got := b.String(); got != "new database; nothing to back up\n" {
+		t.Errorf("got %q", got)
+	}
+}

@@ -134,7 +134,7 @@ func fkCheckCount(t *testing.T, db *sql.DB) int {
 // dump is every row of every table except schema_migrations, as text.
 func dump(t *testing.T, db *sql.DB) map[string][]string {
 	t.Helper()
-	tables, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations', 'sqlite_sequence') ORDER BY name`)
+	tables, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations', 'sqlite_sequence', 'tessera_compat') ORDER BY name`)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,10 +15,11 @@ import (
 
 // Kinds of temporary file.
 const (
-	Backup  = "backup"  // a backup being written for download
-	Upload  = "upload"  // a restore being uploaded
-	Status  = "status"  // the restore status being replaced
-	Journal = "journal" // the restore swap journal being replaced
+	Backup   = "backup"   // a backup being written for download
+	Upload   = "upload"   // a restore being uploaded
+	Status   = "status"   // the restore status being replaced
+	Journal  = "journal"  // the restore swap journal being replaced
+	Snapshot = "snapshot" // a backup taken before an upgrade, in backups/
 )
 
 const prefix = ".tessera-tmp-"
@@ -42,7 +43,7 @@ func Is(name string) bool {
 	if !ok {
 		return false
 	}
-	for _, kind := range []string{Backup, Upload, Status, Journal} {
+	for _, kind := range []string{Backup, Upload, Status, Journal, Snapshot} {
 		digits, ok := strings.CutPrefix(rest, kind+"-")
 		if !ok {
 			continue

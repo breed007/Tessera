@@ -27,6 +27,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
@@ -325,8 +326,23 @@ func cmdMigrate(args []string) error {
 	if err != nil {
 		return err
 	}
-	printOrphanRepair(os.Stdout, r)
+	printPreUpgradeBackup(os.Stdout, r)
+	printOrphanRepair(os.Stdout, r.Repair)
 	return nil
+}
+
+// printPreUpgradeBackup names the copy taken before the migrations, when
+// there were any to apply.
+func printPreUpgradeBackup(w io.Writer, r app.MigrateResult) {
+	switch {
+	case r.NewDatabase:
+		fmt.Fprintln(w, "new database; nothing to back up")
+		return
+	case r.Backup == "":
+		fmt.Fprintln(w, "nothing to migrate; no backup taken")
+		return
+	}
+	fmt.Fprintf(w, "backup before upgrading: %s in the data directory (%s)\n", r.Backup, restorestatus.Size(r.BackupSize))
 }
 
 // printOrphanRepair tells the operator what the 0034 migration repaired,

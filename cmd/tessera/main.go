@@ -40,24 +40,33 @@ func main() {
 	if err == nil {
 		return
 	}
+	code, msg := exitFor(err)
+	if msg != "" {
+		fmt.Fprintln(os.Stderr, "tessera: "+msg)
+	}
+	os.Exit(code)
+}
+
+// exitFor is the exit status for an error run returned, and the message to
+// print ("" for none).
+func exitFor(err error) (int, string) {
 	// A subcommand with its own exit statuses (diff: 1 means "differences",
 	// not "failed") says so; everything else is a failure, status 1.
 	var st exitStatus
 	if errors.As(err, &st) {
 		if st.err != nil {
-			fmt.Fprintln(os.Stderr, "tessera: "+st.err.Error())
+			return st.code, st.err.Error()
 		}
-		os.Exit(st.code)
+		return st.code, ""
 	}
-	fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
 	// The port or the data directory is held, the directory cannot be
 	// locked, or the configuration is refused: a distinct status, which the
 	// systemd unit does not restart on, since restarting cannot fix any of
 	// them.
 	if errors.Is(err, app.ErrInUse) || errors.Is(err, app.ErrNoLock) || errors.Is(err, app.ErrConfig) {
-		os.Exit(app.ExitInUse)
+		return app.ExitInUse, err.Error()
 	}
-	os.Exit(1)
+	return 1, err.Error()
 }
 
 // run dispatches a subcommand. A help request (-h, -help) is not an error:

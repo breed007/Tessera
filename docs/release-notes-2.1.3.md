@@ -125,8 +125,13 @@ configuration, and installs over 2.1.2 in place.
   a `tls_cert_file` or `tls_key_file` that is missing, unreadable or not a
   matching pair failed only once the API tried to serve. Tessera now loads
   them before it starts anything and stops with a message naming the
-  setting. Setting only one of the two is refused too. It used to fall back
-  to a self-signed certificate without saying so. See Upgrading.
+  setting.
+- **A warning when only one of the two is set.** With `api.tls` on and
+  only one of `tls_cert_file` and `tls_key_file` set, Tessera served its
+  self-signed certificate without saying so. It still does, and now logs a
+  warning at startup that names the setting that is set, the one that is
+  missing, and says the self-signed certificate is in use. A value of only
+  spaces counts as not set.
 
 ### User names
 
@@ -166,12 +171,8 @@ needs no change.
 If your 2.1.2 log shows `api server stopped with error`, 2.1.2 kept
 collecting with no API, so the failure was easy to miss on a headless
 install. If the error was about the certificate or key, 2.1.3 refuses to
-start, so first fix `api.tls_cert_file` and `api.tls_key_file`: both must
-name readable files that make a matching pair.
-
-If `api.tls` is on and the config sets only one of `api.tls_cert_file`
-and `api.tls_key_file`, set both, or remove the one that is set to keep
-the self-signed certificate 2.1.2 was using.
+start, so first fix `api.tls_cert_file` and `api.tls_key_file`: when both
+are set, they must name readable files that make a matching pair.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
 Nothing needs to be migrated.

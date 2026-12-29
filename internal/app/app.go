@@ -102,7 +102,9 @@ func NewDaemon(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*A
 }
 
 func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *claim) (*App, error) {
-	if err := checkTLSFiles(fileCfg.API); err != nil {
+	fileCfg.API.TLSCertFile = strings.TrimSpace(fileCfg.API.TLSCertFile)
+	fileCfg.API.TLSKeyFile = strings.TrimSpace(fileCfg.API.TLSKeyFile)
+	if err := checkTLSFiles(fileCfg.API, log); err != nil {
 		return nil, Refused(err)
 	}
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
@@ -906,15 +908,22 @@ func (a *App) Run(ctx context.Context) error {
 
 // checkTLSFiles loads the operator's certificate and key at startup, so a
 // missing or unreadable file stops the start with a message that names it,
-// rather than the API failing after everything else has started. Setting
-// one of the two without the other is refused too: it used to fall back to
-// a self-signed certificate without saying so.
-func checkTLSFiles(c config.API) error {
+// rather than the API failing after everything else has started. With only
+// one of the two set, the API serves the self-signed certificate as 2.1.2
+// did, and a warning says which setting is missing. The values arrive
+// trimmed, so one holding only spaces counts as not set.
+func checkTLSFiles(c config.API, log *slog.Logger) error {
 	if !c.Enabled || !c.TLS || (c.TLSCertFile == "" && c.TLSKeyFile == "") {
 		return nil
 	}
 	if c.TLSCertFile == "" || c.TLSKeyFile == "" {
-		return errors.New("api: tls: set both api.tls_cert_file and api.tls_key_file, or neither for a self-signed certificate")
+		set, missing := "api.tls_cert_file", "api.tls_key_file"
+		if c.TLSCertFile == "" {
+			set, missing = missing, set
+		}
+		log.Warn("api: tls: "+set+" is set but "+missing+" is not; serving HTTPS with the self-signed certificate instead. Set both to use your own certificate, or neither to silence this warning",
+			"set", set, "missing", missing)
+		return nil
 	}
 	if _, err := tls.LoadX509KeyPair(c.TLSCertFile, c.TLSKeyFile); err != nil {
 		return fmt.Errorf("api: tls: cannot load api.tls_cert_file and api.tls_key_file: %w", err)

@@ -193,7 +193,8 @@ test("the last restore's result is shown, success and failure alike, with what t
   const [ok, retry, rejected, canceled, waiting] = RESTORE_STATES.map((v) => S.restoreStatusHTML(v, { when }));
   assert.equal(S.restoreStatusHTML(null), "");
   assert.equal(S.restoreStatusHTML({ status: null, pending: false }), "");
-  assert.equal(S.restoreStatusHTML({ status: { at: iso(1), outcome: "staged" }, pending: false }), "", "a staged file that is gone reports nothing");
+  const goneStaged = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "staged" }, pending: false }, { when }));
+  assert.match(goneStaged, /^Last restore: not applied A backup was uploaded \[.+\]\. The uploaded backup is no longer on the server, so nothing is waiting/);
 
   assert.match(text(ok), /^Last restore: done Restored \[.+\]\. The data in Tessera is now what the backup held\./);
   assert.match(text(ok), /3 rows in the backup pointed at records that no longer existed and were cleaned up/);
@@ -206,6 +207,18 @@ test("the last restore's result is shown, success and failure alike, with what t
   assert.match(r, /Free space on the server's disk/);
   assert.match(r, /Technical detail migrating the staged database: database or disk is full \(13\)/);
   assert.match(retry, /<button type="button" class="button" id="rs-cancel">Cancel this restore<\/button>/);
+
+  // The staged file was removed by hand: no promise of a retry, no Cancel.
+  const stale = S.restoreStatusHTML({ ...RESTORE_STATES[1], pending: false }, { when });
+  assert.match(text(stale), /^Last restore: not applied There was not enough disk space/);
+  assert.match(text(stale), /nothing is waiting to be restored\. To try again, upload it again below\./);
+  assert.doesNotMatch(text(stale), /kept to try again|tries again/);
+  assert.doesNotMatch(stale, /rs-cancel/);
+
+  // A result the start could not save says so.
+  const unsaved = text(S.restoreStatusHTML({ status: { ...RESTORE_STATES[1].status, unsaved: true }, pending: true }, { when }));
+  assert.match(unsaved, /could not save this result to disk, so it is shown only until Tessera restarts/);
+  assert.doesNotMatch(r, /could not save/);
 
   const x = text(rejected);
   assert.match(x, /^Last restore: not applied The backup was made by a newer version of Tessera\./);

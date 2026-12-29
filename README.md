@@ -462,29 +462,56 @@ Version 1.1.2 knows only the *Ignored* flag. Going back to it
 keeps the devices that were ignored before the upgrade, but every exclusion
 made since is lost: `no-probe` and `hidden` devices are probed and listed again,
 and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
-pointing 1.1.2 at a 2.0 database.
+pointing 1.1.2 at a 2.0 database: stop Tessera, install 1.1.2, and put the
+backup in place with the steps in
+[Recovering a damaged database](#recovering-a-damaged-database), which move
+the newer database's `-wal` and `-shm` aside with it.
 
 ### Recovering a damaged database
 
 If Tessera stops with a message that the database is damaged ("database
 disk image is malformed") or is not a database, restarting will not help.
-Put a good copy back:
+Put a good copy back. The same steps put any database file back by hand,
+such as the pre-upgrade backup when [downgrading](#downgrading).
 
-1. Stop Tessera: `sudo systemctl stop tessera`.
-2. Move the damaged file aside, with its `-wal` and `-shm` files:
-   `sudo mv /var/lib/tessera/tessera.db /var/lib/tessera/tessera.db.damaged`.
-3. Copy a good database into place as `tessera.db`, owned by the `tessera`
-   user. Use a backup downloaded from **Settings → Backup and restore**,
-   one taken with `sqlite3 ".backup"`, or `tessera.db.prev`, the database
-   the last restore replaced, if it exists.
-4. Start Tessera. It brings an older copy up to date as it starts.
+A database in use has two companion files, `tessera.db-wal` and
+`tessera.db-shm`. They belong to the file beside them: SQLite finds them by
+name, and a `-wal` left next to a copy you put in place is replayed onto
+it, bringing the damaged file's changes with it. So the three files move
+aside together, and the good copy goes in alone.
 
-Keep the damaged file until the copy works. Tessera stores credentials
-encrypted with `secret.key`, so a copy from another server needs that
-server's key, or the credentials entered again.
+```sh
+sudo systemctl stop tessera
+cd /var/lib/tessera
+# Set the damaged database aside with its companion files.
+aside="damaged-$(date +%Y%m%d-%H%M%S)"
+sudo mkdir "$aside"
+for f in tessera.db tessera.db-wal tessera.db-shm; do
+  [ -e "$f" ] && sudo mv "$f" "$aside/"
+done
+# Put the good copy in place, alone. Name your backup file here.
+sudo install -o tessera -g tessera -m 0600 /root/tessera-backup.db tessera.db
+sudo systemctl start tessera
+```
 
-The outcome of the last restore, and the reason when one was not applied,
-is shown in **Settings → Backup and restore**.
+The good copy can be a backup downloaded from **Settings → Backup and
+restore** or one taken with `sqlite3 ".backup"`; both are a single
+self-contained file. To go back to `tessera.db.prev`, the database the last
+restore replaced, use these two lines in place of the `install` line, since
+a `-wal` of its own belongs with it:
+
+```sh
+sudo mv tessera.db.prev tessera.db
+[ -e tessera.db.prev-wal ] && sudo mv tessera.db.prev-wal tessera.db-wal; sudo rm -f tessera.db.prev-shm
+```
+
+Tessera brings an older copy up to date as it starts. Keep the set-aside
+files until the copy works. Credentials are stored encrypted with
+`secret.key`, so a copy from another server needs that server's key, or the
+credentials entered again.
+
+The outcome of the last restore made in Settings, and the reason when one
+was not applied, is shown in **Settings → Backup and restore**.
 
 ### UniFi names and port counts
 

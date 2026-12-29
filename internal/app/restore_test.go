@@ -1,8 +1,6 @@
 package app
 
 import (
-	"github.com/breed007/Tessera/internal/restorestatus"
-
 	"context"
 	"database/sql"
 	"io"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -65,6 +66,45 @@ func TestClassify(t *testing.T) {
 		got := Classify(c.err)
 		if got.Reason != c.reason || got.Permanent != c.permanent || got.Message == "" || got.Next == "" {
 			t.Errorf("%v → %+v, want %s permanent=%v", c.err, got, c.reason, c.permanent)
+		}
+	}
+}
+
+// An I/O error or a file SQLite could not open is a full disk when the
+// directory has less room than the restore needs, and a full disk names
+// the figures.
+func TestClassifyAtSpace(t *testing.T) {
+	dir := t.TempDir()
+	free, ok := Free(dir)
+	if !ok {
+		t.Skip("no free-space figure on this system")
+	}
+	huge := free + 10<<30
+	for _, err := range []error{code(sqlite.CodeCantOpen), code(sqlite.CodeIOErr), code(sqlite.CodeFull)} {
+		c := ClassifyAt(err, dir, huge)
+		if c.Reason != "disk_full" || c.Permanent {
+			t.Errorf("%v with too little space → %+v", err, c)
+			continue
+		}
+		if !strings.Contains(c.Message, "needs about "+Size(huge)+" free in "+dir) || !strings.Contains(c.Message, "is free") {
+			t.Errorf("message %q", c.Message)
+		}
+		if !strings.HasPrefix(c.Next, "Free at least ") {
+			t.Errorf("next %q", c.Next)
+		}
+	}
+	if c := ClassifyAt(code(sqlite.CodeCantOpen), dir, 1); c.Reason != "io" {
+		t.Errorf("CANTOPEN with room to spare → %s, want io", c.Reason)
+	}
+	if c := ClassifyAt(code(sqlite.CodeFull), dir, 1); !strings.Contains(c.Next, "at least 1 KB is free") {
+		t.Errorf("full with room now → next %q", c.Next)
+	}
+}
+
+func TestSize(t *testing.T) {
+	for n, want := range map[int64]string{0: "1 KB", 1500: "1 KB", 3 << 20: "3.0 MB", 2 << 30: "2.0 GB"} {
+		if got := Size(n); got != want {
+			t.Errorf("Size(%d) = %q, want %q", n, got, want)
 		}
 	}
 }

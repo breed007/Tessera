@@ -32,6 +32,7 @@ type Status struct {
 	Attempts int       `json:"attempts,omitempty"` // starts that have tried this staged file
 	Repaired int       `json:"repaired,omitempty"` // rows migration 0034 repaired in the backup
 	Previous string    `json:"previous,omitempty"` // where the replaced database was kept
+	Unsaved  bool      `json:"unsaved,omitempty"`  // this start could not write the status file; the API serves it from memory
 }
 
 // Path is the status file for the database file db.
@@ -41,6 +42,7 @@ func Path(db string) string { return db + ".restore-status.json" }
 // written to a temporary file and renamed, so a reader never sees half of
 // it.
 func Write(db string, s Status) error {
+	s.Unsaved = false
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err

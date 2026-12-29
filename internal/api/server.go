@@ -25,6 +25,7 @@ import (
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/exclusion"
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/settings"
 	"github.com/breed007/Tessera/internal/store"
 	"github.com/breed007/Tessera/internal/store/sqlite"
@@ -33,16 +34,20 @@ import (
 
 // Options configures the API server.
 type Options struct {
-	ListenAddr     string
-	Token          string // optional admin bearer token (automation)
-	TLS            TLSOptions
-	DataDir        string       // where a self-signed cert is cached
-	DataDirCheck   func() error // nil, or run before each write into DataDir; an error refuses the write
-	DSN            string       // database file path (backup/restore)
-	AllowInsecure  bool         // disable auth entirely (open API)
-	FirstRun       bool         // no accounts yet → serve token-gated setup
-	SetupToken     string       // one-time first-run token
-	SetupTokenFile string       // deleted once setup completes
+	ListenAddr   string
+	Token        string // optional admin bearer token (automation)
+	TLS          TLSOptions
+	DataDir      string       // where a self-signed cert is cached
+	DataDirCheck func() error // nil, or run before each write into DataDir; an error refuses the write
+	DSN          string       // database file path (backup/restore)
+	// RestoreOutcome is what this start did with a staged restore, nil when
+	// none was staged. It is served when the status file is missing or
+	// older, as it is when a full disk kept the start from saving it.
+	RestoreOutcome *restorestatus.Status
+	AllowInsecure  bool   // disable auth entirely (open API)
+	FirstRun       bool   // no accounts yet → serve token-gated setup
+	SetupToken     string // one-time first-run token
+	SetupTokenFile string // deleted once setup completes
 
 	Accounts        *account.Manager
 	Settings        *settings.Service
@@ -83,35 +88,36 @@ type TLSOptions struct {
 
 // Server is the HTTP(S) server.
 type Server struct {
-	store         store.Store
-	exclusions    *exclusion.Registry
-	sink          *observation.Sink
-	accounts      *account.Manager
-	settings      *settings.Service
-	cfg           config.Config
-	base          config.Config
-	reconcile     func(context.Context) error
-	probeReady    func() bool
-	rescan        func(context.Context, []netip.Addr) error
-	statuses      func() []collector.Status
-	coverage      func(context.Context) (coverage.Report, error)
-	dropped       func() int64
-	startedAt     time.Time
-	version       string
-	build         string
-	onRestart     func()
-	token         string
-	tls           TLSOptions
-	dataDir       string
-	dataDirCheck  func() error
-	dsn           string // the database file; "" when there is none
-	dbInMemory    bool   // the DSN names an in-memory database
-	allowInsecure bool
-	setupToken    string
-	setupFile     string
-	log           *slog.Logger
-	http          *http.Server
-	ln            net.Listener // bound by Listen before serving
+	restoreOutcome *restorestatus.Status // this start's restore attempt (Options.RestoreOutcome)
+	store          store.Store
+	exclusions     *exclusion.Registry
+	sink           *observation.Sink
+	accounts       *account.Manager
+	settings       *settings.Service
+	cfg            config.Config
+	base           config.Config
+	reconcile      func(context.Context) error
+	probeReady     func() bool
+	rescan         func(context.Context, []netip.Addr) error
+	statuses       func() []collector.Status
+	coverage       func(context.Context) (coverage.Report, error)
+	dropped        func() int64
+	startedAt      time.Time
+	version        string
+	build          string
+	onRestart      func()
+	token          string
+	tls            TLSOptions
+	dataDir        string
+	dataDirCheck   func() error
+	dsn            string // the database file; "" when there is none
+	dbInMemory     bool   // the DSN names an in-memory database
+	allowInsecure  bool
+	setupToken     string
+	setupFile      string
+	log            *slog.Logger
+	http           *http.Server
+	ln             net.Listener // bound by Listen before serving
 
 	firstRun       atomic.Bool    // unconfigured: serve token-gated setup
 	logins         *loginThrottle // failed sign-ins and codes, by address
@@ -127,32 +133,33 @@ func New(opts Options) *Server {
 		log = slog.Default()
 	}
 	s := &Server{
-		store:         opts.Store,
-		sink:          observation.NewSink("api", opts.Store),
-		accounts:      opts.Accounts,
-		settings:      opts.Settings,
-		cfg:           opts.EffectiveConfig,
-		base:          opts.EffectiveConfig,
-		reconcile:     opts.Reconcile,
-		rescan:        opts.Rescan,
-		probeReady:    opts.ProbeReady,
-		statuses:      opts.Statuses,
-		coverage:      opts.Coverage,
-		dropped:       opts.Dropped,
-		startedAt:     time.Now(),
-		version:       opts.Version,
-		build:         opts.Build,
-		onRestart:     opts.OnRestart,
-		token:         opts.Token,
-		tls:           opts.TLS,
-		dataDir:       opts.DataDir,
-		dataDirCheck:  opts.DataDirCheck,
-		dsn:           dbPath(opts.DSN),
-		dbInMemory:    opts.DSN != "" && dbPath(opts.DSN) == "",
-		allowInsecure: opts.AllowInsecure,
-		setupToken:    opts.SetupToken,
-		setupFile:     opts.SetupTokenFile,
-		log:           log,
+		store:          opts.Store,
+		sink:           observation.NewSink("api", opts.Store),
+		accounts:       opts.Accounts,
+		settings:       opts.Settings,
+		cfg:            opts.EffectiveConfig,
+		base:           opts.EffectiveConfig,
+		reconcile:      opts.Reconcile,
+		rescan:         opts.Rescan,
+		probeReady:     opts.ProbeReady,
+		statuses:       opts.Statuses,
+		coverage:       opts.Coverage,
+		dropped:        opts.Dropped,
+		startedAt:      time.Now(),
+		version:        opts.Version,
+		build:          opts.Build,
+		onRestart:      opts.OnRestart,
+		token:          opts.Token,
+		tls:            opts.TLS,
+		dataDir:        opts.DataDir,
+		dataDirCheck:   opts.DataDirCheck,
+		dsn:            dbPath(opts.DSN),
+		restoreOutcome: opts.RestoreOutcome,
+		dbInMemory:     opts.DSN != "" && dbPath(opts.DSN) == "",
+		allowInsecure:  opts.AllowInsecure,
+		setupToken:     opts.SetupToken,
+		setupFile:      opts.SetupTokenFile,
+		log:            log,
 	}
 	if opts.BaseConfig != nil {
 		s.base = *opts.BaseConfig

@@ -706,26 +706,37 @@
       `<section class="set-group restore-status ${cls}" id="restore-status" aria-labelledby="rst-status-h" tabindex="-1">` +
       `<h3 id="rst-status-h">${title}</h3>${body}</section>`;
     const detail = st.detail ? `<details><summary>Technical detail</summary><p class="set-detail"><code>${esc(st.detail)}</code></p></details>` : "";
+    // A full disk can keep the start from saving the outcome; the server
+    // then reports it from memory, until it restarts.
+    const unsaved = st.unsaved ? `<p>Tessera could not save this result to disk, so it is shown only until Tessera restarts.</p>` : "";
+    // Whether a staged file is still waiting is what the server sees now,
+    // not what the last start recorded: it may have been removed by hand.
+    const gone = `<p>The uploaded backup is no longer on the server, so nothing is waiting to be restored. To try again, upload it again below.</p>`;
     const cancel = pending ? `<div class="set-actions"><button type="button" class="button" id="rs-cancel">Cancel this restore</button></div><p class="set-result" id="rs-cancel-result" role="status" aria-live="polite"></p>` : "";
     switch (st.outcome) {
       case "restored":
         return box("ok", "Last restore: done",
           `<p>Restored ${at}. The data in Tessera is now what the backup held.</p>` +
           (st.repaired > 0 ? `<p>${esc(plural(st.repaired, "row", "rows"))} in the backup pointed at records that no longer existed and ${st.repaired === 1 ? "was" : "were"} cleaned up as it was restored.</p>` : "") +
-          (st.previous ? `<p>The data it replaced is kept as <code>${esc(st.previous)}</code> until the next restore.</p>` : ""));
+          (st.previous ? `<p>The data it replaced is kept as <code>${esc(st.previous)}</code> until the next restore.</p>` : "") + unsaved);
       case "will_retry":
+        if (!pending) {
+          return box("failed", "Last restore: not applied",
+            `<p>${esc(st.message)} Tried ${at}. The data in Tessera is unchanged.</p>` + gone + detail + unsaved);
+        }
         return box("failed", "Last restore: not applied yet",
           `<p>${esc(st.message)} The data in Tessera is unchanged, and the backup is kept to try again (tried ${esc(plural(st.attempts || 1, "time", "times"))}, most recently ${at}).</p>` +
-          `<p>${esc(st.next)}</p>` + detail + cancel);
+          `<p>${esc(st.next)}</p>` + detail + unsaved + cancel);
       case "rejected":
         return box("failed", "Last restore: not applied",
           `<p>${esc(st.message)} Tried ${at}. The data in Tessera is unchanged, and the uploaded file was deleted.</p>` +
-          `<p>${esc(st.next)}</p>` + detail);
+          `<p>${esc(st.next)}</p>` + detail + unsaved);
       case "canceled":
         return box("ok", "Last restore: canceled", `<p>The waiting restore was canceled ${at}. The data in Tessera is unchanged.</p>`);
       case "staged":
         return pending ? box("failed", "A restore is waiting",
-          `<p>A backup was uploaded ${at} and is applied when Tessera next starts.</p>` + cancel) : "";
+          `<p>A backup was uploaded ${at} and is applied when Tessera next starts.</p>` + cancel) :
+          box("failed", "Last restore: not applied", `<p>A backup was uploaded ${at}.</p>` + gone);
     }
     return "";
   }

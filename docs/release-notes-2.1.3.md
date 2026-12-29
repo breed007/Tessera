@@ -270,7 +270,11 @@ foreign keys were off (see Database location).
   in `tessera.db.restore-status.json` (readable by the service user only,
   with no secrets in it), and **Settings → Backup and restore** shows it
   after the reload: done, not applied, or waiting to try again, with the
-  cause and what to do next. A waiting restore can be canceled there.
+  cause and what to do next. A waiting restore can be canceled there. When
+  the disk is too full to save the outcome, Settings still shows it, says
+  it could not be saved, and keeps showing it until Tessera restarts. If
+  the waiting file is removed by hand, Settings says nothing is waiting
+  any more.
 - **A full disk no longer throws the upload away.** A restore that failed
   at the restart deleted the uploaded file whatever the cause, so a full
   disk or a data directory the service could not write meant uploading
@@ -281,20 +285,35 @@ foreign keys were off (see Database location).
   error, the file is kept and tried again at each start. Every start
   still comes up on the current data, so a restore that keeps failing
   never keeps Tessera down.
-- **The reason names the cause.** The log said a restore "does not accept
-  this version's schema" for any failure while the backup was brought up
-  to date, a full disk included. The log and Settings now name the cause,
-  and an upload refused because the disk is full says so instead of
-  calling the file "not a Tessera backup".
+- **The reason names the cause, and a full disk says how much space is
+  needed.** The log said a restore "does not accept this version's
+  schema" for any failure while the backup was brought up to date, a full
+  disk included. The log and Settings now name the cause. Applying a
+  restore needs free space of about the backup's size again, for the
+  update's write-ahead log and the copies a rebuild makes, and a full disk
+  says how much that is and how much is free. An upload the disk has no
+  room for is refused with status 507 and the same figures, instead of
+  "upload too large or unreadable", and one larger than the 2 GB limit
+  with status 413.
+- **A restore never takes the old database's log with it.** SQLite finds
+  a database's write-ahead log (`tessera.db-wal`) by name. Tessera now
+  folds the live database's log into it before setting it aside as
+  `tessera.db.prev`, moves any log that remains along with it, and puts
+  the restored file in place only when no log is left under the live name.
+  If a log cannot be moved, the swap is undone and tried again at the next
+  start.
 - **A damaged database says how to recover.** When SQLite reports the
   database damaged or not a database at all, `tessera run` and
   `tessera migrate` still stop with exit status 78, and the message now
-  adds the next step: stop Tessera and copy a good database into place,
-  naming `tessera.db.prev` (the database the last restore replaced) when
-  it exists. A file that is not a database at all used to stop the start
-  with exit status 1, so systemd restarted it over and over; it is now
-  status 78 too. The README's "Recovering a damaged database" has the
-  steps.
+  adds the next step: stop Tessera, move `tessera.db` aside together with
+  its `-wal` and `-shm`, and put a good copy in place on its own, naming
+  `tessera.db.prev` (the database the last restore replaced) when it
+  exists. Leaving the damaged file's `-wal` behind would replay its
+  changes onto the good copy. A file that is not a database at all used
+  to stop the start with exit status 1, so systemd restarted it over and
+  over; it is now status 78 too. The README's "Recovering a damaged
+  database" has the commands, which also apply when putting back a
+  pre-upgrade backup to downgrade.
 
 ### Packages
 

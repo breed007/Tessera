@@ -2,11 +2,14 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/breed007/Tessera/internal/restorestatus"
@@ -99,7 +102,16 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		err = cerr
 	}
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "upload too large or unreadable")
+		var tooBig *http.MaxBytesError
+		switch {
+		case errors.As(err, &tooBig):
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("this file is larger than the %s a restore accepts. Nothing was changed", restorestatus.Size(tooBig.Limit)))
+		case errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
+			s.log.Warn("restore refused: the disk is full", "err", err)
+			writeErr(w, http.StatusInsufficientStorage, uploadSpaceWords(filepath.Dir(s.dsn), r.ContentLength, n))
+		default:
+			writeErr(w, http.StatusBadRequest, "the upload could not be read. Nothing was changed")
+		}
 		return
 	}
 	if !hasSQLiteHeader(tmp) {
@@ -127,9 +139,13 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		cleanSidecars(tmp)
 		// A full disk or an unreadable directory is not the file's fault:
 		// say what it is rather than calling the backup something it is not.
-		if c := restorestatus.Classify(err); !c.Permanent && c.Reason != "other" {
+		if c := restorestatus.ClassifyAt(err, filepath.Dir(s.dsn), restorestatus.NeedFor(n)); !c.Permanent && c.Reason != "other" {
 			s.log.Warn("restore refused: the upload could not be checked", "reason", c.Reason, "err", err)
-			writeErr(w, http.StatusServiceUnavailable, c.Message+" Nothing was changed")
+			code := http.StatusServiceUnavailable
+			if c.Reason == "disk_full" {
+				code = http.StatusInsufficientStorage
+			}
+			writeErr(w, code, strings.TrimSuffix(c.Message, ".")+". Nothing was changed")
 			return
 		}
 		writeErr(w, http.StatusBadRequest, "this file is not a Tessera backup. Nothing was changed")
@@ -189,6 +205,12 @@ func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
 		if st, ok := restorestatus.Read(s.dsn); ok {
 			v.Status = &st
 		}
+		// This start's own outcome wins over a file that is missing or
+		// older, which is what a disk too full to save it leaves behind.
+		if mem := s.restoreOutcome; mem != nil && (v.Status == nil || mem.At.After(v.Status.At)) {
+			cp := *mem
+			v.Status = &cp
+		}
 		_, err := os.Stat(s.dsn + ".restore")
 		v.Pending = err == nil
 	}
@@ -221,4 +243,20 @@ func (s *Server) handleRestoreCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Warn("staged database restore canceled")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// uploadSpaceWords is the refusal for an upload the disk had no room for:
+// how much the backup needs, here and again when it is applied at the
+// restart, and how much is free.
+func uploadSpaceWords(dir string, length, written int64) string {
+	size := max(length, written)
+	msg := "the server's disk is full, so the backup could not be saved"
+	if size > 0 {
+		msg += fmt.Sprintf(". Saving it needs about %s free in %s, and applying it at the restart about %s more",
+			restorestatus.Size(size), dir, restorestatus.Size(restorestatus.NeedFor(size)))
+		if free, ok := restorestatus.Free(dir); ok {
+			msg += fmt.Sprintf("; %s is free now", restorestatus.Size(free))
+		}
+	}
+	return msg + ". Free space on that disk and try again. Nothing was changed"
 }

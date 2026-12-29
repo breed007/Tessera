@@ -8,9 +8,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -123,8 +125,9 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		return nil, err
 	}
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
+	var restored *restorestatus.Status
 	if fileCfg.Storage.Driver == "sqlite" {
-		applyPendingRestore(fileCfg.Storage.DSN, log)
+		restored = applyPendingRestore(fileCfg.Storage.DSN, log)
 	}
 	st, err := openStore(fileCfg)
 	if err != nil {
@@ -326,6 +329,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 			Version:         Version,
 			Build:           Build,
 			OnRestart:       a.requestRestart,
+			RestoreOutcome:  restored,
 			Log:             log,
 		})
 		if ln := held.takeListener(cfg.API.ListenAddr); ln != nil { // nil-safe
@@ -669,23 +673,29 @@ func buildEnricher(cfg config.Config) (fingerbank.Enricher, error) {
 // migrated Tessera database AND accept this build's migrations; anything else is
 // discarded, so a bad upload can never replace a working database. The replaced
 // DB is kept as <dsn>.prev for one generation, and is put back if the swap fails.
-func applyPendingRestore(dsn string, log *slog.Logger) {
+//
+// It returns the outcome of this attempt, or nil when nothing was staged.
+// The outcome is also saved beside the database for later starts; when that
+// fails (a full disk often means it does), Unsaved says so and the API shows
+// this copy until the next start.
+func applyPendingRestore(dsn string, log *slog.Logger) *restorestatus.Status {
 	// The swap works on files, so neither the query a DSN may carry nor
 	// the file: of a URI is part of any name here (the restore endpoint
 	// stages under the same path). An in-memory database has nothing staged.
 	path, ok := sqlite.DatabaseFile(dsn)
 	if !ok {
-		return
+		return nil
 	}
 	dsn = path
 	restore := dsn + ".restore"
-	if _, err := os.Stat(restore); err != nil {
-		return // nothing staged
+	fi, err := os.Stat(restore)
+	if err != nil {
+		return nil // nothing staged
 	}
-	sidecars := []string{"-wal", "-shm"}
+	need := restorestatus.NeedFor(fi.Size())
 	discard := func() {
 		_ = os.Remove(restore)
-		for _, sfx := range sidecars {
+		for _, sfx := range walSidecars {
 			_ = os.Remove(restore + sfx)
 		}
 	}
@@ -693,12 +703,19 @@ func applyPendingRestore(dsn string, log *slog.Logger) {
 	if prev, ok := restorestatus.Read(dsn); ok && prev.Outcome == restorestatus.WillRetry {
 		attempts = prev.Attempts + 1
 	}
+	record := func(st restorestatus.Status) *restorestatus.Status {
+		if err := restorestatus.Write(dsn, st); err != nil {
+			st.Unsaved = true
+			log.Warn("restore: could not save the outcome; Settings shows it until the next start", "err", err)
+		}
+		return &st
+	}
 	// fail records why the restore was not applied. Whatever happens, the
 	// live database is left as it was and the start goes on with it: a
 	// restore never keeps Tessera down. A cause that can clear up keeps the
 	// staged file for the next start; one in the file itself deletes it.
-	fail := func(what string, err error) {
-		c := restorestatus.Classify(err)
+	fail := func(what string, err error) *restorestatus.Status {
+		c := restorestatus.ClassifyAt(err, filepath.Dir(dsn), need)
 		st := restorestatus.Status{
 			At: time.Now().UTC(), Reason: c.Reason, Message: c.Message, Next: c.Next,
 			Detail: err.Error(), Attempts: attempts,
@@ -713,55 +730,110 @@ func applyPendingRestore(dsn string, log *slog.Logger) {
 			log.Error("restore not applied; the staged file is kept and tried again at the next start, and the live database is untouched",
 				"step", what, "reason", c.Reason, "attempt", attempts, "err", err)
 		}
-		if werr := restorestatus.Write(dsn, st); werr != nil {
-			log.Warn("restore: could not record the outcome for Settings", "err", werr)
-		}
+		return record(st)
 	}
 
 	repaired, err := checkStaged(restore, log)
 	if err != nil {
-		fail("check", err)
-		return
+		return fail("check", err)
 	}
-	// Validation opened the staged file in WAL mode and closed it cleanly, which
-	// checkpoints it; any leftover sidecars are empty.
-	for _, sfx := range sidecars {
-		_ = os.Remove(restore + sfx)
+	// Validation opened the staged file in WAL mode and closed it cleanly,
+	// which checkpoints it; any leftover sidecars are empty. None may stay:
+	// the swap renames only the file.
+	if err := removeSidecars(restore); err != nil {
+		return fail("clear the staged file's sidecars", err)
 	}
 
-	// Swap: set the live DB aside as .prev, then move the staged file into place.
+	// Swap: set the live DB aside as .prev, then move the staged file into
+	// place. SQLite finds a write-ahead log by name, so a -wal left at the
+	// live name would be replayed onto the restored file: the live file's
+	// sidecars go with it, and the staged file goes into place only once
+	// none is left.
 	prev := dsn + ".prev"
-	for _, sfx := range append([]string{""}, sidecars...) {
-		_ = os.Remove(prev + sfx)
+	if err := removeFiles(prev); err != nil {
+		return fail("clear the previous copy", err)
 	}
 	live := false
 	if _, err := os.Stat(dsn); err == nil {
 		if err := os.Rename(dsn, prev); err != nil {
-			fail("set the live database aside", err)
-			return
+			return fail("set the live database aside", err)
 		}
 		live = true
-		for _, sfx := range sidecars {
-			_ = os.Rename(dsn+sfx, prev+sfx)
+	} else {
+		// Sidecars with no database file belong to nothing the restore keeps.
+		if err := removeSidecars(dsn); err != nil {
+			return fail("clear a stale write-ahead log", err)
+		}
+	}
+	putBack := func() {
+		if live {
+			for _, sfx := range append([]string{""}, walSidecars...) {
+				if _, err := os.Lstat(prev + sfx); err == nil {
+					_ = os.Rename(prev+sfx, dsn+sfx)
+				}
+			}
+		}
+	}
+	if live {
+		for _, sfx := range walSidecars {
+			if _, err := os.Lstat(dsn + sfx); err != nil {
+				continue
+			}
+			if err := os.Rename(dsn+sfx, prev+sfx); err != nil {
+				putBack()
+				return fail("set the live database's "+sfx+" aside", err)
+			}
+		}
+	}
+	for _, sfx := range walSidecars {
+		if _, err := os.Lstat(dsn + sfx); err == nil {
+			putBack()
+			return fail("swap the database into place", fmt.Errorf("%s is still there after the live database was set aside", dsn+sfx))
 		}
 	}
 	if err := os.Rename(restore, dsn); err != nil {
-		if live {
-			for _, sfx := range append([]string{""}, sidecars...) {
-				_ = os.Rename(prev+sfx, dsn+sfx)
+		putBack()
+		return fail("swap the database into place", err)
+	}
+	// Fold .prev's log into it, now that the set is under its own name, so
+	// it is one self-contained file to put back by hand. A file that is not
+	// SQLite, or one SQLite refuses, is left exactly as it was, with its
+	// sidecars beside it.
+	if live {
+		if _, err := os.Lstat(prev + "-wal"); err == nil && sqlite.HasHeader(prev) {
+			if err := sqlite.Checkpoint(context.Background(), prev); err != nil {
+				log.Warn("restore: could not fold the replaced database's -wal into it; it stays beside it", "file", prev, "err", err)
 			}
 		}
-		fail("swap the database into place", err)
-		return
 	}
 	st := restorestatus.Status{At: time.Now().UTC(), Outcome: restorestatus.Restored, Attempts: attempts, Repaired: repaired}
 	if live {
 		st.Previous = prev
 	}
-	if err := restorestatus.Write(dsn, st); err != nil {
-		log.Warn("restore: could not record the outcome for Settings", "err", err)
-	}
 	log.Warn("database restored from staged backup", "dsn", dsn, "previous", prev)
+	return record(st)
+}
+
+// walSidecars are the files SQLite keeps beside a database in WAL mode.
+var walSidecars = []string{"-wal", "-shm"}
+
+// removeSidecars deletes path's -wal and -shm. Only a file that is already
+// gone is not an error.
+func removeSidecars(path string) error {
+	for _, sfx := range walSidecars {
+		if err := os.Remove(path + sfx); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeFiles deletes path and its sidecars.
+func removeFiles(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return removeSidecars(path)
 }
 
 // validateRestore checks a staged file is a Tessera database this build can run:
@@ -907,25 +979,21 @@ func damagedNext(dsn string, err error) string {
 
 // RecoverySteps says how to put a damaged database back from a copy,
 // naming the copies Tessera itself keeps beside the database file when
-// they exist.
+// they exist. The damaged file's -wal and -shm move with it: SQLite finds
+// a write-ahead log by name and would replay the damaged file's changes
+// onto the good copy.
 func RecoverySteps(dsn string) string {
+	const docs = "The README's \"Recovering a damaged database\" has the commands."
 	path, ok := sqlite.DatabaseFile(dsn)
 	if !ok || path == "" {
-		return "restore a backup; see \"Recovering a damaged database\" in the README."
-	}
-	var have []string
-	if _, err := os.Stat(path + ".prev"); err == nil {
-		have = append(have, path+".prev (the database the last restore replaced)")
-	}
-	if _, err := os.Stat(path + ".restore"); err == nil {
-		have = append(have, path+".restore (a restore that has not been applied yet)")
+		return "restore a backup. " + docs
 	}
 	where := "a backup downloaded from Settings → Backup and restore, or one taken with sqlite3 \".backup\""
-	if len(have) > 0 {
-		where = strings.Join(have, ", or ") + ", or " + where
+	if _, err := os.Stat(path + ".prev"); err == nil {
+		where = path + ".prev (the database the last restore replaced; move its -wal, if any, to " + path + "-wal with it), or " + where
 	}
-	return "stop Tessera and copy a good database into place at " + path + " from " + where +
-		"; keep the damaged file aside until the copy works. See \"Recovering a damaged database\" in the README."
+	return "stop Tessera; move " + path + ", " + path + "-wal and " + path + "-shm aside together, keeping them until the copy works; " +
+		"put a good copy in place as " + path + " from " + where + ", with no other -wal or -shm beside it; then start Tessera. " + docs
 }
 
 // logOrphanRepair reports what the 0034 migration repaired: counts per

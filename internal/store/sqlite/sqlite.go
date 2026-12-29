@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -1890,4 +1891,40 @@ func nullInt64Ptr(n sql.NullInt64) *int64 {
 	}
 	v := n.Int64
 	return &v
+}
+
+// Checkpoint folds the write-ahead log of the database file at path into
+// the file and truncates it, so the file holds every committed change on
+// its own and can be moved without its -wal. Nothing may have the file
+// open. It returns an error when SQLite could not complete the checkpoint,
+// such as for a damaged file; the caller then keeps the -wal with it.
+func Checkpoint(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", fileURI(path, "_pragma=busy_timeout(5000)&_pragma=trusted_schema(0)"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var busy, logFrames, done int
+	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &done); err != nil {
+		return fmt.Errorf("sqlite: checkpoint %q: %w", path, err)
+	}
+	if busy != 0 {
+		return fmt.Errorf("sqlite: checkpoint %q: the database is in use", path)
+	}
+	return db.Close()
+}
+
+// HasHeader reports whether the file at path starts with the SQLite magic.
+func HasHeader(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 16)
+	if _, err := io.ReadFull(f, b); err != nil {
+		return false
+	}
+	return string(b) == "SQLite format 3\x00"
 }

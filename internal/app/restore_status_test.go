@@ -193,7 +193,8 @@ func TestDamagedDatabaseSaysWhatToDo(t *testing.T) {
 			t.Errorf("code %d: not a refusal: %v", code, err)
 		}
 		msg := err.Error()
-		for _, want := range []string{"Next step", dsn + ".prev", "Settings → Backup and restore", "Recovering a damaged database"} {
+		for _, want := range []string{"Next step", "stop Tessera", dsn + "-wal and " + dsn + "-shm aside together", "with no other -wal or -shm beside it",
+			dsn + ".prev", "move its -wal", "Settings → Backup and restore", "Recovering a damaged database"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("code %d: %q missing from %q", code, want, msg)
 			}

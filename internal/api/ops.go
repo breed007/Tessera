@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
@@ -123,14 +124,24 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		cleanSidecars(tmp)
 		return
 	case err != nil:
-		writeErr(w, http.StatusBadRequest, "this file is not a Tessera backup. Nothing was changed")
 		cleanSidecars(tmp)
+		// A full disk or an unreadable directory is not the file's fault:
+		// say what it is rather than calling the backup something it is not.
+		if c := restorestatus.Classify(err); !c.Permanent && c.Reason != "other" {
+			s.log.Warn("restore refused: the upload could not be checked", "reason", c.Reason, "err", err)
+			writeErr(w, http.StatusServiceUnavailable, c.Message+" Nothing was changed")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, "this file is not a Tessera backup. Nothing was changed")
 		return
 	}
 	cleanSidecars(tmp)
 	if err := os.Rename(tmp, s.dsn+".restore"); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if err := restorestatus.Write(s.dsn, restorestatus.Status{At: time.Now().UTC(), Outcome: restorestatus.Staged}); err != nil {
+		s.log.Warn("restore: could not record the staged restore for Settings", "err", err)
 	}
 	s.log.Warn("database restore staged — restarting to apply", "bytes", n)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restarting": true})
@@ -157,4 +168,57 @@ func hasSQLiteHeader(path string) bool {
 		return false
 	}
 	return string(head) == sqliteMagic
+}
+
+// restoreStatusView is the last restore attempt as Settings shows it, and
+// whether a staged file is still waiting to be applied.
+type restoreStatusView struct {
+	Status  *restorestatus.Status `json:"status"`
+	Pending bool                  `json:"pending"`
+}
+
+// handleRestoreStatus reports the outcome of the last restore attempt,
+// which the start that applied (or could not apply) it recorded beside the
+// database. Admin only: the detail names files in the data directory.
+func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var v restoreStatusView
+	if s.dsn != "" {
+		if st, ok := restorestatus.Read(s.dsn); ok {
+			v.Status = &st
+		}
+		_, err := os.Stat(s.dsn + ".restore")
+		v.Pending = err == nil
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// handleRestoreCancel deletes a staged restore that has not been applied,
+// such as one kept for another try after a full disk, so the next start
+// leaves the live database alone.
+func (s *Server) handleRestoreCancel(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	if s.dsn == "" {
+		writeErr(w, http.StatusServiceUnavailable, "restore unavailable (no database path)")
+		return
+	}
+	staged := s.dsn + ".restore"
+	if err := os.Remove(staged); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "no restore is waiting")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cleanSidecars(staged)
+	if err := restorestatus.Write(s.dsn, restorestatus.Status{At: time.Now().UTC(), Outcome: restorestatus.Canceled}); err != nil {
+		s.log.Warn("restore: could not record the canceled restore for Settings", "err", err)
+	}
+	s.log.Warn("staged database restore canceled")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

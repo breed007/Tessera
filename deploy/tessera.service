@@ -24,7 +24,8 @@ RestartSec=3
 # directory TMPDIR, a refused storage.dsn or driver, a malformed
 # TESSERA_SECRET_KEY, a secret.key that is invalid or not a regular file,
 # a config file that does not parse or is a directory, a database migration
-# SQLite rejects as SQL). Restarting cannot fix any of them, so don't; the
+# SQLite rejects as SQL, a database file that is damaged or not a database).
+# Restarting cannot fix any of them, so don't; the
 # journal says which one. A file that is missing or unreadable, such as a
 # TLS certificate or a symlinked secret.key on a mount not ready yet, and a
 # migration that meets a full disk or a busy database, exit 1 and are

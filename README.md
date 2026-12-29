@@ -464,6 +464,28 @@ made since is lost: `no-probe` and `hidden` devices are probed and listed again,
 and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
 pointing 1.1.2 at a 2.0 database.
 
+### Recovering a damaged database
+
+If Tessera stops with a message that the database is damaged ("database
+disk image is malformed") or is not a database, restarting will not help.
+Put a good copy back:
+
+1. Stop Tessera: `sudo systemctl stop tessera`.
+2. Move the damaged file aside, with its `-wal` and `-shm` files:
+   `sudo mv /var/lib/tessera/tessera.db /var/lib/tessera/tessera.db.damaged`.
+3. Copy a good database into place as `tessera.db`, owned by the `tessera`
+   user. Use a backup downloaded from **Settings → Backup and restore**,
+   one taken with `sqlite3 ".backup"`, or `tessera.db.prev`, the database
+   the last restore replaced, if it exists.
+4. Start Tessera. It brings an older copy up to date as it starts.
+
+Keep the damaged file until the copy works. Tessera stores credentials
+encrypted with `secret.key`, so a copy from another server needs that
+server's key, or the credentials entered again.
+
+The outcome of the last restore, and the reason when one was not applied,
+is shown in **Settings → Backup and restore**.
+
 ### UniFi names and port counts
 
 Tessera ships no Ubiquiti data. Through 1.x it bundled UniFi lookup tables;

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"github.com/breed007/Tessera/internal/restorestatus"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -85,6 +87,42 @@ func testOps(t *testing.T, query string) {
 	}
 	if _, err := os.Stat(path + ".restore"); err != nil {
 		t.Errorf("restore should have staged %s.restore", path)
+	}
+
+	// The status reports it waiting, and canceling deletes it.
+	var v struct {
+		Status  *restorestatus.Status `json:"status"`
+		Pending bool                  `json:"pending"`
+	}
+	sr := authGet(t, ts.URL+"/api/restore")
+	if err := json.NewDecoder(sr.Body).Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	sr.Body.Close()
+	if !v.Pending || v.Status == nil || v.Status.Outcome != restorestatus.Staged {
+		t.Errorf("status after staging: %+v pending=%v", v.Status, v.Pending)
+	}
+	cancel := func() int {
+		req, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/restore", nil)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if code := cancel(); code != 200 {
+		t.Errorf("cancel → %d, want 200", code)
+	}
+	if _, err := os.Stat(path + ".restore"); !os.IsNotExist(err) {
+		t.Error("cancel left the staged file")
+	}
+	if st, _ := restorestatus.Read(path); st.Outcome != restorestatus.Canceled {
+		t.Errorf("status after cancel: %+v", st)
+	}
+	if code := cancel(); code != 404 {
+		t.Errorf("cancel with nothing waiting → %d, want 404", code)
 	}
 }
 

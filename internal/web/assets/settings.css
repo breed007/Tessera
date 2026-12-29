@@ -164,3 +164,12 @@
   .set-suggest .button.quiet, .secret .button.quiet { min-height: 44px; }
   .welcome li > a { display: inline-flex; align-items: center; min-height: 44px; }
 }
+
+/* The outcome of the last restore. A failure gets a heavier rule so it is
+   not mistaken for a confirmation; the words carry the meaning, not color. */
+.restore-status { padding-left: 12px; border-left: 3px solid var(--ink); }
+.restore-status.ok { border-left-width: 1px; }
+.restore-status p { max-width: 66ch; }
+.restore-status:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.restore-status details { margin: 6px 0; }
+.set-detail { overflow-wrap: anywhere; font-size: var(--fs-small); }

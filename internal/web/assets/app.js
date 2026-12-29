@@ -2334,8 +2334,26 @@ const SECTION_RENDER = {
     });
   },
 
-  backup(body, head) {
-    body.innerHTML = head + SET.backupHTML();
+  async backup(body, head) {
+    // The last restore's outcome; a failure to read it hides the report,
+    // never the section.
+    const restore = await api("GET", "/api/restore").catch(() => null);
+    body.innerHTML = head + SET.backupHTML(restore);
+    const cancelBtn = $("rs-cancel");
+    if (cancelBtn) cancelBtn.onclick = () => mutate(async () => {
+      if (!confirm("Cancel the waiting restore? The uploaded backup is deleted and the current data stays.")) return;
+      cancelBtn.disabled = true;
+      try { await api("DELETE", "/api/restore"); }
+      catch (e) { $("rs-cancel-result").textContent = `Not canceled: ${errText(e)}.`; cancelBtn.disabled = false; return; }
+      setSay("The waiting restore was canceled. The current data stays.");
+      await SECTION_RENDER.backup(body, head);
+      if ($("restore-status")) $("restore-status").focus();
+    });
+    // Arriving from the reload after a restore: lead with the result.
+    if (sessionStorage.getItem("tessera-restored") && $("restore-status")) {
+      sessionStorage.removeItem("tessera-restored");
+      $("restore-status").focus();
+    }
     const confirmBox = $("restore-confirm");
     $("restore-form").onsubmit = (ev) => {
       ev.preventDefault();
@@ -2358,7 +2376,8 @@ const SECTION_RENDER = {
           err.textContent = `Not restored: ${errText(e)}. The current data is untouched.`;
           return;
         }
-        confirmBox.innerHTML = `<p class="set-sentence" role="status">Restoring. Tessera is restarting; this page reloads when it is back, and you sign in with an account from the backup.</p>`;
+        confirmBox.innerHTML = `<p class="set-sentence" role="status">Restoring. Tessera is restarting; this page reloads when it is back and shows whether the restore worked. If it did, you sign in with an account from the backup.</p>`;
+        try { sessionStorage.setItem("tessera-restored", "1"); } catch { /* private mode: the result is still shown, just not focused */ }
         await sleepMs(2000);
         for (let i = 0; i < 60; i++) {
           try { const r = drain(await fetch("/api/version", { cache: "no-store" })); if (r.ok) break; } catch { /* still down */ }

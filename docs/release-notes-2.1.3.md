@@ -215,7 +215,10 @@ foreign keys were off (see Database location).
     included);
   - a database migration that SQLite rejects as SQL or schema (for
     example a column that already exists), which retrying would only
-    repeat. A full disk, a read-only or busy database or an I/O error
+    repeat;
+  - a database file that SQLite reports damaged or not a database, at
+    open or during a migration. The message says how to put a good copy
+    back. A full disk, a read-only or busy database or an I/O error
     during a migration still exits with status 1 and is retried.
 
   `systemctl status tessera` and the journal give the reason. Fix it, then
@@ -258,12 +261,49 @@ foreign keys were off (see Database location).
   and still sign in, and a new name that differs from one of them only in
   its flag still counts as the same name.
 
+### Backup and restore
+
+- **A restore says whether it worked.** A restore is applied as Tessera
+  restarts, so the page that sent the file used to reload onto the old data
+  with no word of what happened, and the reason went only to the service
+  log. Tessera now records the outcome of each attempt beside the database,
+  in `tessera.db.restore-status.json` (readable by the service user only,
+  with no secrets in it), and **Settings → Backup and restore** shows it
+  after the reload: done, not applied, or waiting to try again, with the
+  cause and what to do next. A waiting restore can be canceled there.
+- **A full disk no longer throws the upload away.** A restore that failed
+  at the restart deleted the uploaded file whatever the cause, so a full
+  disk or a data directory the service could not write meant uploading
+  the backup again. Now only a cause in the file itself (damaged, not a
+  database, made by a newer version, tables Tessera does not create, or
+  references it cannot repair) deletes it. For a cause that can clear up,
+  such as disk space, permissions, a read-only or busy disk, or an I/O
+  error, the file is kept and tried again at each start. Every start
+  still comes up on the current data, so a restore that keeps failing
+  never keeps Tessera down.
+- **The reason names the cause.** The log said a restore "does not accept
+  this version's schema" for any failure while the backup was brought up
+  to date, a full disk included. The log and Settings now name the cause,
+  and an upload refused because the disk is full says so instead of
+  calling the file "not a Tessera backup".
+- **A damaged database says how to recover.** When SQLite reports the
+  database damaged or not a database at all, `tessera run` and
+  `tessera migrate` still stop with exit status 78, and the message now
+  adds the next step: stop Tessera and copy a good database into place,
+  naming `tessera.db.prev` (the database the last restore replaced) when
+  it exists. A file that is not a database at all used to stop the start
+  with exit status 1, so systemd restarted it over and over; it is now
+  status 78 too. The README's "Recovering a damaged database" has the
+  steps.
+
 ### Packages
 
-- **An apk upgrade restarts the service.** The deb and rpm packages
-  restart Tessera after an upgrade so the new version runs. The apk
-  package had no upgrade script, so the old binary kept running until the
-  next restart. It now uses the same script as a new install.
+- **An apk upgrade runs the package script.** The apk package had no
+  upgrade script; it now runs the same one as a new install. On an apk
+  system that runs systemd, that restarts Tessera after an upgrade, as the
+  deb and rpm packages do. On Alpine with OpenRC the script only sets the
+  ownership and permissions of Tessera's files, so restart Tessera yourself
+  after upgrading.
 
 ## Upgrading
 

@@ -133,6 +133,8 @@ func TestSettingsScreensAreAdminOnly(t *testing.T) {
 		{"DELETE", "/api/tokens/1", nil},
 		{"GET", "/api/backup", nil},
 		{"POST", "/api/restore", nil},
+		{"GET", "/api/restore", nil},
+		{"DELETE", "/api/restore", nil},
 		{"POST", "/api/restart", nil},
 		{"GET", "/api/audit", nil},
 		{"GET", "/api/system", nil},
@@ -175,7 +177,7 @@ func TestSettingsWritesRefuseCrossOrigin(t *testing.T) {
 	ts, _, _ := u7Server(t)
 	for _, e := range []struct{ method, path string }{
 		{"PUT", "/api/settings"}, {"POST", "/api/users"}, {"POST", "/api/tokens"},
-		{"DELETE", "/api/tokens/1"}, {"POST", "/api/restore"}, {"PUT", "/api/me/preferences"},
+		{"DELETE", "/api/tokens/1"}, {"POST", "/api/restore"}, {"DELETE", "/api/restore"}, {"PUT", "/api/me/preferences"},
 	} {
 		req, _ := http.NewRequest(e.method, ts.URL+e.path, strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+testToken)

@@ -288,6 +288,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/tokens/{id}", s.handleDeleteToken)
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("POST /api/restore", s.handleRestore)
+	mux.HandleFunc("GET /api/restore", s.handleRestoreStatus)
+	mux.HandleFunc("DELETE /api/restore", s.handleRestoreCancel)
 
 	// Device icons (§M12). Custom icon assets are public like the bundled ones.
 	mux.HandleFunc("GET /api/icons", s.handleListIcons)

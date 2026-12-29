@@ -37,3 +37,20 @@ func IsPermanent(err error) bool {
 	}
 	return false
 }
+
+// Primary result codes callers tell apart when they explain a failure.
+const (
+	CodePerm     = 3
+	CodeBusy     = 5
+	CodeLocked   = 6
+	CodeReadOnly = 8
+	CodeIOErr    = 10
+	CodeCorrupt  = codeCorrupt
+	CodeFull     = 13
+	CodeCantOpen = 14
+	CodeNotADB   = codeNotADB
+)
+
+// ResultCode is the primary SQLite result code behind err, or 0 when err
+// does not come from SQLite.
+func ResultCode(err error) int { return resultCode(err) }

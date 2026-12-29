@@ -1,9 +1,11 @@
 # Tessera 2.1.3
 
 A maintenance release for 2.1.2. It installs over 2.1.2 in place and
-changes no configuration. It changes no database schema either, but it
-adds one data migration, 0034, which removes rows left orphaned while
-foreign keys were off (see Database location).
+changes no configuration. It adds two migrations: 0034, a data cleanup
+that removes rows left orphaned while foreign keys were off (see Database
+location), and 0035, which adds a one-row table recording the oldest
+version that can run the database (see Upgrades and downgrades). Neither
+changes a table 2.1.2 uses, so 2.1.2 still runs the database.
 
 ## Fixes
 
@@ -220,7 +222,8 @@ foreign keys were off (see Database location).
     open or during a migration. The message says how to put a good copy
     back;
   - a missing database file while `tessera.db.prev` or a restore journal
-    is there, or a restore journal that cannot be read. A full disk, a read-only or busy database or an I/O error
+    is there, or a restore journal that cannot be read;
+  - a database that records a newer oldest-reader version than this one. A full disk, a read-only or busy database or an I/O error
     during a migration still exits with status 1 and is retried.
 
   `systemctl status tessera` and the journal give the reason. Fix it, then
@@ -348,6 +351,61 @@ foreign keys were off (see Database location).
   database" has the commands, which run as root as given and also apply
   when putting back a pre-upgrade backup to downgrade.
 
+### Upgrades and downgrades
+
+- **The database records the oldest version that can run it.** A new
+  table, `tessera_compat`, created by migration 0035, holds the oldest
+  Tessera version that can safely read and write the database. Each
+  migration declares whether older versions can still run the database
+  after it. Only one that they cannot raises the record, to the version
+  that introduced it, in the same transaction as the change. Data-only
+  steps such as 0034 never raise it. The value today is 2.0.0: migration
+  0032 replaced the column 1.1.2 stores sign-ins in, and no later
+  migration breaks an older version. A Tessera older than the record
+  refuses to start and `tessera migrate` refuses to run (exit status 78).
+  Nothing is written, and the message names both versions and the next
+  step. A database a newer version used without raising the record runs,
+  with a note in the log. Restoring a backup whose record names a newer
+  version is refused with the version it needs.
+- **What a version is, for this check.** Tessera compares the record with
+  the release compiled into it, never with the version a build flag sets
+  for display, so a Docker image built with no version or with a git hash
+  runs its databases like the release it is. Versions are strictly
+  `MAJOR.MINOR.PATCH`, with an optional pre-release suffix that sorts
+  before its release as in Semantic Versioning (2.2.0-rc1 is newer than
+  2.1.3 and older than 2.2.0). A record that holds anything else (empty,
+  a word, `v2.1.3`, a number, more than one row) means the database was
+  edited by hand or damaged. Tessera then refuses to start or migrate
+  (status 78) and changes nothing, and a restore of such a backup is
+  refused. A missing record (a database from before 2.1.3) is worked out
+  from the migrations, as before.
+- **A copy of the database before each upgrade.** Before applying
+  migrations to an existing database, a start or `tessera migrate`
+  copies it into `backups/` in the data directory (mode 0700, each copy
+  0600) as `tessera-pre-<last migration>-<UTC time>.db`. It keeps the
+  newest copy for each of the last three starting points, so at most
+  three copies. The copy is written under a temporary name, synced, and
+  then renamed, so a crash never leaves a partial copy under a backup's
+  name. If the copy cannot be made, nothing is migrated and Tessera
+  exits with status 1, so systemd retries; a full disk says how much
+  space is needed and how much is free. When a migration fails and the
+  start is retried, each attempt takes a fresh copy and removes the one
+  the earlier attempt took, so the copy is always current and retries
+  never push out copies from other starting points. The folder must be a
+  real directory: a symbolic link or a file in its place is refused
+  (status 78), and a folder other users can write is made private. The
+  README's "Pre-upgrade backups" says how to put one back. The copy is
+  the database as it was when the start began, so stop anything else
+  that writes the database directly (a `sqlite3` session, say) before
+  upgrading.
+- **The package says when Tessera did not come back up.** After the
+  deb, rpm or apk script restarts Tessera on a system running systemd,
+  it waits a few seconds and checks that the service is running and not
+  restarting over and over. If it is not, it prints the `journalctl`
+  command to read why and points to the backups folder. The install
+  itself never fails over it. On Alpine with OpenRC it prints the
+  `rc-service tessera restart` and `rc-service tessera status` commands.
+
 ### Packages
 
 - **An apk upgrade runs the package script.** The apk package had no
@@ -388,18 +446,33 @@ start, so first fix `api.tls_cert_file` and `api.tls_key_file`: when both
 are set, they must name readable files that make a matching pair.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
-The first start applies migration 0034, a data cleanup that changes no
-schema; nothing else needs to be done. An install upgrading from 1.1.x or
-2.0.x takes its schema migrations first, then 0034. To run it by hand
-with the service stopped, use `tessera migrate`, which prints what it
-repaired.
+The first start copies the database into `/var/lib/tessera/backups`,
+then applies migrations 0034 and 0035; nothing else needs to be done.
+The copy needs free space of about the database's size. An install
+upgrading from 1.1.x or 2.0.x takes its schema migrations first, then
+0034 and 0035. To run them by hand with the service stopped, use
+`tessera migrate`, which prints the backup it took and what it repaired.
 
 ## Downgrading
 
-- 2.1.2 runs a database that 2.1.3 has used. Migration 0034 changes no
-  schema, so 2.1.2 finds the tables it expects.
+From 2.1.3 on, the database records the oldest Tessera version that can
+safely run it (see "Upgrades and downgrades" above). Today that is 2.0.0.
+Older versions do not read the record and cannot be changed to, so they
+keep the behavior below.
+
+- 2.1.2 runs a database that 2.1.3 has used. Migrations 0034 and 0035
+  change no table 2.1.2 uses, so it finds the tables it expects.
 - 2.0.0 and later refuse to restore a backup made by 2.1.3, as one made by
   a newer version.
 - Going back to 2.0.1 turns two-step sign-in off: 2.0.1 does not
   know it, so administrators who set up an authenticator app sign in with
   their password alone.
+- 1.1.2 cannot run a 2.0 or later database: 2.0 changed how sign-ins are
+  stored, and no one can sign in to 1.1.2 on it. The README said 1.1.2
+  ran it with its exclusions lost; that was wrong. Put back a backup from
+  before the upgrade instead.
+
+To go back further than the database allows, stop Tessera, install the
+older version, and put back a copy from before the upgrade, from
+`/var/lib/tessera/backups` or a download, with the commands in the
+README's "Recovering a damaged database".

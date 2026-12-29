@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/breed007/Tessera/internal/release"
 	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 	"github.com/breed007/Tessera/internal/tmpfiles"
@@ -146,7 +147,13 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	// Refuse a file this build cannot take over now, while the operator is
 	// looking, rather than at the restart where only the log would say so.
 	// The start checks again before swapping (app.validateRestore).
-	switch err := sqlite.CheckRestore(r.Context(), tmp); {
+	err = sqlite.CheckRestoreFor(r.Context(), tmp, release.Version)
+	var needs *sqlite.NeedsNewerError
+	switch {
+	case errors.As(err, &needs):
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("this backup needs Tessera %s or later, and this is %s; restore it with %s or a later version. Nothing was changed", needs.Needs, needs.Have, needs.Needs))
+		cleanSidecars(tmp)
+		return
 	case errors.Is(err, sqlite.ErrNewerSchema):
 		writeErr(w, http.StatusBadRequest, "this backup was made by a newer version of Tessera; restore it with that version or a later one. Nothing was changed")
 		cleanSidecars(tmp)

@@ -163,6 +163,19 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return nil
 		},
 	}
+	// The marker steps run after a migration's own step, in its transaction.
+	for m, raise := range compatSteps() {
+		if own := steps[m]; own != nil {
+			steps[m] = func(ctx context.Context, tx *sql.Tx) error {
+				if err := own(ctx, tx); err != nil {
+					return err
+				}
+				return raise(ctx, tx)
+			}
+		} else {
+			steps[m] = raise
+		}
+	}
 	if err := store.RunMigrationsWithSteps(ctx, s.db, sub, steps); err != nil {
 		s.repair = OrphanRepair{}
 		return err
@@ -199,6 +212,20 @@ var ErrNewerSchema = errors.New("written by a newer version of Tessera")
 // with an older understanding of its tables, and migrating it cannot go
 // backward, so it is refused before anything is replaced.
 func CheckRestore(ctx context.Context, path string) error {
+	return CheckRestoreFor(ctx, path, "")
+}
+
+// CheckRestoreFor is CheckRestore for the Tessera version that would run
+// the restored file: a backup whose marker names a newer version is
+// refused with a NeedsNewerError, which is also ErrNewerSchema. "" skips
+// the marker and keeps only the other checks.
+//
+// A backup a newer version made without raising the marker (migrations
+// this build does not know, none of them breaking) is still refused: this
+// build can run such a database in place, but it cannot compare a
+// backup's tables and triggers with a schema it does not know, and that
+// comparison is what keeps a hostile file's trigger out.
+func CheckRestoreFor(ctx context.Context, path, version string) error {
 	// An uploaded file is hostile until proven otherwise: nothing in its
 	// schema may run unsafe functions, and checking it writes nothing. The
 	// pragmas go in the DSN, so the driver sets them on every connection
@@ -214,6 +241,20 @@ func CheckRestore(ctx context.Context, path string) error {
 	_, unknown, err := st.InspectSchema(ctx)
 	if err != nil {
 		return err
+	}
+	if version != "" {
+		c, ok, err := st.readCompat(ctx)
+		if errors.Is(err, ErrBadMarker) {
+			return fmt.Errorf("%w (%v)", ErrForeignSchema, err)
+		}
+		if err != nil {
+			return err
+		}
+		if ok {
+			if err := c.CheckCompat(version); err != nil {
+				return err
+			}
+		}
 	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("%w (it records migrations this version does not know: %s)", ErrNewerSchema, strings.Join(unknown, ", "))

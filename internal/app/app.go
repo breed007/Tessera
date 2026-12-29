@@ -38,6 +38,7 @@ import (
 	"github.com/breed007/Tessera/internal/health"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
+	"github.com/breed007/Tessera/internal/release"
 	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/secret"
 	"github.com/breed007/Tessera/internal/settings"
@@ -46,9 +47,10 @@ import (
 )
 
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
-// ldflag-injected values, then surfaced to the UI footer via the API.
+// ldflag-injected values, then surfaced to the UI footer via the API. They
+// are for display only; release.Version gates database compatibility.
 var (
-	Version = "2.1.3"
+	Version = release.Version
 	Build   = "dev"
 )
 
@@ -135,9 +137,22 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 			restored = r
 		}
 	}
+	var plan *upgradePlan
+	if fileCfg.Storage.Driver == "sqlite" {
+		var err error
+		if plan, err = checkUpgrade(ctx, fileCfg.Storage.DSN, log); err != nil {
+			return nil, err
+		}
+	}
 	st, err := openStore(fileCfg)
 	if err != nil {
 		return nil, storeFailed("open", fileCfg.Storage.DSN, err)
+	}
+	if plan != nil && plan.pending {
+		if _, _, err := preUpgradeBackup(ctx, st, plan, log); err != nil {
+			_ = st.Close()
+			return nil, err
+		}
 	}
 	if err := st.Migrate(ctx); err != nil {
 		_ = st.Close()
@@ -900,7 +915,7 @@ var checkStaged = validateRestore
 
 func validateRestore(path string, log *slog.Logger) (repaired int, err error) {
 	ctx := context.Background()
-	if err := sqlite.CheckRestore(ctx, path); err != nil {
+	if err := sqlite.CheckRestoreFor(ctx, path, release.Version); err != nil {
 		return 0, fmt.Errorf("checking the staged database: %w", err)
 	}
 	st, err := sqlite.Open(path)
@@ -970,35 +985,57 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 // and announcing FIRST-RUN SETUP from it told the operator to browse to a UI
 // that was not running.
 //
-// It returns what the 0034 migration repaired, for `tessera migrate` to
+// When there are migrations to apply, it first checks this version may run
+// the database and copies it into backups/ (see upgrade.go). It returns the
+// copy and what the 0034 migration repaired, for `tessera migrate` to
 // report.
-func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (sqlite.OrphanRepair, error) {
+func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (MigrateResult, error) {
 	// Never migrate under a running daemon: it would go on with a schema it
 	// does not know.
 	lock, err := lockStore(cfg)
 	if err != nil {
-		return sqlite.OrphanRepair{}, err
+		return MigrateResult{}, err
 	}
 	if lock != nil {
 		defer lock.Close()
 	}
+	var plan *upgradePlan
 	if cfg.Storage.Driver == "sqlite" {
 		if _, err := prepareDatabase(cfg.Storage.DSN, log); err != nil {
-			return sqlite.OrphanRepair{}, err
+			return MigrateResult{}, err
+		}
+		if plan, err = checkUpgrade(ctx, cfg.Storage.DSN, log); err != nil {
+			return MigrateResult{}, err
 		}
 	}
 	st, err := openStore(cfg)
 	if err != nil {
-		return sqlite.OrphanRepair{}, storeFailed("open", cfg.Storage.DSN, err)
+		return MigrateResult{}, storeFailed("open", cfg.Storage.DSN, err)
 	}
 	defer st.Close()
-	if err := st.Migrate(ctx); err != nil {
-		return sqlite.OrphanRepair{}, storeFailed("migrate", cfg.Storage.DSN, err)
+	res := MigrateResult{NewDatabase: plan == nil}
+	if plan != nil && plan.pending {
+		if res.Backup, res.BackupSize, err = preUpgradeBackup(ctx, st, plan, log); err != nil {
+			return MigrateResult{}, err
+		}
 	}
-	r := st.OrphanRepair()
-	logOrphanRepair(log, r)
+	if err := st.Migrate(ctx); err != nil {
+		return MigrateResult{}, storeFailed("migrate", cfg.Storage.DSN, err)
+	}
+	res.Repair = st.OrphanRepair()
+	logOrphanRepair(log, res.Repair)
 	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))
-	return r, nil
+	return res, nil
+}
+
+// MigrateResult is what `tessera migrate` reports.
+type MigrateResult struct {
+	Repair     sqlite.OrphanRepair // what 0034 repaired
+	Backup     string              // the pre-upgrade backup, relative to the data directory; "" when nothing was pending
+	BackupSize int64
+	// NewDatabase is a database with no migration history before this
+	// run: a new install, with nothing to back up.
+	NewDatabase bool
 }
 
 // migrateFailed is a failed migration as the start reports it. One SQLite

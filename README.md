@@ -452,20 +452,85 @@ Until the controller's honeypot list has been read after a start, the SNMP
 
 ### Downgrading
 
-From 2.1.3, 2.1.2 runs the same database. 2.0.0 and later refuse to restore a
-backup made by a newer version. Going back to 2.0.1 turns two-step
-sign-in off: administrators who set it up sign in with their password alone.
-The [2.1.3 release notes](docs/release-notes-2.1.3.md#downgrading) have the
+From 2.1.3 on, the database records the oldest version of Tessera that can
+safely run it. A migration that older versions cannot run raises that
+version, and a migration they can run leaves it alone. A Tessera older
+than the recorded version refuses to start on the database (exit status
+78), changes nothing, and says which version it needs. A Tessera that
+meets it runs the database even if a newer version has used it, and notes
+that in its log. A backup carries the same record, so restoring one that
+needs a newer version is refused too.
+
+The check uses the release compiled into Tessera, not the version a build
+shows (a Docker image built with `--build-arg VERSION=<git hash>` still
+checks as its release). Versions are `MAJOR.MINOR.PATCH`, and a
+pre-release such as 2.2.0-rc1 sorts before 2.2.0 and after 2.1.x. A record
+that is not a version, or more than one, means the database was edited or
+damaged: Tessera refuses to start on it (exit status 78) and changes
+nothing.
+
+Today the record says 2.0.0: migration 0032 in 2.0.0 is the only change so
+far that older versions cannot run. Versions before 2.1.3 do not read the
+record, and they cannot be changed to:
+
+- 2.1.2 runs a database that 2.1.3 has used.
+- 2.0.0 and later refuse to restore a backup made by a newer version.
+- Going back to 2.0.1 turns two-step sign-in off: administrators who set
+  it up sign in with their password alone.
+- 1.1.2 cannot run a 2.0 or later database. 2.0 changed how sign-ins are
+  stored, and 1.1.2 cannot record one, so no one can sign in. It also
+  knows only the *Ignored* flag, so every exclusion made since would be
+  lost.
+
+To go back to a version older than the database needs, stop Tessera,
+install that version, and put back a copy of the database from before the
+upgrade: one Tessera made itself (see
+[Pre-upgrade backups](#pre-upgrade-backups)) or one you downloaded. Use the
+steps in [Recovering a damaged database](#recovering-a-damaged-database),
+which move the newer database's `-wal` and `-shm` aside with it. The
+[2.1.3 release notes](docs/release-notes-2.1.3.md#downgrading) have the
 details.
 
-Version 1.1.2 knows only the *Ignored* flag. Going back to it
-keeps the devices that were ignored before the upgrade, but every exclusion
-made since is lost: `no-probe` and `hidden` devices are probed and listed again,
-and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
-pointing 1.1.2 at a 2.0 database: stop Tessera, install 1.1.2, and put the
-backup in place with the steps in
-[Recovering a damaged database](#recovering-a-damaged-database), which move
-the newer database's `-wal` and `-shm` aside with it.
+### Pre-upgrade backups
+
+Before a start or `tessera migrate` applies migrations to a database, from
+2.1.3 on, Tessera copies the database as it is into the `backups` folder
+of the data directory (`/var/lib/tessera/backups` for a package install).
+The copy is named after the last migration the database had and the UTC
+time, such as `tessera-pre-0033-20261229T101500Z.db`. The log names it,
+with its size, and `tessera migrate` prints it. Like a backup from
+Settings, it leaves out sign-in sessions. The folder is open to the
+service user only, and each copy is too.
+
+Tessera keeps one copy for each of the last three starting points (the
+migration a database had when it was upgraded), the newest, so the folder
+holds at most three copies, and removes the rest. It removes only files named
+exactly as it names them, and never touches anything else in the folder.
+Nothing is copied when there is nothing to migrate, or for a new install.
+The folder must be a real directory: Tessera refuses to start (exit
+status 78) if `backups` is a symbolic link or a file, and makes it private
+(0700) if other users can write it.
+
+If the copy cannot be made, Tessera migrates nothing and stops with exit
+status 1, so systemd tries again. A disk too full for the copy (about the
+database's size plus a margin) gets a message saying how much space is
+needed and how much is free. Free space, and the next start goes on. If
+the copy was made but a migration then failed, the next attempt takes a
+fresh copy, so the copy is always the database as it was just before the
+upgrade ran, and removes the earlier attempt's copy. Repeated retries
+never fill the folder or push out copies from other starting points.
+
+The copy is the database as it was when the start began. Another program
+that writes the database directly, such as a `sqlite3` session, can commit
+after the copy is taken and before the upgrade finishes; that change is in
+the upgraded database but not in the copy. Stop anything else that writes
+the database before you upgrade.
+
+To put a copy back, use the block in
+[Recovering a damaged database](#recovering-a-damaged-database) with
+`backup=` set to the copy, such as
+`backup=/var/lib/tessera/backups/tessera-pre-0033-20261229T101500Z.db`. It
+installs a copy of the file, so the one in `backups` stays.
 
 ### Recovering a damaged database
 

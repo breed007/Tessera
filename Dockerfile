@@ -6,7 +6,10 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=docker
+# VERSION is the version shown in the footer and by `tessera version`. Empty
+# shows the release compiled in (internal/release); a value such as a git
+# hash is for display only and never affects which databases Tessera runs.
+ARG VERSION=
 RUN CGO_ENABLED=0 go build -ldflags "-s -w -X main.version=${VERSION}" \
 		-o /out/usr/bin/tessera ./cmd/tessera \
  && mkdir -p /out/etc/tessera /out/var/lib/tessera \

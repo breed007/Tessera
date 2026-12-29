@@ -42,7 +42,9 @@ func orphanedDB(t *testing.T, path string) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	for _, s := range []string{
-		`DELETE FROM schema_migrations WHERE version = '0034_orphan_repair'`,
+		// As 2.1.2 left it: no 0034, and no 0035 or its table.
+		`DELETE FROM schema_migrations WHERE version IN ('0034_orphan_repair', '0035_compat')`,
+		`DROP TABLE tessera_compat`,
 		`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (7, 'synthetic-gone', 'x', 'viewer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		`INSERT INTO recovery_codes (user_id, code_hash) VALUES (7, 'synthetic-hash-1'), (7, 'synthetic-hash-2')`,
 		`DELETE FROM users WHERE id = 7`,
@@ -63,10 +65,11 @@ func TestOrphanRepairReported(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(&buf, nil))
 			cfg := daemonConfig(dir, "127.0.0.1:0")
 			if how == "migrate" {
-				r, err := Migrate(context.Background(), cfg, log)
+				res, err := Migrate(context.Background(), cfg, log)
 				if err != nil {
 					t.Fatal(err)
 				}
+				r := res.Repair
 				if r.Total() != 2 || r.Deleted["recovery_codes"] != 2 {
 					t.Errorf("repair = %+v, want 2 recovery_codes deleted", r)
 				}

@@ -47,7 +47,33 @@ if command -v systemctl >/dev/null 2>&1; then
 	# fresh install this simply starts it so first-run setup is ready.
 	systemctl restart tessera.service 2>/dev/null || true
 
-	if [ "$fresh" -eq 1 ]; then
+	# Check it stayed up. The unit is Type=simple, so it reads "active" at
+	# once even if Tessera then exits (a refused database, a full disk), so
+	# give it a few seconds and also watch the restart count. Only where
+	# systemd is running (a container may have systemctl without it). Never
+	# fail the package over it.
+	running=1
+	if [ -d /run/systemd/system ]; then
+		restarts0="$(systemctl show tessera.service -p NRestarts --value 2>/dev/null || true)"
+		sleep 5
+		state="$(systemctl is-active tessera.service 2>/dev/null || true)"
+		restarts1="$(systemctl show tessera.service -p NRestarts --value 2>/dev/null || true)"
+		if [ -n "$restarts0" ] && [ "$restarts0" != "$restarts1" ]; then
+			state="restarting over and over"
+		fi
+		if [ "$state" != "active" ]; then
+			running=0
+			echo ""
+			echo "  ! Tessera is not running properly after this install (${state:-state unknown})."
+			echo "    See why:  sudo journalctl -u tessera -n 50 --no-pager"
+			echo "    Exit status 78 means Tessera refused to start and changed nothing;"
+			echo "    the message says what to do. Before upgrading a database, Tessera"
+			echo "    copies it to /var/lib/tessera/backups."
+			echo ""
+		fi
+	fi
+
+	if [ "$fresh" -eq 1 ] && [ "$running" -eq 1 ]; then
 		IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 		[ -n "$IP" ] || IP="<this-host>"
 		echo ""
@@ -61,6 +87,18 @@ if command -v systemctl >/dev/null 2>&1; then
 		echo "  needed. Full reference: /usr/share/doc/tessera/tessera.example.yaml"
 		echo ""
 	fi
+elif [ "$fresh" -eq 0 ]; then
+	# No systemd (Alpine with OpenRC): restart by hand, and check it.
+	echo ""
+	echo "  Tessera was upgraded. Restart it to run the new version. For an"
+	echo "  OpenRC service named tessera:"
+	echo ""
+	echo "    rc-service tessera restart"
+	echo "    rc-service tessera status"
+	echo ""
+	echo "  If it is not running, read its log. Before upgrading a database,"
+	echo "  Tessera copies it to /var/lib/tessera/backups."
+	echo ""
 fi
 
 exit 0

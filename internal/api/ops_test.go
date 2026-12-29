@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -372,5 +373,49 @@ func TestRestoreStatusPrevUnreadable(t *testing.T) {
 	}
 	if v := get(); v.Status == nil || !v.Status.Superseded {
 		t.Errorf("missing .prev: served %+v, want superseded", v.Status)
+	}
+}
+
+// A backup whose oldest-reader marker names a newer version is refused at
+// upload with both versions, and nothing is staged.
+func TestRestoreRefusesANewerMarker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+	st, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "newer.db")
+	if err := st.Backup(context.Background(), backup); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE tessera_compat SET min_version = '9.0.0'`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	body, _ := os.ReadFile(backup)
+	cipher, _ := secret.New(secret.GenerateKey())
+	srv := New(Options{
+		ListenAddr: "127.0.0.1:0", Token: testToken, Accounts: account.NewManager(st),
+		Settings: settings.New(st, cipher), EffectiveConfig: config.Default(), Store: st, DSN: path,
+		Version: "2.1.3",
+	})
+	ts := httptest.NewServer(srv.routes())
+	t.Cleanup(ts.Close)
+	r := authPostRaw(t, ts.URL+"/api/restore", body)
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != 400 || !strings.Contains(string(b), "needs Tessera 9.0.0 or later, and this is 2.1.3") {
+		t.Errorf("newer marker → %d %s", r.StatusCode, b)
+	}
+	if exists(path + ".restore") {
+		t.Error("staged anyway")
 	}
 }

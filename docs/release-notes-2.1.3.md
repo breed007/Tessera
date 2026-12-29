@@ -67,11 +67,152 @@ configuration, and installs over 2.1.2 in place.
   Settings > About shows "in memory", and `tessera user reset-2fa` and
   `tessera fixture` say they need a database file; none of them repeats the
   DSN.
+- **Database settings hold on every connection.** Tessera turned on
+  foreign keys, its synchronous setting and a five-second busy timeout
+  once, on the first database connection. When that connection was
+  replaced, as happens after a query is interrupted, the new one ran
+  without them. The busy timeout was also set after the switch to WAL
+  mode, so that first statement could fail at once with "database is
+  locked" if another connection held the lock. All three now go with
+  every connection, busy timeout first. A `storage.dsn` that sets its own
+  busy timeout (`?_pragma=busy_timeout(…)`) keeps it. Foreign keys and
+  the synchronous setting are Tessera's, as they always were.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
   in. Nothing is kept on disk, so they now take no lock. Backup and restore
   report that they are unavailable for an in-memory database rather than
   working on files named after the DSN in that directory.
+- **An in-memory database keeps nothing in the working directory.** It
+  still wrote `secret.key`, and with `api.require_setup_token` the
+  `setup-token` file, into the directory Tessera was started in. Started
+  in `/` or a home directory, that left a secret behind, and where the
+  service user could not write there, the daemon stopped with
+  `mkdir .: permission denied`. Now the master key for an in-memory run is
+  generated at startup and never written (or comes from
+  `TESSERA_SECRET_KEY`), since what it encrypts disappears with the
+  database. The setup token, a self-signed certificate and uploaded icons
+  go in a new directory under the system temporary directory that only the
+  service user can read. The startup log gives its path, and it is removed
+  at shutdown. The UniFi device list is cached there too; with that option
+  off, an in-memory run used to delete any `unifi-device-list.json` in the
+  working directory.
+
+  The temporary directory (`TMPDIR`, or `/tmp`) must be an absolute path.
+  It and every directory above it must be owned by the service user or
+  root, and either writable only by the owner or sticky like `/tmp`.
+  Otherwise another user could swap the private directory for one of
+  their own, so Tessera refuses to start and says to
+  set `TMPDIR` to a private directory. Before each write and before the
+  removal at shutdown, it also checks that the directory is still the one
+  it made. A crash or `kill -9` leaves the directory behind. It never
+  holds the master key. It holds the setup token, which is useless once
+  that instance has stopped, and whatever else the run saved: uploaded
+  icons, the device list, and with `api.tls` on, the self-signed
+  certificate and its private key (`tls/key.pem`, readable only by the
+  service user). The
+  packaged service uses a private `/tmp` that systemd discards when the
+  service stops. Tessera does not clean up leftovers at startup: in-memory
+  runs take no lock, so it could not tell a leftover from a directory
+  another running instance is using.
+
+### Secret key
+
+- **A `secret.key` Tessera cannot use is never replaced.** If the master
+  key file could not be read, or was empty or held only spaces, Tessera
+  generated a new key and wrote it over the file. A permissions mistake
+  followed by a restart destroyed the original key, and every stored
+  controller credential and authenticator key became unreadable. With
+  mode `000` the error said only that the key could not be written, which
+  hid the failed read. Now a key is generated only when nothing at all
+  exists at that name. A file that cannot be read stops the start with a
+  message naming the file and the read error (status 1, retried, since
+  permissions can be fixed). So does a symbolic link to a file that does
+  not exist, which may point into a mount that is not up yet; the message
+  names the link's target, and no key is created through the link. An
+  empty or invalid file, a directory, a FIFO or another special file, or a
+  symbolic link loop is refused with status 78 and a message naming the
+  file. Either way the file is left alone. To recover, restore
+  `secret.key` from a backup or set `TESSERA_SECRET_KEY` to the key.
+
+  An empty or invalid file may only be half written, for example by a
+  secrets mount that is still coming up or a script writing the key in
+  place. Tessera reads it again after a second. If it changed, or its
+  modification time is less than five seconds before the current time,
+  the start fails with status 1 and a message saying the file appears to
+  be still being written, and the service tries again. Only a bad file
+  that stays the same is refused. A modification time in the future, as
+  on a file restored from a host whose clock ran ahead, counts as stable.
+- **A new `secret.key` is written safely.** Tessera creates it only while
+  it holds the data directory lock, so two starts cannot each write their
+  own key. The key is written to a temporary file in the data directory
+  (`.secret.key-` followed by digits, mode `0600`), synced to disk, and
+  renamed to `secret.key`, and the directory is synced. A crash can no
+  longer leave an empty or partial key. A temporary file left by a crash
+  is removed at the next start, whether that start uses `secret.key` or
+  `TESSERA_SECRET_KEY`; only regular files with exactly that kind of name
+  are touched, and symbolic links are never followed. The data
+  directory needs a file system that supports locking (as before) and
+  rename; hard links are not needed, so FAT32 and exFAT work.
+
+### API
+
+- **A stop during startup is clean.** A shutdown signal that arrived
+  while Tessera was still starting, for example during database
+  migrations, ended it with status 1 and a "context canceled" error, so
+  systemd recorded a failure. It now stops with status 0. Each migration
+  is a transaction, so an interrupted run leaves the database at the last
+  migration that finished, and the next start applies the rest.
+- **The daemon stops when its API server fails.** If the API server
+  stopped after startup, the daemon logged `api server stopped with error`
+  and kept running with nothing to connect to until it got a signal, then
+  exited with status 0. It now shuts down and exits with status 1, so
+  systemd restarts it and `systemctl status` shows the failure.
+- **Refused configurations stop the restart loop.** A start refused for
+  its configuration exited with status 1, so the packaged service retried
+  it every three seconds forever. A refusal that no retry can fix, because
+  the configuration itself is wrong, now exits with status 78, which the
+  service does not restart on, the same as a data directory or port
+  already in use. These are:
+
+  - for an in-memory database, a `TMPDIR` that is relative, is a file, is
+    a symbolic link loop, passes through a file, or has an unsafe mode or
+    owner on it or a directory above it;
+  - a `storage.dsn` that is refused or names an unsupported driver;
+  - a malformed `TESSERA_SECRET_KEY`, or a `secret.key` that is empty,
+    does not hold a valid key, is a directory, FIFO or other special file,
+    or is a symbolic link loop (the message names the file);
+  - a config file that does not parse or validate, or a `-config` path
+    that is a directory (for every command, `demo` and `fixture`
+    included).
+
+  `systemctl status tessera` and the journal give the reason. Fix it, then
+  run `systemctl restart tessera`.
+
+  Problems that depend on the state of files still exit with status 1, so
+  the service keeps retrying while a mount comes up or a certificate is
+  renewed. These are a config file, TLS certificate or key, `secret.key`
+  or `TMPDIR` that is missing or cannot be read (a missing `secret.key` is
+  still created on first start), a `secret.key` that is a symbolic link to
+  nothing, and a certificate and key that do not match.
+
+  `tessera migrate`, `tessera user reset-2fa` and `tessera fixture` follow
+  the same rule.
+  For `migrate`, a config file that does not parse or validate, or a
+  refused `storage.dsn`, now exits with status 78 instead of 1. A missing
+  config file exits with status 1 from `tessera run` as well as
+  `migrate`. `reset-2fa` and `fixture` now exit with status 78 for a
+  refused or in-memory `storage.dsn` or an unsupported driver.
+- **Your certificate and key are checked at startup.** With `api.tls` on,
+  a `tls_cert_file` or `tls_key_file` that is missing, unreadable or not a
+  matching pair failed only once the API tried to serve. Tessera now loads
+  them before it starts anything and stops with a message naming the
+  setting, with status 1 so the service tries again.
+- **A warning when only one of the two is set.** With `api.tls` on and
+  only one of `tls_cert_file` and `tls_key_file` set, Tessera served its
+  self-signed certificate without saying so. It still does, and now logs a
+  warning at startup that names the setting that is set, the one that is
+  missing, and says the self-signed certificate is in use. A value of only
+  spaces counts as not set.
 
 ### User names
 
@@ -107,6 +248,12 @@ An empty `mode=` or `vfs=`, and a bad `%` in the query, already failed in
 also replace the URI with the plain path of the file 2.1.2 opened, such as
 `/var/lib/tessera/tessera.db`. The packaged config uses a plain path and
 needs no change.
+
+If your 2.1.2 log shows `api server stopped with error`, 2.1.2 kept
+collecting with no API, so the failure was easy to miss on a headless
+install. If the error was about the certificate or key, 2.1.3 refuses to
+start, so first fix `api.tls_cert_file` and `api.tls_key_file`: when both
+are set, they must name readable files that make a matching pair.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
 Nothing needs to be migrated.

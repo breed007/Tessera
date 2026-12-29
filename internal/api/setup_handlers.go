@@ -57,7 +57,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.firstRun.Store(false)
-	if s.setupFile != "" {
+	if s.setupFile != "" && s.checkDataDir() == nil {
 		_ = os.Remove(s.setupFile)
 	}
 	s.log.Info("first-run setup complete", "admin", req.Username)

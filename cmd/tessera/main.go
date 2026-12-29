@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	iofs "io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -40,23 +41,33 @@ func main() {
 	if err == nil {
 		return
 	}
+	code, msg := exitFor(err)
+	if msg != "" {
+		fmt.Fprintln(os.Stderr, "tessera: "+msg)
+	}
+	os.Exit(code)
+}
+
+// exitFor is the exit status for an error run returned, and the message to
+// print ("" for none).
+func exitFor(err error) (int, string) {
 	// A subcommand with its own exit statuses (diff: 1 means "differences",
 	// not "failed") says so; everything else is a failure, status 1.
 	var st exitStatus
 	if errors.As(err, &st) {
 		if st.err != nil {
-			fmt.Fprintln(os.Stderr, "tessera: "+st.err.Error())
+			return st.code, st.err.Error()
 		}
-		os.Exit(st.code)
+		return st.code, ""
 	}
-	fmt.Fprintln(os.Stderr, "tessera: "+err.Error())
-	// The port or the data directory is held, or the directory cannot be
-	// locked: a distinct status, which the systemd unit does not restart on,
-	// since restarting cannot fix either.
-	if errors.Is(err, app.ErrInUse) || errors.Is(err, app.ErrNoLock) {
-		os.Exit(app.ExitInUse)
+	// The port or the data directory is held, the directory cannot be
+	// locked, or the configuration is refused: a distinct status, which the
+	// systemd unit does not restart on, since restarting cannot fix any of
+	// them.
+	if errors.Is(err, app.ErrInUse) || errors.Is(err, app.ErrNoLock) || errors.Is(err, app.ErrConfig) {
+		return app.ExitInUse, err.Error()
 	}
-	os.Exit(1)
+	return 1, err.Error()
 }
 
 // run dispatches a subcommand. A help request (-h, -help) is not an error:
@@ -140,9 +151,22 @@ func loadConfig(args []string, name string, required bool) (config.Config, *slog
 			return config.Config{}, log, err
 		}
 	}
+	// A config path that is a directory is refused for every command, as
+	// requireConfigFile refuses it for the ones that need a config.
+	if fi, err := os.Stat(*path); *path != "" && err == nil && fi.IsDir() {
+		return config.Config{}, log, app.Refused(fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", name, *path))
+	}
 	cfg, err := config.Load(*path)
 	if err != nil {
-		return config.Config{}, log, err
+		// A file that cannot be read may be on a mount not ready yet, so it
+		// stays a plain failure and the service manager tries again. One that
+		// reads but does not parse or validate is a config refusal (exit 78)
+		// for every command: no retry fixes its content.
+		var pe *iofs.PathError
+		if errors.As(err, &pe) {
+			return config.Config{}, log, err
+		}
+		return config.Config{}, log, app.Refused(err)
 	}
 	return cfg, log, nil
 }
@@ -167,7 +191,8 @@ func requireConfigFile(cmd, path string) error {
 	case err != nil:
 		return fmt.Errorf("%s: config file: %w", cmd, err)
 	case fi.IsDir():
-		return fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", cmd, path)
+		// A refusal (exit 78): no retry turns a directory into a file.
+		return app.Refused(fmt.Errorf("%s: config file %s is a directory; pass -config with the path to the config file", cmd, path))
 	}
 	return nil
 }
@@ -191,7 +216,7 @@ func cmdRun(args []string) error {
 	app.Version, app.Build = version, buildNumber
 	a, err := app.NewDaemon(ctx, cfg, log)
 	if err != nil {
-		return err
+		return stoppedDuringStart(sigs.ctx, err, log)
 	}
 	defer a.Close()
 	a.SetRestart(func() { restart.Store(true); cancel() })
@@ -209,6 +234,18 @@ func cmdRun(args []string) error {
 	}
 	log.Info("tessera stopped cleanly")
 	return nil
+}
+
+// stoppedDuringStart is the result of a start that failed: nil, a clean
+// stop, when a shutdown signal canceled it (a migration or the key file's
+// second look cut short; each migration is a transaction, so the database
+// is left at the last one that finished), otherwise the failure.
+func stoppedDuringStart(sigCtx context.Context, err error, log *slog.Logger) error {
+	if sigCtx.Err() != nil && errors.Is(err, context.Canceled) {
+		log.Info("tessera stopped during startup", "reason", err)
+		return nil
+	}
+	return err
 }
 
 // shutdownSignals turns SIGINT and SIGTERM into a canceled context, and at a

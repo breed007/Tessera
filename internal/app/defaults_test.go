@@ -81,7 +81,7 @@ func TestDeviceListIsOffByDefault(t *testing.T) {
 	if cfg.UniFi.DeviceList {
 		t.Fatal("unifi.device_list defaults to on")
 	}
-	if s := deviceListSource(cfg, dir, quiet); s != nil {
+	if s := deviceListSource(cfg, dir, nil, quiet); s != nil {
 		t.Error("a download source exists with the option off")
 	}
 	if _, err := os.Stat(cached); !os.IsNotExist(err) {
@@ -89,11 +89,11 @@ func TestDeviceListIsOffByDefault(t *testing.T) {
 	}
 
 	cfg.UniFi.DeviceList = true
-	if s := deviceListSource(cfg, dir, quiet); s != nil {
+	if s := deviceListSource(cfg, dir, nil, quiet); s != nil {
 		t.Error("a download source exists with no controller configured")
 	}
 	cfg.UniFi.Enabled = true
-	if s := deviceListSource(cfg, dir, quiet); s == nil || s.Path != cached {
+	if s := deviceListSource(cfg, dir, nil, quiet); s == nil || s.Path != cached {
 		t.Errorf("opted in with a controller: %+v", s)
 	}
 }

@@ -42,6 +42,7 @@ type Source struct {
 	Max    int64        // 0: MaxBytes
 	Now    func() time.Time
 	Log    *slog.Logger
+	Check  func() error // nil, or run before saving: an error means the directory may not be written
 }
 
 // NewSource is the production source: Ubiquiti's URL, cached in dataDir.
@@ -270,6 +271,11 @@ func (s *Source) Refresh(ctx context.Context) (fetched bool, err error) {
 	l, err := Parse(bytes.NewReader(raw), s.max())
 	if err != nil {
 		return false, err
+	}
+	if s.Check != nil {
+		if err := s.Check(); err != nil {
+			return false, err
+		}
 	}
 	if err := writeAtomic(s.Path, raw); err != nil {
 		return false, err

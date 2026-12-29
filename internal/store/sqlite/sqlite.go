@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -52,17 +53,20 @@ func Open(dsn string) (*Store, error) {
 			}
 		}
 	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", withPragmas(dsn))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %q: %w", dsnPath(dsn), err)
 	}
 	// SQLite is single-writer; serialize writes and keep one long-lived conn pool.
 	db.SetMaxOpenConns(1)
+	// busy_timeout, foreign_keys and synchronous are per connection, so
+	// withPragmas puts them in the DSN and the driver sets them on every
+	// connection, busy_timeout first. Set here once, after journal_mode,
+	// the first statement ran with no timeout and failed at once if another
+	// connection held the lock. WAL is a property of the file and needs
+	// setting only once.
 	pragmas := []string{
 		"PRAGMA journal_mode = WAL",
-		"PRAGMA foreign_keys = ON",
-		"PRAGMA busy_timeout = 5000",
-		"PRAGMA synchronous = NORMAL",
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -73,6 +77,62 @@ func Open(dsn string) (*Store, error) {
 		}
 	}
 	return &Store{db: db}, nil
+}
+
+// busyTimeoutPragma is the busy timeout Tessera asks for, in the form the
+// driver's _pragma query parameter takes.
+const busyTimeoutPragma = "busy_timeout(5000)"
+
+// enforcedPragmas are set on every connection whatever the DSN says, as
+// Open always set them: Tessera's schema relies on foreign keys.
+var enforcedPragmas = []string{"foreign_keys(1)", "synchronous(NORMAL)"}
+
+// withPragmas adds Tessera's per-connection pragmas to dsn as _pragma query
+// parameters. The driver runs those as each connection opens, busy_timeout
+// first, so they hold on every connection: database/sql replaces one whose
+// query was interrupted (a canceled request), and a pragma set once with
+// Exec after Open was missing from the replacement.
+//
+// A busy_timeout the DSN sets itself is kept and Tessera's is not added.
+// foreign_keys and synchronous are Tessera's whatever the DSN says, as
+// before: any the DSN sets are replaced.
+func withPragmas(dsn string) string {
+	base, query, _ := strings.Cut(dsn, "?")
+	var kept []string
+	userTimeout := false
+	if query != "" {
+		for _, kv := range strings.Split(query, "&") {
+			k, v, _ := strings.Cut(kv, "=")
+			dk, err1 := url.QueryUnescape(k)
+			dv, err2 := url.QueryUnescape(v)
+			if err1 == nil && err2 == nil && dk == "_pragma" {
+				switch pragmaName(dv) {
+				case "busy_timeout":
+					userTimeout = true
+				case "foreign_keys", "synchronous":
+					continue
+				}
+			}
+			kept = append(kept, kv)
+		}
+	}
+	if !userTimeout {
+		kept = append(kept, "_pragma="+busyTimeoutPragma)
+	}
+	for _, p := range enforcedPragmas {
+		kept = append(kept, "_pragma="+p)
+	}
+	return base + "?" + strings.Join(kept, "&")
+}
+
+// pragmaName is the pragma a _pragma value sets: "busy_timeout" for
+// "busy_timeout(5000)" or " BUSY_TIMEOUT = 5000".
+func pragmaName(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if i := strings.IndexAny(v, "(= "); i >= 0 {
+		v = v[:i]
+	}
+	return v
 }
 
 // dsnPath is the database file a DSN names, without the query a plain path

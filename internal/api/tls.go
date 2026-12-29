@@ -21,15 +21,19 @@ func (s *Server) ensureTLS() (certFile, keyFile string, err error) {
 	if s.tls.CertFile != "" && s.tls.KeyFile != "" {
 		return s.tls.CertFile, s.tls.KeyFile, nil
 	}
-	dir := s.dataDir
-	if dir == "" {
-		dir = "."
+	// Without a data directory there is nowhere private to cache the key;
+	// the working directory is not that place.
+	if s.dataDir == "" {
+		return "", "", fmt.Errorf("api: tls: no data directory for a self-signed certificate; set api.tls_cert_file and api.tls_key_file")
 	}
-	tlsDir := filepath.Join(dir, "tls")
+	tlsDir := filepath.Join(s.dataDir, "tls")
 	cert := filepath.Join(tlsDir, "cert.pem")
 	key := filepath.Join(tlsDir, "key.pem")
 	if fileExists(cert) && fileExists(key) {
 		return cert, key, nil
+	}
+	if err := s.checkDataDir(); err != nil {
+		return "", "", err
 	}
 	if err := os.MkdirAll(tlsDir, 0o750); err != nil {
 		return "", "", err

@@ -42,8 +42,32 @@ func (e noLock) Error() string {
 }
 func (e noLock) Is(target error) bool { return target == ErrNoLock }
 
-// ExitInUse is the exit status for ErrInUse and ErrNoLock (EX_CONFIG from
-// sysexits.h).
+// ErrConfig means the content of the configuration, or of the environment
+// Tessera was started in, is refused: a relative or unsafe TMPDIR, a
+// storage.dsn SQLite would read differently, an unsupported driver, a
+// malformed TESSERA_SECRET_KEY, or a config file that does not parse. No
+// retry can fix any of them, so it exits with ExitInUse too. A file that is
+// missing or unreadable is not ErrConfig: it may appear once a mount is
+// ready, so it exits 1 and the service manager retries.
+var ErrConfig = errors.New("configuration refused")
+
+// configErr is an ErrConfig wrapping the refusal, whose message it keeps.
+type configErr struct{ err error }
+
+func (e configErr) Error() string        { return e.err.Error() }
+func (e configErr) Unwrap() error        { return e.err }
+func (e configErr) Is(target error) bool { return target == ErrConfig }
+
+// Refused marks err as a configuration refusal (ErrConfig); nil stays nil.
+func Refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	return configErr{err}
+}
+
+// ExitInUse is the exit status for ErrInUse, ErrNoLock and ErrConfig
+// (EX_CONFIG from sysexits.h).
 const ExitInUse = 78
 
 // lockFileName is the lock taken on the data directory.
@@ -105,7 +129,7 @@ func logDatabase(dsn string) string {
 // on one directory while SQLite opens a file in another.
 func lockStore(cfg config.Config) (*os.File, error) {
 	if err := sqlite.CheckDSN(cfg.Storage.DSN); err != nil {
-		return nil, err
+		return nil, Refused(err)
 	}
 	dir, ok := dataDirOf(cfg.Storage.DSN)
 	if !ok {
@@ -191,6 +215,14 @@ func (c *claim) takeListener(addr string) net.Listener {
 }
 
 // release lets go of everything still held.
+// lockFile is the held data directory lock, or nil (nil-safe).
+func (c *claim) lockFile() *os.File {
+	if c == nil {
+		return nil
+	}
+	return c.lock
+}
+
 func (c *claim) release() {
 	if c == nil {
 		return

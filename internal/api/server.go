@@ -36,12 +36,13 @@ type Options struct {
 	ListenAddr     string
 	Token          string // optional admin bearer token (automation)
 	TLS            TLSOptions
-	DataDir        string // where a self-signed cert is cached
-	DSN            string // database file path (backup/restore)
-	AllowInsecure  bool   // disable auth entirely (open API)
-	FirstRun       bool   // no accounts yet → serve token-gated setup
-	SetupToken     string // one-time first-run token
-	SetupTokenFile string // deleted once setup completes
+	DataDir        string       // where a self-signed cert is cached
+	DataDirCheck   func() error // nil, or run before each write into DataDir; an error refuses the write
+	DSN            string       // database file path (backup/restore)
+	AllowInsecure  bool         // disable auth entirely (open API)
+	FirstRun       bool         // no accounts yet → serve token-gated setup
+	SetupToken     string       // one-time first-run token
+	SetupTokenFile string       // deleted once setup completes
 
 	Accounts        *account.Manager
 	Settings        *settings.Service
@@ -102,6 +103,7 @@ type Server struct {
 	token         string
 	tls           TLSOptions
 	dataDir       string
+	dataDirCheck  func() error
 	dsn           string // the database file; "" when there is none
 	dbInMemory    bool   // the DSN names an in-memory database
 	allowInsecure bool
@@ -144,6 +146,7 @@ func New(opts Options) *Server {
 		token:         opts.Token,
 		tls:           opts.TLS,
 		dataDir:       opts.DataDir,
+		dataDirCheck:  opts.DataDirCheck,
 		dsn:           dbPath(opts.DSN),
 		dbInMemory:    opts.DSN != "" && dbPath(opts.DSN) == "",
 		allowInsecure: opts.AllowInsecure,
@@ -382,6 +385,15 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+// checkDataDir runs the DataDirCheck, if any, before a write into the data
+// directory.
+func (s *Server) checkDataDir() error {
+	if s.dataDirCheck == nil {
+		return nil
+	}
+	return s.dataDirCheck()
+}
 
 // entities is the entity layer as the read API shows it: each host carries
 // the exclusion in effect for it, and hidden devices are left out unless the

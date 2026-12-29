@@ -67,6 +67,16 @@ configuration, and installs over 2.1.2 in place.
   Settings > About shows "in memory", and `tessera user reset-2fa` and
   `tessera fixture` say they need a database file; none of them repeats the
   DSN.
+- **Database settings hold on every connection.** Tessera turned on
+  foreign keys, its synchronous setting and a five-second busy timeout
+  once, on the first database connection. When that connection was
+  replaced, as happens after a query is interrupted, the new one ran
+  without them. The busy timeout was also set after the switch to WAL
+  mode, so that first statement could fail at once with "database is
+  locked" if another connection held the lock. All three now go with
+  every connection, busy timeout first. A `storage.dsn` that sets its own
+  busy timeout (`?_pragma=busy_timeout(…)`) keeps it. Foreign keys and
+  the synchronous setting are Tessera's, as they always were.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
   in. Nothing is kept on disk, so they now take no lock. Backup and restore
@@ -126,10 +136,12 @@ configuration, and installs over 2.1.2 in place.
 
   An empty or invalid file may only be half written, for example by a
   secrets mount that is still coming up or a script writing the key in
-  place. Tessera reads it again after a second. If it changed, or was
-  modified in the last few seconds, the start fails with status 1 and a
-  message saying the file appears to be still being written, and the
-  service tries again. Only a bad file that stays the same is refused.
+  place. Tessera reads it again after a second. If it changed, or its
+  modification time is less than five seconds before the current time,
+  the start fails with status 1 and a message saying the file appears to
+  be still being written, and the service tries again. Only a bad file
+  that stays the same is refused. A modification time in the future, as
+  on a file restored from a host whose clock ran ahead, counts as stable.
 - **A new `secret.key` is written safely.** Tessera creates it only while
   it holds the data directory lock, so two starts cannot each write their
   own key. The key is written to a temporary file in the data directory

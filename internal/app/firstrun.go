@@ -106,7 +106,12 @@ func loadOrCreateMasterKey(ctx context.Context, dataDir string, lock *os.File) (
 	if err != nil {
 		return "", fmt.Errorf("app: cannot read the master key file %s: %w; make it readable by the user Tessera runs as (it is not replaced)", path, err)
 	}
-	if fi2.Size() != fi.Size() || !fi2.ModTime().Equal(fi.ModTime()) || !bytes.Equal(b, b2) || keyNow().Sub(fi2.ModTime()) < keyRecent {
+	// A modification time in the future (a file restored from a host whose
+	// clock ran ahead) says nothing about a write in progress, so it counts
+	// as stable; otherwise such a file would be retried forever.
+	age := keyNow().Sub(fi2.ModTime())
+	recent := age >= 0 && age < keyRecent
+	if fi2.Size() != fi.Size() || !fi2.ModTime().Equal(fi.ModTime()) || !bytes.Equal(b, b2) || recent {
 		return "", fmt.Errorf("app: the master key file %s %s and appears to be still being written; Tessera will try again (it is not replaced)", path, bad)
 	}
 	return "", Refused(fmt.Errorf("app: master key file %s %s; %s", path, bad, keyRecover))

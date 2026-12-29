@@ -441,3 +441,26 @@ func TestKeyLeftoversRemovedWithEnvKey(t *testing.T) {
 		t.Error("a start with the env key wrote secret.key")
 	}
 }
+
+// A bad secret.key whose modification time is in the future (restored from
+// a host whose clock ran ahead) is stable, not still being written: it is
+// refused rather than retried forever.
+func TestMasterKeyFutureMtimeIsStable(t *testing.T) {
+	sleep, now := keySleep, keyNow
+	t.Cleanup(func() { keySleep, keyNow = sleep, now })
+	keySleep = func(context.Context, time.Duration) error { return nil }
+	keyNow = time.Now
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.key")
+	if err := os.WriteFile(path, []byte("not-a-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(48 * time.Hour)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadOrCreateMasterKey(context.Background(), dir, lockFor(t, dir))
+	if !errors.Is(err, ErrConfig) {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+}

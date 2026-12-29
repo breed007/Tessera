@@ -67,12 +67,14 @@ func OpenReadOnly(path string) (*Store, error) {
 	if _, err := os.Stat(path + "-wal"); errors.Is(err, os.ErrNotExist) {
 		query = "mode=ro&immutable=1"
 	}
-	db, err := sql.Open("sqlite", fileURI(path, query))
+	// busy_timeout goes in the URI so the driver sets it first on every
+	// connection, before anything that could meet the daemon's lock.
+	db, err := sql.Open("sqlite", fileURI(path, query+"&_pragma="+busyTimeoutPragma))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %q: %w", path, err)
 	}
 	db.SetMaxOpenConns(1)
-	for _, p := range []string{"PRAGMA query_only = ON", "PRAGMA busy_timeout = 5000"} {
+	for _, p := range []string{"PRAGMA query_only = ON"} {
 		if _, err := db.Exec(p); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("sqlite: %s: %w", p, err)

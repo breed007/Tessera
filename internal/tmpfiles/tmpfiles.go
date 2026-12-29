@@ -57,9 +57,25 @@ func Is(name string) bool {
 	return false
 }
 
+// IsLegacyUpload reports whether name is exactly what 2.1.2 and earlier
+// named a restore upload in progress: os.CreateTemp with the pattern
+// "tessera-restore-*.upload", which puts a decimal uint32 (1 to 10 digits)
+// where the star is. A partial one can be up to 2 GiB. The matching
+// "tessera-backup-*.db" is deliberately not swept: a downloaded backup is
+// named tessera-backup-<date>.db, and one an operator renamed could have
+// any shape.
+func IsLegacyUpload(name string) bool {
+	rest, ok := strings.CutPrefix(name, "tessera-restore-")
+	if !ok {
+		return false
+	}
+	digits, ok := strings.CutSuffix(rest, ".upload")
+	return ok && len(digits) >= 1 && len(digits) <= 10 && strings.Trim(digits, "0123456789") == ""
+}
+
 // RemoveLeftovers deletes temporary files in dir that a crash left: only
 // regular files (judged by Lstat, so a link is never followed) whose name
-// Is matches and that were last changed before this process started. The
+// Is or IsLegacyUpload matches and that were last changed before this process started. The
 // caller holds the data-directory lock, so no other Tessera is writing
 // them.
 func RemoveLeftovers(dir string, log *slog.Logger) {
@@ -68,7 +84,7 @@ func RemoveLeftovers(dir string, log *slog.Logger) {
 		return
 	}
 	for _, e := range entries {
-		if !Is(e.Name()) {
+		if !Is(e.Name()) && !IsLegacyUpload(e.Name()) {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())

@@ -237,11 +237,15 @@ func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err := os.Stat(s.dsn + ".restore")
 		v.Pending = err == nil
-		// Point at the replaced data only while it is still there.
-		if v.Status != nil && v.Status.Previous != "" {
+		// A restore that set the live data aside as .prev, where .prev has
+		// since gone, has been superseded: most often someone put .prev
+		// back by hand, so the live data is no longer the backup's. Say
+		// so rather than describe data that may not be there.
+		if v.Status != nil && v.Status.Outcome == restorestatus.Restored && v.Status.Previous != "" {
 			if _, err := os.Lstat(v.Status.Previous); err != nil {
 				cp := *v.Status
 				cp.Previous = ""
+				cp.Superseded = true
 				v.Status = &cp
 			}
 		}

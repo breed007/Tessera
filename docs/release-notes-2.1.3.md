@@ -306,7 +306,9 @@ foreign keys were off (see Database location).
   one. Tessera's own temporary files now have hidden names starting
   `.tessera-tmp-`, and the start removes only those, and only ones older
   than the process, so a downloaded backup copied into the data directory
-  (`tessera-backup-<date>.db`) is never touched.
+  (`tessera-backup-<date>.db`) is never touched. Partial uploads left by
+  2.1.2 and earlier, named exactly `tessera-restore-<digits>.upload`, are
+  removed the same way.
 - **A crash during a restore no longer loses the live data.** A restore
   moves the live database to `tessera.db.prev` and the backup to
   `tessera.db`. A crash between those steps left no `tessera.db`, and the
@@ -321,7 +323,10 @@ foreign keys were off (see Database location).
   deleted to start fresh), Tessera does not bring `tessera.db.prev` back
   on its own: it stops with exit status 78 and says how to do either. A
   restore an interrupted start applied without recording it is reported
-  as done, with a note that the time is when Tessera noticed. A `-wal` or `-shm` that belongs to no database is
+  as done, with a note that the time is when Tessera noticed. If the copy
+  a restore replaced is no longer there (for example after putting it
+  back by hand), Settings no longer says the data is what the backup
+  held. A `-wal` or `-shm` that belongs to no database is
   moved aside as `tessera.db.orphan-<time>-wal`, never deleted.
 - **A restore never takes the old database's log with it.** SQLite finds
   a database's write-ahead log (`tessera.db-wal`) by name. Tessera now

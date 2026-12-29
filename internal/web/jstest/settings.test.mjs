@@ -200,6 +200,11 @@ test("the last restore's result is shown, success and failure alike, with what t
   assert.match(text(ok), /3 rows in the backup pointed at records that no longer existed and were cleaned up/);
   assert.match(text(ok), /kept as \/srv\/t\/t\.db\.prev until the next restore/);
   assert.doesNotMatch(ok, /rs-cancel/);
+  const sup = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "restored", superseded: true, repaired: 3 }, pending: false }, { when }));
+  assert.match(sup, /^Last restore: replaced since A backup was restored \[.+\]\. The copy of the data it replaced is no longer beside the database/);
+  assert.match(sup, /Tessera now runs on the data from before the restore\.$/);
+  assert.doesNotMatch(sup, /now what the backup held|cleaned up|kept as/);
+  assert.match(text(ok), /The data in Tessera is now what the backup held/, "a normal restored status keeps its wording");
   const late = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "restored", unrecorded: true }, pending: false }, { when }));
   assert.match(late, /^Last restore: done The backup was restored, and the data in Tessera is now what it held\. Tessera stopped before it recorded when, so the time shown, \[.+\], is when it noticed\./);
 

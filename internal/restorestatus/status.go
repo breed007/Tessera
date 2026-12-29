@@ -34,6 +34,7 @@ type Status struct {
 	Repaired   int       `json:"repaired,omitempty"`   // rows migration 0034 repaired in the backup
 	Previous   string    `json:"previous,omitempty"`   // where the replaced database was kept
 	Unsaved    bool      `json:"unsaved,omitempty"`    // this start could not write the status file; the API serves it from memory
+	Superseded bool      `json:"superseded,omitempty"` // set by the API, never saved: the replaced copy has gone since, so the live data may no longer be the backup's
 	Unrecorded bool      `json:"unrecorded,omitempty"` // applied by a start that stopped before recording it; At is when it was noticed
 }
 
@@ -45,6 +46,7 @@ func Path(db string) string { return db + ".restore-status.json" }
 // it.
 func Write(db string, s Status) error {
 	s.Unsaved = false
+	s.Superseded = false
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err

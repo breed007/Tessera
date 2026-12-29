@@ -715,6 +715,12 @@
     const cancel = pending ? `<div class="set-actions"><button type="button" class="button" id="rs-cancel">Cancel this restore</button></div><p class="set-result" id="rs-cancel-result" role="status" aria-live="polite"></p>` : "";
     switch (st.outcome) {
       case "restored":
+        // The copy it replaced has gone since, usually because it was put
+        // back by hand: the data is no longer known to be the backup's.
+        if (st.superseded) {
+          return box("ok", "Last restore: replaced since",
+            `<p>A backup was restored ${at}. The copy of the data it replaced is no longer beside the database, so the data may have changed since: if that copy was put back, Tessera now runs on the data from before the restore.</p>` + unsaved);
+        }
         return box("ok", "Last restore: done",
           (st.unrecorded
             ? `<p>The backup was restored, and the data in Tessera is now what it held. Tessera stopped before it recorded when, so the time shown, ${at}, is when it noticed.</p>`

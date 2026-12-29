@@ -185,8 +185,15 @@ func TestRestoreStatusFromMemory(t *testing.T) {
 	if err := restorestatus.Write(path, restorestatus.Status{At: now.Add(2 * time.Minute), Outcome: restorestatus.Restored, Previous: path + ".prev"}); err != nil {
 		t.Fatal(err)
 	}
-	if v := get(); v.Status == nil || v.Status.Previous != "" {
-		t.Errorf("missing .prev: served %+v", v.Status)
+	if v := get(); v.Status == nil || v.Status.Previous != "" || !v.Status.Superseded {
+		t.Errorf("missing .prev: served %+v, want superseded", v.Status)
+	}
+	// With .prev still there, the status is served as saved.
+	if err := os.WriteFile(path+".prev", []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := get(); v.Status == nil || v.Status.Previous != path+".prev" || v.Status.Superseded {
+		t.Errorf("with .prev: served %+v", v.Status)
 	}
 }
 

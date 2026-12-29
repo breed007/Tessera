@@ -202,13 +202,14 @@ func TestStartRemovesStaleTemps(t *testing.T) {
 		}
 		return p
 	}
-	stale := []string{put(".tessera-tmp-upload-123"), put(".tessera-tmp-backup-456"), put(".tessera-tmp-backup-456-journal")}
+	stale := []string{put(".tessera-tmp-upload-123"), put(".tessera-tmp-backup-456"), put(".tessera-tmp-backup-456-journal"),
+		put("tessera-restore-123.upload")} // a 2.1.2 partial upload
 	mine := []string{
 		put("tessera-backup-2026-12-29-0100.db"), // the name a download gets
 		put("tessera-backup-123.db"),
 		put("tessera-backup-pre-upgrade.db"),
-		put("tessera-restore-123.upload"),
 		put("tessera-restore-mine.upload"),
+		put("tessera-restore-123.upload.bak"),
 	}
 	start(t, dsn)
 	for _, f := range stale {

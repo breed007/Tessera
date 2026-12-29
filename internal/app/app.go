@@ -104,8 +104,11 @@ func NewDaemon(ctx context.Context, fileCfg config.Config, log *slog.Logger) (*A
 func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *claim) (*App, error) {
 	fileCfg.API.TLSCertFile = strings.TrimSpace(fileCfg.API.TLSCertFile)
 	fileCfg.API.TLSKeyFile = strings.TrimSpace(fileCfg.API.TLSKeyFile)
+	// Not a config refusal: a missing, unreadable or mismatched file may be
+	// a mount not ready yet or a renewal in progress, so it exits 1 and the
+	// service manager tries again.
 	if err := checkTLSFiles(fileCfg.API, log); err != nil {
-		return nil, Refused(err)
+		return nil, err
 	}
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
 	if fileCfg.Storage.Driver == "sqlite" {
@@ -270,7 +273,11 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 
 	if cfg.API.Enabled {
 		// Bind is permitted when auth is configured OR we're in token-gated
-		// first-run OR auth is explicitly disabled (§M8/§M11).
+		// first-run OR auth is explicitly disabled (§M8/§M11). As called here
+		// it cannot refuse: firstRun is !authConfigured && !AllowInsecure, so
+		// one of the three always holds. A first run on the LAN is allowed by
+		// design, for the setup-token flow. The check stays as a guard should
+		// firstRun's definition change.
 		if err := api.CheckBindSecurity(cfg.API.ListenAddr, authConfigured || firstRun, cfg.API.AllowInsecure); err != nil {
 			_ = st.Close()
 			return nil, Refused(err)

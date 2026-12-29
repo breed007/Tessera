@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/breed007/Tessera/internal/account"
+	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
@@ -52,7 +53,7 @@ func cmdResetTwoStep(args []string) error {
 		return err
 	}
 	if cfg.Storage.Driver != "sqlite" {
-		return fmt.Errorf("user reset-2fa: unsupported storage driver %q", cfg.Storage.Driver)
+		return app.Refused(fmt.Errorf("user reset-2fa: unsupported storage driver %q", cfg.Storage.Driver))
 	}
 	dsn, dbPath, err := absoluteDSN(cfg.Storage.DSN)
 	if err != nil {
@@ -194,11 +195,11 @@ func becomeOwner(dbPath string) error {
 // A plain path keeps its query; a file: URI is written as file:<path>.
 func absoluteDSN(dsn string) (string, string, error) {
 	if err := sqlite.CheckDSN(dsn); err != nil {
-		return "", "", err
+		return "", "", app.Refused(err)
 	}
 	p, ok := sqlite.DatabaseFile(dsn)
 	if !ok {
-		return "", "", errors.New("storage.dsn names an in-memory database; point it at the database file")
+		return "", "", app.Refused(errors.New("storage.dsn names an in-memory database; point it at the database file"))
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {

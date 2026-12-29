@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	iofs "io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -152,7 +153,15 @@ func loadConfig(args []string, name string, required bool) (config.Config, *slog
 	}
 	cfg, err := config.Load(*path)
 	if err != nil {
-		return config.Config{}, log, err
+		// A file that cannot be read may be on a mount not ready yet, so it
+		// stays a plain failure and the service manager tries again. One that
+		// reads but does not parse or validate is a config refusal (exit 78)
+		// for every command: no retry fixes its content.
+		var pe *iofs.PathError
+		if errors.As(err, &pe) {
+			return config.Config{}, log, err
+		}
+		return config.Config{}, log, app.Refused(err)
 	}
 	return cfg, log, nil
 }
@@ -187,7 +196,7 @@ func requireConfigFile(cmd, path string) error {
 func cmdRun(args []string) error {
 	cfg, log, err := loadConfig(args, "run", true)
 	if err != nil {
-		return app.Refused(err) // restarting cannot fix a config file that does not load
+		return err
 	}
 
 	sigs := watchShutdownSignals(context.Background(), signal.Notify, signal.Stop)

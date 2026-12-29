@@ -87,10 +87,11 @@ configuration, and installs over 2.1.2 in place.
   off, an in-memory run used to delete any `unifi-device-list.json` in the
   working directory.
 
-  The temporary directory (`TMPDIR`, or `/tmp`) must be an absolute path,
-  owned by the service user or root, and either writable only by its owner
-  or sticky like `/tmp`, and so must every directory above it. Otherwise another user could swap the private
-  directory for one of their own, so Tessera refuses to start and says to
+  The temporary directory (`TMPDIR`, or `/tmp`) must be an absolute path.
+  It and every directory above it must be owned by the service user or
+  root, and either writable only by the owner or sticky like `/tmp`.
+  Otherwise another user could swap the private directory for one of
+  their own, so Tessera refuses to start and says to
   set `TMPDIR` to a private directory. Before each write and before the
   removal at shutdown, it also checks that the directory is still the one
   it made. A crash or `kill -9` leaves the directory behind. It never
@@ -113,19 +114,33 @@ configuration, and installs over 2.1.2 in place.
   systemd restarts it and `systemctl status` shows the failure.
 - **Refused configurations stop the restart loop.** A start refused for
   its configuration exited with status 1, so the packaged service retried
-  it every three seconds forever. Refusals that a restart cannot fix now
-  exit with status 78, which the service does not restart on, the same as
-  a data directory or port already in use. They are a TLS certificate or
-  key that cannot be loaded, an unsafe `TMPDIR` for an in-memory database,
-  a `storage.dsn` that is refused or names an unsupported driver, a LAN
-  bind without sign-in, a malformed `TESSERA_SECRET_KEY`, and a config file
-  that is missing or does not load. `systemctl status tessera` and the
-  journal give the reason. Fix it, then run `systemctl restart tessera`.
+  it every three seconds forever. A refusal that no retry can fix, because
+  the configuration itself is wrong, now exits with status 78, which the
+  service does not restart on, the same as a data directory or port
+  already in use. These are: a relative `TMPDIR`, or one (or a directory
+  above it) with an unsafe mode or owner, for an in-memory database; a
+  `storage.dsn` that is refused or names an unsupported driver; a
+  malformed `TESSERA_SECRET_KEY`; and a config file that exists but does
+  not parse or validate. `systemctl status tessera` and the journal give
+  the reason. Fix it, then run `systemctl restart tessera`.
+
+  Problems that depend on the state of files still exit with status 1, so
+  the service keeps retrying while a mount comes up or a certificate is
+  renewed. These are a config file, TLS certificate or key, or `TMPDIR`
+  that is missing or cannot be read, and a certificate and key that do not
+  match.
+
+  `tessera migrate` and `tessera user reset-2fa` follow the same rule.
+  For `migrate`, a config file that does not parse or validate, or a
+  refused `storage.dsn`, now exits with status 78 instead of 1. A missing
+  config file exits with status 1 from `tessera run` as well as
+  `migrate`. `reset-2fa` now exits with status 78 for a refused or
+  in-memory `storage.dsn` or an unsupported driver.
 - **Your certificate and key are checked at startup.** With `api.tls` on,
   a `tls_cert_file` or `tls_key_file` that is missing, unreadable or not a
   matching pair failed only once the API tried to serve. Tessera now loads
   them before it starts anything and stops with a message naming the
-  setting.
+  setting, with status 1 so the service tries again.
 - **A warning when only one of the two is set.** With `api.tls` on and
   only one of `tls_cert_file` and `tls_key_file` set, Tessera served its
   self-signed certificate without saying so. It still does, and now logs a

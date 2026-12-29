@@ -66,8 +66,8 @@ func TestTLSFilesCheckedAtStart(t *testing.T) {
 		a.Close()
 		t.Fatal("started with a missing certificate and key")
 	}
-	if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "tls_cert_file") {
-		t.Errorf("error is not a config refusal naming the setting: %v", err)
+	if errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "tls_cert_file") {
+		t.Errorf("error should name the setting and be retried, not refused: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "secret.key")); !os.IsNotExist(err) {
 		t.Error("a refused start wrote secret.key")

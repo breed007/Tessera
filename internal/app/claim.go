@@ -42,11 +42,13 @@ func (e noLock) Error() string {
 }
 func (e noLock) Is(target error) bool { return target == ErrNoLock }
 
-// ErrConfig means the configuration or the environment Tessera was started
-// in is refused: a bad TLS certificate or key, an unsafe TMPDIR, a storage.dsn
-// SQLite would read differently, a LAN bind without auth, a malformed
-// TESSERA_SECRET_KEY, or a config file that cannot be loaded. Restarting
-// cannot fix any of them, so it exits with ExitInUse too.
+// ErrConfig means the content of the configuration, or of the environment
+// Tessera was started in, is refused: a relative or unsafe TMPDIR, a
+// storage.dsn SQLite would read differently, an unsupported driver, a
+// malformed TESSERA_SECRET_KEY, or a config file that does not parse. No
+// retry can fix any of them, so it exits with ExitInUse too. A file that is
+// missing or unreadable is not ErrConfig: it may appear once a mount is
+// ready, so it exits 1 and the service manager retries.
 var ErrConfig = errors.New("configuration refused")
 
 // configErr is an ErrConfig wrapping the refusal, whose message it keeps.

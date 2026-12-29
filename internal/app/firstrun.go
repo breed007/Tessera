@@ -80,7 +80,7 @@ type scratchDir struct {
 func newScratchDir() (*scratchDir, error) {
 	parent, err := privateTempRoot(os.TempDir())
 	if err != nil {
-		return nil, Refused(err)
+		return nil, err
 	}
 	dir, err := os.MkdirTemp(parent, "tessera-memory-")
 	if err != nil {
@@ -95,11 +95,13 @@ func newScratchDir() (*scratchDir, error) {
 }
 
 // privateTempRoot resolves the temporary directory and checks that no other
-// user can replace an entry in it.
+// user can replace an entry in it. A relative path, an unsafe mode or a
+// foreign owner is a config refusal (ErrConfig); a directory that is missing
+// or cannot be read is not, since it may appear once a mount is ready.
 func privateTempRoot(tmp string) (string, error) {
 	const fix = "set TMPDIR to a private directory, such as one owned by the user Tessera runs as with mode 0700"
 	if !filepath.IsAbs(tmp) {
-		return "", fmt.Errorf("app: in-memory database: the temporary directory %q is not an absolute path; %s", tmp, fix)
+		return "", Refused(fmt.Errorf("app: in-memory database: the temporary directory %q is not an absolute path; %s", tmp, fix))
 	}
 	resolved, err := filepath.EvalSymlinks(tmp)
 	if err != nil {
@@ -125,10 +127,10 @@ func privateTempRoot(tmp string) (string, error) {
 			what = "the directory " + dir + " above the temporary directory"
 		}
 		if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&os.ModeSticky == 0 {
-			return "", fmt.Errorf("app: in-memory database: other users can write %s and it does not have the sticky bit, so they could replace Tessera's private directory; %s", what, fix)
+			return "", Refused(fmt.Errorf("app: in-memory database: other users can write %s and it does not have the sticky bit, so they could replace Tessera's private directory; %s", what, fix))
 		}
 		if uid, ok := ownerOf(fi); ok && uid != 0 && uid != os.Geteuid() {
-			return "", fmt.Errorf("app: in-memory database: %s belongs to another user; %s", what, fix)
+			return "", Refused(fmt.Errorf("app: in-memory database: %s belongs to another user; %s", what, fix))
 		}
 		if parent := filepath.Dir(dir); parent == dir {
 			return resolved, nil

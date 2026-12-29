@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/app"
@@ -16,7 +18,7 @@ func TestExitFor(t *testing.T) {
 		err  error
 		code int
 	}{
-		"config refusal":  {fmt.Errorf("start: %w", app.Refused(errors.New("api: tls: cannot load"))), 78},
+		"config refusal":  {fmt.Errorf("start: %w", app.Refused(errors.New("storage.dsn refused"))), 78},
 		"in use":          {fmt.Errorf("start: %w", app.ErrInUse), 78},
 		"no lock":         {app.ErrNoLock, 78},
 		"other failure":   {errors.New("api server failed"), 1},
@@ -28,5 +30,45 @@ func TestExitFor(t *testing.T) {
 	}
 	if app.ExitInUse != 78 {
 		t.Errorf("ExitInUse = %d, want 78 to match deploy/tessera.service", app.ExitInUse)
+	}
+}
+
+// run, migrate and reset-2fa agree on the status for each config problem:
+// 1 for a file that is missing (it may be on a mount not ready yet), 78 for
+// content no retry can fix (2.1.3 QA).
+func TestConfigExitStatusAgreesAcrossCommands(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.yaml")
+	broken := filepath.Join(dir, "broken.yaml")
+	if err := os.WriteFile(broken, []byte("storage: [unclosed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badDSN := writeConfig(t, t.TempDir(), "file:frag.db#x")
+	commands := map[string]func(cfg string) []string{
+		"run":     func(cfg string) []string { return []string{"run", "-config", cfg} },
+		"migrate": func(cfg string) []string { return []string{"migrate", "-config", cfg} },
+		"reset-2fa": func(cfg string) []string {
+			return []string{"user", "reset-2fa", "-config", cfg, "-user", "synthetic-admin"}
+		},
+	}
+	for cmd, args := range commands {
+		for name, tc := range map[string]struct {
+			cfg  string
+			code int
+		}{
+			"missing config": {missing, 1},
+			"broken config":  {broken, 78},
+			"refused DSN":    {badDSN, 78},
+		} {
+			var err error
+			_ = captureStderr(t, func() { err = run(args(tc.cfg)) })
+			if err == nil {
+				t.Errorf("%s, %s: succeeded", cmd, name)
+				continue
+			}
+			if code, _ := exitFor(err); code != tc.code {
+				t.Errorf("%s, %s: exit %d, want %d (%v)", cmd, name, code, tc.code, err)
+			}
+		}
 	}
 }

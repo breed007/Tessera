@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/entity"
 	"github.com/breed007/Tessera/internal/fixture"
 	"github.com/breed007/Tessera/internal/netid"
@@ -55,16 +56,16 @@ func cmdFixture(args []string) error {
 	// one: read-only, with no migration, no restore swap and no setup token,
 	// so capturing a fixture never changes the install it reads.
 	if cfg.Storage.Driver != "sqlite" {
-		return fmt.Errorf("fixture: storage driver %q is not supported", cfg.Storage.Driver)
+		return app.Refused(fmt.Errorf("fixture: storage driver %q is not supported", cfg.Storage.Driver))
 	}
 	// OpenReadOnly takes a file, so a query or a file: URI is resolved to
 	// the file it names first.
 	if err := sqlite.CheckDSN(cfg.Storage.DSN); err != nil {
-		return fmt.Errorf("fixture: %w", err)
+		return app.Refused(fmt.Errorf("fixture: %w", err))
 	}
 	dbFile, ok := sqlite.DatabaseFile(cfg.Storage.DSN)
 	if !ok {
-		return errors.New("fixture: storage.dsn names an in-memory database; point it at the database file")
+		return app.Refused(errors.New("fixture: storage.dsn names an in-memory database; point it at the database file"))
 	}
 	st, err := sqlite.OpenReadOnly(dbFile)
 	if err != nil {

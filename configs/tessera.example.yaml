@@ -236,8 +236,8 @@ storage:
   # other files go in a private temporary directory, logged at startup and
   # removed at shutdown. A crash leaves it behind, never with the master
   # key, but with the self-signed TLS private key (tls/key.pem) if api.tls
-  # is on. TMPDIR, and every directory above it, must be absolute, and
-  # sticky or writable only by its owner.
+  # is on. TMPDIR must be an absolute path, and it and every directory
+  # above it must be sticky or writable only by its owner.
   # A file: URI with a # fragment, a % not followed by two hex digits, an
   # escaped NUL (%00), or mode= or vfs= given twice or with no value is
   # refused: SQLite would read it differently.

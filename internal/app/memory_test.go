@@ -212,22 +212,21 @@ func TestPrivateTempRootChecksParents(t *testing.T) {
 	}
 }
 
-// The start-up refusals exit with the status systemd does not restart on.
+// Start-up refusals of the config's content exit with the status systemd
+// does not restart on (2.1.3 QA).
 func TestStartupRefusalsAreConfigErrors(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	t.Setenv("TMPDIR", ".")
 	mem := daemonConfig(cwd, "127.0.0.1:0")
 	mem.Storage.DSN = ":memory:"
-	tlsCfg := daemonConfig(t.TempDir(), "127.0.0.1:0")
-	tlsCfg.API.TLS = true
-	tlsCfg.API.TLSCertFile = filepath.Join(cwd, "missing.pem")
-	tlsCfg.API.TLSKeyFile = tlsCfg.API.TLSCertFile
 	dsn := daemonConfig(t.TempDir(), "127.0.0.1:0")
 	dsn.Storage.DSN = "file:frag.db#x"
 	key := daemonConfig(t.TempDir(), "127.0.0.1:0")
 	key.Secrets.SecretKey = "not-a-key"
-	for name, cfg := range map[string]config.Config{"relative TMPDIR": mem, "missing cert": tlsCfg, "bad file: URI": dsn, "bad secret key": key} {
+	driver := daemonConfig(t.TempDir(), "127.0.0.1:0")
+	driver.Storage.Driver = "synthetic-driver"
+	for name, cfg := range map[string]config.Config{"relative TMPDIR": mem, "bad file: URI": dsn, "bad secret key": key, "unsupported driver": driver} {
 		a, err := NewDaemon(context.Background(), cfg, quiet)
 		if err == nil {
 			a.Close()
@@ -237,5 +236,44 @@ func TestStartupRefusalsAreConfigErrors(t *testing.T) {
 		if !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: %v is not ErrConfig", name, err)
 		}
+	}
+}
+
+// Start-up failures that depend on the state of files are not config
+// refusals: a mount that is not ready or a certificate renewal in progress
+// clears up, so they exit 1 and the service manager tries again.
+func TestStartupFileStateIsRetried(t *testing.T) {
+	cwd := t.TempDir()
+	missingTmp := daemonConfig(cwd, "127.0.0.1:0")
+	missingTmp.Storage.DSN = ":memory:"
+	certDir := t.TempDir()
+	tlsMissing := daemonConfig(t.TempDir(), "127.0.0.1:0")
+	tlsMissing.API.TLS = true
+	tlsMissing.API.TLSCertFile = filepath.Join(certDir, "missing.pem")
+	tlsMissing.API.TLSKeyFile = tlsMissing.API.TLSCertFile
+	tlsDir := daemonConfig(t.TempDir(), "127.0.0.1:0")
+	tlsDir.API.TLS = true
+	tlsDir.API.TLSCertFile, tlsDir.API.TLSKeyFile = certDir, certDir
+	for name, tc := range map[string]struct {
+		cfg    config.Config
+		tmpdir string
+	}{
+		"missing TMPDIR":    {missingTmp, filepath.Join(cwd, "not-mounted-yet")},
+		"missing cert":      {tlsMissing, ""},
+		"cert is directory": {tlsDir, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.tmpdir != "" {
+				t.Setenv("TMPDIR", tc.tmpdir)
+			}
+			a, err := NewDaemon(context.Background(), tc.cfg, quiet)
+			if err == nil {
+				a.Close()
+				t.Fatal("started")
+			}
+			if errors.Is(err, ErrConfig) {
+				t.Errorf("%v is a config refusal; it should be retried", err)
+			}
+		})
 	}
 }

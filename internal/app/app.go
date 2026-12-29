@@ -127,7 +127,13 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
 	var restored *restorestatus.Status
 	if fileCfg.Storage.Driver == "sqlite" {
-		restored = applyPendingRestore(fileCfg.Storage.DSN, log)
+		var err error
+		if restored, err = prepareDatabase(fileCfg.Storage.DSN, log); err != nil {
+			return nil, err
+		}
+		if r := applyPendingRestore(fileCfg.Storage.DSN, log); r != nil {
+			restored = r
+		}
 	}
 	st, err := openStore(fileCfg)
 	if err != nil {
@@ -748,70 +754,118 @@ func applyPendingRestore(dsn string, log *slog.Logger) *restorestatus.Status {
 	// place. SQLite finds a write-ahead log by name, so a -wal left at the
 	// live name would be replayed onto the restored file: the live file's
 	// sidecars go with it, and the staged file goes into place only once
-	// none is left.
+	// none is left. A journal written before each step lets the next start
+	// finish or undo a swap a crash interrupted (recoverSwap).
 	prev := dsn + ".prev"
-	if err := removeFiles(prev); err != nil {
-		return fail("clear the previous copy", err)
-	}
-	live := false
-	if _, err := os.Stat(dsn); err == nil {
-		if err := os.Rename(dsn, prev); err != nil {
-			return fail("set the live database aside", err)
+	live := exists(dsn)
+	if live {
+		// The previous generation goes only now, with a live database here.
+		if err := removeFiles(prev); err != nil {
+			return fail("clear the previous copy", err)
 		}
-		live = true
 	} else {
-		// Sidecars with no database file belong to nothing the restore keeps.
-		if err := removeSidecars(dsn); err != nil {
+		if exists(prev) {
+			// checkLiveDatabase refuses this before we get here.
+			return fail("set the live database aside", fmt.Errorf("%w (%s) but %s exists", errNoLiveDatabase, dsn, prev))
+		}
+		// Sidecars with no database file belong to nothing; keep them aside.
+		if err := moveStraySidecars(dsn, log); err != nil {
 			return fail("clear a stale write-ahead log", err)
 		}
 	}
-	putBack := func() {
+	j := swapJournal{Phase: phaseAside, At: time.Now().UTC(), Live: live, Attempts: attempts, Repaired: repaired}
+	if err := writeJournal(dsn, j); err != nil {
+		return fail("record the swap", err)
+	}
+	if crashAt("aside") {
+		return nil
+	}
+	// undo puts the live set back after a step failed (a crash is undone
+	// by recoverSwap at the next start instead).
+	undo := func(what string, err error) *restorestatus.Status {
 		if live {
-			for _, sfx := range append([]string{""}, walSidecars...) {
-				if _, err := os.Lstat(prev + sfx); err == nil {
-					_ = os.Rename(prev+sfx, dsn+sfx)
-				}
+			if rerr := rollBack(dsn, log); rerr != nil {
+				log.Error("restore: could not put the live database back; the next start tries again", "err", rerr)
+				return fail(what, err)
 			}
 		}
+		if cerr := clearJournal(dsn); cerr != nil {
+			log.Warn("restore: could not clear the swap journal", "err", cerr)
+		}
+		return fail(what, err)
 	}
 	if live {
+		if err := renameSynced(dsn, prev); err != nil {
+			return undo("set the live database aside", err)
+		}
+		if crashAt("live-moved") {
+			return nil
+		}
 		for _, sfx := range walSidecars {
-			if _, err := os.Lstat(dsn + sfx); err != nil {
+			if !exists(dsn + sfx) {
 				continue
 			}
-			if err := os.Rename(dsn+sfx, prev+sfx); err != nil {
-				putBack()
-				return fail("set the live database's "+sfx+" aside", err)
+			if err := renameSynced(dsn+sfx, prev+sfx); err != nil {
+				return undo("set the live database's "+sfx+" aside", err)
+			}
+			if crashAt("moved" + sfx) {
+				return nil
 			}
 		}
+	}
+	j.Phase = phasePlace
+	if err := writeJournal(dsn, j); err != nil {
+		return undo("record the swap", err)
+	}
+	if crashAt("place") {
+		return nil
 	}
 	for _, sfx := range walSidecars {
-		if _, err := os.Lstat(dsn + sfx); err == nil {
-			putBack()
-			return fail("swap the database into place", fmt.Errorf("%s is still there after the live database was set aside", dsn+sfx))
+		if exists(dsn + sfx) {
+			return undo("swap the database into place", fmt.Errorf("%s is still there after the live database was set aside", dsn+sfx))
 		}
 	}
-	if err := os.Rename(restore, dsn); err != nil {
-		putBack()
-		return fail("swap the database into place", err)
+	if err := renameSynced(restore, dsn); err != nil {
+		return undo("swap the database into place", err)
 	}
-	// Fold .prev's log into it, now that the set is under its own name, so
-	// it is one self-contained file to put back by hand. A file that is not
-	// SQLite, or one SQLite refuses, is left exactly as it was, with its
-	// sidecars beside it.
-	if live {
-		if _, err := os.Lstat(prev + "-wal"); err == nil && sqlite.HasHeader(prev) {
-			if err := sqlite.Checkpoint(context.Background(), prev); err != nil {
-				log.Warn("restore: could not fold the replaced database's -wal into it; it stays beside it", "file", prev, "err", err)
-			}
-		}
+	if crashAt("placed") {
+		return nil
 	}
-	st := restorestatus.Status{At: time.Now().UTC(), Outcome: restorestatus.Restored, Attempts: attempts, Repaired: repaired}
-	if live {
-		st.Previous = prev
+	j.Phase = phaseDone
+	if err := writeJournal(dsn, j); err != nil {
+		// The swap is complete; only the record of it is missing.
+		log.Warn("restore: could not record the completed swap", "err", err)
+	}
+	if crashAt("done") {
+		return nil
 	}
 	log.Warn("database restored from staged backup", "dsn", dsn, "previous", prev)
-	return record(st)
+	st, err := finishSwap(dsn, j, log)
+	if err != nil {
+		log.Warn("restore: could not clear the swap journal; the next start clears it", "err", err)
+	}
+	return st
+}
+
+// prepareDatabase runs before the database at dsn is opened: it finishes
+// or undoes a restore swap a crash interrupted, and refuses to go on when
+// opening would create an empty database in place of data kept in .prev.
+// It returns the outcome of a swap it completed, or nil.
+func prepareDatabase(dsn string, log *slog.Logger) (*restorestatus.Status, error) {
+	path, ok := sqlite.DatabaseFile(dsn)
+	if !ok {
+		return nil, nil
+	}
+	st, err := recoverSwap(path, log)
+	if err != nil {
+		// Not a refusal: a full or read-only disk can stop the rollback,
+		// and the next start tries again. Nothing is opened meanwhile.
+		return nil, fmt.Errorf("app: finish an interrupted restore: %w", err)
+	}
+	if err := checkLiveDatabase(path); err != nil {
+		return nil, err
+	}
+	return st, nil
 }
 
 // walSidecars are the files SQLite keeps beside a database in WAL mode.
@@ -928,6 +982,11 @@ func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (sqlite.O
 	if lock != nil {
 		defer lock.Close()
 	}
+	if cfg.Storage.Driver == "sqlite" {
+		if _, err := prepareDatabase(cfg.Storage.DSN, log); err != nil {
+			return sqlite.OrphanRepair{}, err
+		}
+	}
 	st, err := openStore(cfg)
 	if err != nil {
 		return sqlite.OrphanRepair{}, storeFailed("open", cfg.Storage.DSN, err)
@@ -992,7 +1051,7 @@ func RecoverySteps(dsn string) string {
 	if _, err := os.Stat(path + ".prev"); err == nil {
 		where = path + ".prev (the database the last restore replaced; move its -wal, if any, to " + path + "-wal with it), or " + where
 	}
-	return "stop Tessera; move " + path + ", " + path + "-wal and " + path + "-shm aside together, keeping them until the copy works; " +
+	return "as root, stop Tessera; move " + path + ", " + path + "-wal and " + path + "-shm aside together, keeping them until the copy works; " +
 		"put a good copy in place as " + path + " from " + where + ", with no other -wal or -shm beside it; then start Tessera. " + docs
 }
 

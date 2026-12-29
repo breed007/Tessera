@@ -218,7 +218,9 @@ foreign keys were off (see Database location).
     repeat;
   - a database file that SQLite reports damaged or not a database, at
     open or during a migration. The message says how to put a good copy
-    back. A full disk, a read-only or busy database or an I/O error
+    back;
+  - a missing database file while `tessera.db.prev` or a restore journal
+    is there, or a restore journal that cannot be read. A full disk, a read-only or busy database or an I/O error
     during a migration still exits with status 1 and is retried.
 
   `systemctl status tessera` and the journal give the reason. Fix it, then
@@ -291,10 +293,29 @@ foreign keys were off (see Database location).
   disk included. The log and Settings now name the cause. Applying a
   restore needs free space of about the backup's size again, for the
   update's write-ahead log and the copies a rebuild makes, and a full disk
-  says how much that is and how much is free. An upload the disk has no
-  room for is refused with status 507 and the same figures, instead of
-  "upload too large or unreadable", and one larger than the 2 GB limit
-  with status 413.
+  says how much that is and how much is free.
+- **An upload that cannot be applied is refused at once.** An upload
+  declaring more than the 2 GB limit is refused with status 413 before any
+  of it is read; it used to be read up to the limit first. One the disk
+  has no room to save and then apply (about twice the backup's size) is
+  refused with status 507 and the figures, before it is saved when its
+  size is declared and right after otherwise, instead of being accepted
+  and failing at the restart. A full disk during the upload is also 507,
+  in place of "upload too large or unreadable". A partial upload is
+  removed on any error, and at the next start if Tessera stopped during
+  one.
+- **A crash during a restore no longer loses the live data.** A restore
+  moves the live database to `tessera.db.prev` and the backup to
+  `tessera.db`. A crash between those steps left no `tessera.db`, and the
+  next start deleted `tessera.db.prev`, the only copy of the live data, or
+  started on a new empty database. The swap now records each step in a
+  journal (`tessera.db.restore-journal`) written to disk before the step,
+  and every start, and `tessera migrate`, finishes or undoes an
+  interrupted swap before it opens the database, so the status always
+  matches what happened. Tessera never creates an empty database while
+  `tessera.db.prev` or a journal is there; it stops with exit status 78
+  and says what to do. A `-wal` or `-shm` that belongs to no database is
+  moved aside as `tessera.db.orphan-<time>-wal`, never deleted.
 - **A restore never takes the old database's log with it.** SQLite finds
   a database's write-ahead log (`tessera.db-wal`) by name. Tessera now
   folds the live database's log into it before setting it aside as
@@ -312,8 +333,8 @@ foreign keys were off (see Database location).
   changes onto the good copy. A file that is not a database at all used
   to stop the start with exit status 1, so systemd restarted it over and
   over; it is now status 78 too. The README's "Recovering a damaged
-  database" has the commands, which also apply when putting back a
-  pre-upgrade backup to downgrade.
+  database" has the commands, which run as root as given and also apply
+  when putting back a pre-upgrade backup to downgrade.
 
 ### Packages
 

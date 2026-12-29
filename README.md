@@ -480,30 +480,65 @@ name, and a `-wal` left next to a copy you put in place is replayed onto
 it, bringing the damaged file's changes with it. So the three files move
 aside together, and the good copy goes in alone.
 
+For a package install (data in `/var/lib/tessera`, service user
+`tessera`), run this as it stands, changing only `backup=` to the file to
+restore. It runs as root because the data directory is open to the service
+user only, and it stops at the first step that fails.
+
 ```sh
-sudo systemctl stop tessera
-cd /var/lib/tessera
-# Set the damaged database aside with its companion files.
-aside="damaged-$(date +%Y%m%d-%H%M%S)"
-sudo mkdir "$aside"
-for f in tessera.db tessera.db-wal tessera.db-shm; do
-  [ -e "$f" ] && sudo mv "$f" "$aside/"
+sudo sh -eu <<'END'
+dir=/var/lib/tessera
+backup=/root/tessera-backup.db
+test -f "$backup"
+systemctl stop tessera
+aside="$dir/set-aside-$(date +%Y%m%d-%H%M%S)"
+mkdir "$aside"
+for f in tessera.db tessera.db-wal tessera.db-shm tessera.db.restore tessera.db.restore-journal; do
+  if [ -e "$dir/$f" ]; then mv "$dir/$f" "$aside/"; fi
 done
-# Put the good copy in place, alone. Name your backup file here.
-sudo install -o tessera -g tessera -m 0600 /root/tessera-backup.db tessera.db
-sudo systemctl start tessera
+install -o tessera -g tessera -m 0640 "$backup" "$dir/tessera.db"
+systemctl start tessera
+echo "Restored $backup; the replaced files are in $aside"
+END
 ```
 
 The good copy can be a backup downloaded from **Settings → Backup and
 restore** or one taken with `sqlite3 ".backup"`; both are a single
-self-contained file. To go back to `tessera.db.prev`, the database the last
-restore replaced, use these two lines in place of the `install` line, since
-a `-wal` of its own belongs with it:
+self-contained file. A restore that was waiting to be applied
+(`tessera.db.restore`) is set aside too, so it does not replace the copy at
+the next start.
+
+To go back to `tessera.db.prev`, the database the last restore replaced,
+use this block instead. It brings the file's own `-wal` along if it has
+one:
 
 ```sh
-sudo mv tessera.db.prev tessera.db
-[ -e tessera.db.prev-wal ] && sudo mv tessera.db.prev-wal tessera.db-wal; sudo rm -f tessera.db.prev-shm
+sudo sh -eu <<'END'
+dir=/var/lib/tessera
+test -f "$dir/tessera.db.prev"
+systemctl stop tessera
+aside="$dir/set-aside-$(date +%Y%m%d-%H%M%S)"
+mkdir "$aside"
+for f in tessera.db tessera.db-wal tessera.db-shm tessera.db.restore tessera.db.restore-journal; do
+  if [ -e "$dir/$f" ]; then mv "$dir/$f" "$aside/"; fi
+done
+mv "$dir/tessera.db.prev" "$dir/tessera.db"
+if [ -e "$dir/tessera.db.prev-wal" ]; then mv "$dir/tessera.db.prev-wal" "$dir/tessera.db-wal"; fi
+rm -f "$dir/tessera.db.prev-shm"
+chown tessera:tessera "$dir/tessera.db"
+chmod 0640 "$dir/tessera.db"
+if [ -e "$dir/tessera.db-wal" ]; then chown tessera:tessera "$dir/tessera.db-wal"; chmod 0640 "$dir/tessera.db-wal"; fi
+systemctl start tessera
+echo "Put tessera.db.prev back; the replaced files are in $aside"
+END
 ```
+
+With Docker, stop the container and run the same steps as root against
+the volume, for example in `docker run --rm -it -v tessera-data:/var/lib/tessera
+-v /root:/root alpine sh`, without the `systemctl` lines and with
+`chown 65532:65532` (the image's user) in place of `tessera:tessera`; then
+start the container. For a tarball install, use your data directory and the
+user Tessera runs as, and stop and start it the way you run it.
 
 Tessera brings an older copy up to date as it starts. Keep the set-aside
 files until the copy works. Credentials are stored encrypted with

@@ -88,9 +88,24 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "restore unavailable (no database path)")
 		return
 	}
+	dir := filepath.Dir(s.dsn)
+	// Refuse what cannot work before reading a byte: a declared size over
+	// the limit, or one this disk has no room to save and then apply.
+	// MaxBytesReader below still caps a body that declares no size.
+	if r.ContentLength > maxRestoreBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, tooLargeWords())
+		return
+	}
+	if size := r.ContentLength; size > 0 {
+		if free, ok := freeSpace(dir); ok && free < restoreNeeds(size) {
+			s.log.Warn("restore refused: not enough disk space", "bytes", size, "free", free)
+			writeErr(w, http.StatusInsufficientStorage, uploadSpaceWords(dir, size, free, true))
+			return
+		}
+	}
 	// Stream to disk beside the database: buffering a multi-gigabyte upload in
 	// memory would get the process killed on a small host.
-	tf, err := os.CreateTemp(filepath.Dir(s.dsn), "tessera-restore-*.upload")
+	tf, err := os.CreateTemp(dir, "tessera-restore-*.upload")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -105,13 +120,21 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		var tooBig *http.MaxBytesError
 		switch {
 		case errors.As(err, &tooBig):
-			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("this file is larger than the %s a restore accepts. Nothing was changed", restorestatus.Size(tooBig.Limit)))
+			writeErr(w, http.StatusRequestEntityTooLarge, tooLargeWords())
 		case errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT):
 			s.log.Warn("restore refused: the disk is full", "err", err)
-			writeErr(w, http.StatusInsufficientStorage, uploadSpaceWords(filepath.Dir(s.dsn), r.ContentLength, n))
+			free, known := freeSpace(dir)
+			writeErr(w, http.StatusInsufficientStorage, uploadSpaceWords(dir, max(r.ContentLength, n), free+n, known))
 		default:
 			writeErr(w, http.StatusBadRequest, "the upload could not be read. Nothing was changed")
 		}
+		return
+	}
+	// Saved, so the size is known now even for a body that declared none:
+	// the restart needs about as much again to apply it.
+	if free, ok := freeSpace(dir); ok && free < restorestatus.NeedFor(n) {
+		s.log.Warn("restore refused: not enough disk space to apply it", "bytes", n, "free", free)
+		writeErr(w, http.StatusInsufficientStorage, uploadSpaceWords(dir, n, free+n, true))
 		return
 	}
 	if !hasSQLiteHeader(tmp) {
@@ -245,18 +268,33 @@ func (s *Server) handleRestoreCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// uploadSpaceWords is the refusal for an upload the disk had no room for:
-// how much the backup needs, here and again when it is applied at the
-// restart, and how much is free.
-func uploadSpaceWords(dir string, length, written int64) string {
-	size := max(length, written)
-	msg := "the server's disk is full, so the backup could not be saved"
-	if size > 0 {
-		msg += fmt.Sprintf(". Saving it needs about %s free in %s, and applying it at the restart about %s more",
-			restorestatus.Size(size), dir, restorestatus.Size(restorestatus.NeedFor(size)))
-		if free, ok := restorestatus.Free(dir); ok {
-			msg += fmt.Sprintf("; %s is free now", restorestatus.Size(free))
-		}
+// freeSpace is restorestatus.Free; tests replace it to fake a small disk.
+var freeSpace = restorestatus.Free
+
+// restoreNeeds is the free space a restore of a backup this size takes:
+// the uploaded copy, then about as much again to apply it at the restart.
+func restoreNeeds(size int64) int64 { return size + restorestatus.NeedFor(size) }
+
+func tooLargeWords() string {
+	return fmt.Sprintf("this file is larger than the %s a restore accepts. Nothing was changed", restorestatus.Size(maxRestoreBytes))
+}
+
+// uploadSpaceWords is the refusal for a backup of the given size the disk
+// has no room for, with free the space there was before it was saved.
+func uploadSpaceWords(dir string, size, free int64, known bool) string {
+	if size <= 0 {
+		return "the server's disk is full, so the backup could not be saved. Free space on that disk and try again. Nothing was changed"
 	}
-	return msg + ". Free space on that disk and try again. Nothing was changed"
+	need := restoreNeeds(size)
+	msg := fmt.Sprintf("not enough disk space for this backup: it needs about %s free in %s, %s to save it and about %s more to apply it at the restart",
+		restorestatus.Size(need), dir, restorestatus.Size(size), restorestatus.Size(restorestatus.NeedFor(size)))
+	if known {
+		msg += fmt.Sprintf(", and %s is free", restorestatus.Size(free))
+		if need > free {
+			msg += fmt.Sprintf(". Free at least %s more on that disk and try again", restorestatus.Size(need-free))
+		}
+	} else {
+		msg += ". Free space on that disk and try again"
+	}
+	return msg + ". Nothing was changed"
 }

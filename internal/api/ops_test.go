@@ -185,10 +185,103 @@ func TestRestoreStatusFromMemory(t *testing.T) {
 
 func TestUploadSpaceWords(t *testing.T) {
 	dir := t.TempDir()
-	got := uploadSpaceWords(dir, 3<<20, 1<<20)
-	for _, want := range []string{"the server's disk is full", "needs about 3.0 MB free in " + dir, "about 3.0 MB more", "is free now", "Nothing was changed"} {
+	got := uploadSpaceWords(dir, 28<<20, 32<<20, true)
+	for _, want := range []string{"needs about 56.0 MB free in " + dir, "28.0 MB to save it and about 28.0 MB more to apply it", "32.0 MB is free", "Free at least 24.0 MB more", "Nothing was changed"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q missing from %q", want, got)
 		}
 	}
+}
+
+// An upload that cannot be applied is refused before it is saved: one that
+// declares more than the limit with 413, one the disk has no room to save
+// and apply with 507. Either way nothing is staged or left half written.
+func TestRestoreUploadRefusedUpFront(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+	st, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cipher, _ := secret.New(secret.GenerateKey())
+	srv := New(Options{
+		ListenAddr: "127.0.0.1:0", Token: testToken, Accounts: account.NewManager(st),
+		Settings: settings.New(st, cipher), EffectiveConfig: config.Default(), Store: st, DSN: path,
+	})
+	ts := httptest.NewServer(srv.routes())
+	t.Cleanup(ts.Close)
+	br := authGet(t, ts.URL+"/api/backup")
+	backup, err := io.ReadAll(br.Body)
+	br.Body.Close()
+	if err != nil || br.StatusCode != 200 {
+		t.Fatalf("backup → %d %v", br.StatusCode, err)
+	}
+	send := func(body io.Reader, length int64) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/restore", body)
+		req.ContentLength = length
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return r.StatusCode, string(b)
+	}
+	leftovers := func() {
+		t.Helper()
+		m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "tessera-restore-*.upload"))
+		if len(m) > 0 || exists(path+".restore") {
+			t.Errorf("left behind: %v, staged %v", m, exists(path+".restore"))
+		}
+	}
+
+	// Declares 3 GiB; the server answers before reading the body.
+	code, body := send(io.LimitReader(zeroReader{}, 1<<20), 3<<30)
+	if code != http.StatusRequestEntityTooLarge || !strings.Contains(body, "larger than the 2.0 GB") {
+		t.Errorf("oversized → %d %s", code, body)
+	}
+	leftovers()
+
+	size := int64(len(backup))
+	orig := freeSpace
+	t.Cleanup(func() { freeSpace = orig })
+	// Room to save it but not to apply it.
+	freeSpace = func(string) (int64, bool) { return size + size/2, true }
+	code, body = send(bytes.NewReader(backup), size)
+	if code != http.StatusInsufficientStorage || !strings.Contains(body, "to apply it at the restart") {
+		t.Errorf("no room to apply → %d %s", code, body)
+	}
+	leftovers()
+	// A body with no declared size is checked once it is saved.
+	calls := 0
+	freeSpace = func(string) (int64, bool) {
+		calls++
+		return size / 2, true
+	}
+	code, body = send(io.MultiReader(bytes.NewReader(backup)), -1)
+	if code != http.StatusInsufficientStorage || calls == 0 {
+		t.Errorf("chunked, no room → %d %s", code, body)
+	}
+	leftovers()
+	// With room, it is staged.
+	freeSpace = func(string) (int64, bool) { return 10 * size, true }
+	if code, body = send(bytes.NewReader(backup), size); code != 200 {
+		t.Errorf("with room → %d %s", code, body)
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }

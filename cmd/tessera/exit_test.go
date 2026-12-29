@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/breed007/Tessera/internal/app"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // Start-up refusals that a restart cannot fix exit with the status the
@@ -110,5 +112,25 @@ func TestStoppedDuringStartIsClean(t *testing.T) {
 	other := errors.New("app: migrate: disk I/O error")
 	if err := stoppedDuringStart(sig, other, log); err == nil {
 		t.Error("a real failure during a signal was hidden")
+	}
+}
+
+// tessera migrate prints what 0034 repaired, in counts, and nothing once
+// 0034 has been applied.
+func TestPrintOrphanRepair(t *testing.T) {
+	var b strings.Builder
+	printOrphanRepair(&b, sqlite.OrphanRepair{})
+	if b.String() != "" {
+		t.Errorf("printed %q for a migrate that did not run 0034", b.String())
+	}
+	b.Reset()
+	printOrphanRepair(&b, sqlite.OrphanRepair{Ran: true})
+	if b.String() != "orphaned rows: none found\n" {
+		t.Errorf("clean database: %q", b.String())
+	}
+	b.Reset()
+	printOrphanRepair(&b, sqlite.OrphanRepair{Ran: true, Deleted: map[string]int{"recovery_codes": 2}, Cleared: map[string]int{"addresses": 1}})
+	if want := "orphaned rows repaired: 3 (recovery_codes deleted 2, addresses cleared 1)\n"; b.String() != want {
+		t.Errorf("got %q, want %q", b.String(), want)
 	}
 }

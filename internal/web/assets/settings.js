@@ -677,8 +677,9 @@
 
   // ── backup and restore ──
 
-  function backupHTML() {
-    return `<section class="set-group" aria-labelledby="bk-h"><h3 id="bk-h">Back up</h3>` +
+  function backupHTML(restore, opts) {
+    return restoreStatusHTML(restore, opts) +
+      `<section class="set-group" aria-labelledby="bk-h"><h3 id="bk-h">Back up</h3>` +
       `<p>A backup is a copy of everything on this server: devices and their history, settings, users and API tokens. Stored credentials stay encrypted with this server's key, the file <code>secret.key</code> in the data directory (see About). Keep that file with the backup, or restore onto this server, or the credentials will need entering again. The backup holds password hashes and encrypted credentials, so store it as carefully as the server.</p>` +
       `<a class="button" href="/api/backup" download>Download a backup</a></section>` +
       `<section class="set-group" aria-labelledby="rs-h"><h3 id="rs-h">Restore</h3>` +
@@ -690,6 +691,64 @@
       `<div id="restore-confirm"></div></section>`;
   }
 
+  // restoreStatusHTML is the outcome of the last restore attempt, which the
+  // start that tried it recorded (GET /api/restore): what happened and what
+  // to do next. A restore runs at a restart, so the page that sent the file
+  // never sees the result; this is where it is shown. Empty when there is
+  // nothing to report.
+  function restoreStatusHTML(v, opts) {
+    const when = (opts && opts.when) || defaultWhen;
+    const st = v && v.status;
+    const pending = !!(v && v.pending);
+    if (!st) return "";
+    const at = timeHTML(st.at, when);
+    const box = (cls, title, body) =>
+      `<section class="set-group restore-status ${cls}" id="restore-status" aria-labelledby="rst-status-h" tabindex="-1">` +
+      `<h3 id="rst-status-h">${title}</h3>${body}</section>`;
+    const detail = st.detail ? `<details><summary>Technical detail</summary><p class="set-detail"><code>${esc(st.detail)}</code></p></details>` : "";
+    // A full disk can keep the start from saving the outcome; the server
+    // then reports it from memory, until it restarts.
+    const unsaved = st.unsaved ? `<p>Tessera could not save this result to disk, so it is shown only until Tessera restarts.</p>` : "";
+    // Whether a staged file is still waiting is what the server sees now,
+    // not what the last start recorded: it may have been removed by hand.
+    const gone = `<p>The uploaded backup is no longer on the server, so nothing is waiting to be restored. To try again, upload it again below.</p>`;
+    const cancel = pending ? `<div class="set-actions"><button type="button" class="button" id="rs-cancel">Cancel this restore</button></div><p class="set-result" id="rs-cancel-result" role="status" aria-live="polite"></p>` : "";
+    switch (st.outcome) {
+      case "restored":
+        // The copy it replaced has gone since, usually because it was put
+        // back by hand: the data is no longer known to be the backup's.
+        if (st.superseded) {
+          return box("ok", "Last restore: replaced since",
+            `<p>A backup was restored ${at}. The copy of the data it replaced is no longer beside the database, so the data may have changed since: if that copy was put back, Tessera now runs on the data from before the restore.</p>` + unsaved);
+        }
+        return box("ok", "Last restore: done",
+          (st.unrecorded
+            ? `<p>The backup was restored, and the data in Tessera is now what it held. Tessera stopped before it recorded when, so the time shown, ${at}, is when it noticed.</p>`
+            : `<p>Restored ${at}. The data in Tessera is now what the backup held.</p>`) +
+          (st.repaired > 0 ? `<p>${esc(plural(st.repaired, "row", "rows"))} in the backup pointed at records that no longer existed and ${st.repaired === 1 ? "was" : "were"} cleaned up as it was restored.</p>` : "") +
+          (st.previous ? `<p>The data it replaced is kept as <code>${esc(st.previous)}</code> until the next restore.</p>` : "") + unsaved);
+      case "will_retry":
+        if (!pending) {
+          return box("failed", "Last restore: not applied",
+            `<p>${esc(st.message)} Tried ${at}. The data in Tessera is unchanged.</p>` + gone + detail + unsaved);
+        }
+        return box("failed", "Last restore: not applied yet",
+          `<p>${esc(st.message)} The data in Tessera is unchanged, and the backup is kept to try again (tried ${esc(plural(st.attempts || 1, "time", "times"))}, most recently ${at}).</p>` +
+          `<p>${esc(st.next)}</p>` + detail + unsaved + cancel);
+      case "rejected":
+        return box("failed", "Last restore: not applied",
+          `<p>${esc(st.message)} Tried ${at}. The data in Tessera is unchanged, and the uploaded file was deleted.</p>` +
+          `<p>${esc(st.next)}</p>` + detail + unsaved);
+      case "canceled":
+        return box("ok", "Last restore: canceled", `<p>The waiting restore was canceled ${at}. The data in Tessera is unchanged.</p>`);
+      case "staged":
+        return pending ? box("failed", "A restore is waiting",
+          `<p>A backup was uploaded ${at} and is applied when Tessera next starts.</p>` + cancel) :
+          box("failed", "Last restore: not applied", `<p>A backup was uploaded ${at}.</p>` + gone);
+    }
+    return "";
+  }
+
   const sizeWords = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
 
   // restoreConfirmHTML names what will be replaced before anything is sent.
@@ -697,7 +756,7 @@
     return `<div class="set-confirm" role="alertdialog" aria-labelledby="rc-h" aria-describedby="rc-what" tabindex="-1">` +
       `<h4 id="rc-h">Replace everything with ${esc(name)}?</h4>` +
       `<div id="rc-what"><p>Every device and its history, the settings, the users and the API tokens on this server are replaced with what is in ${esc(name)} (${esc(sizeWords(bytes))}).</p>` +
-      `<p>Tessera restarts to do it. As it starts it checks the file and brings it up to date for this version; if the file cannot be used, the current data is kept and the reason is in the service log. The data it replaces is kept beside it as a file ending in <code>.prev</code>, until the next restore.</p>` +
+      `<p>Tessera restarts to do it. As it starts it checks the file and brings it up to date for this version; if the file cannot be used, the current data is kept. Either way the result is shown on this page when Tessera is back. The data it replaces is kept beside it as a file ending in <code>.prev</code>, until the next restore.</p>` +
       `<p>You will be signed out. Sign in again with an account from the backup.</p></div>` +
       `<div class="actions"><button type="button" class="button danger" id="rc-go">Replace everything and restart</button><button type="button" class="button quiet" id="rc-cancel">Cancel</button></div></div>`;
   }
@@ -806,7 +865,7 @@
     ranges, rangeBits, usable, scanCheck, scanSentence, scanWarnings, savedWarningsHTML, intervalWords, scanningHTML,
     sourcesHTML, testSaid, notificationsHTML,
     adminCount, userLimits, usersHTML, tokenState, tokensHTML, tokenMadeHTML,
-    backupHTML, sizeWords, restoreConfirmHTML, serverHTML, iconsHTML, aboutHTML, restartBannerHTML,
+    backupHTML, restoreStatusHTML, sizeWords, restoreConfirmHTML, serverHTML, iconsHTML, aboutHTML, restartBannerHTML,
     welcomeHTML, welcomeSentence,
   };
 })(typeof window !== "undefined" ? window : globalThis);

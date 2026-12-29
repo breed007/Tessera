@@ -1,0 +1,9 @@
+-- Repair rows orphaned while foreign keys were off (2.1.3).
+--
+-- Through 2.1.2, Tessera turned foreign keys on for the first database
+-- connection only. A connection that replaced it (after an interrupted
+-- query) ran with them off, so deleting a user or a host there left the
+-- child rows behind. This migration has no SQL: its Go step (orphans.go)
+-- applies each violated constraint's own ON DELETE action to the rows
+-- PRAGMA foreign_key_check reports. No schema changes, and rows that
+-- violate nothing are not touched.

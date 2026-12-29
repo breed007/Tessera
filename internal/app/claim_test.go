@@ -165,11 +165,11 @@ func TestMigrateWaitsForTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, cfg, quiet); !errors.Is(err, ErrInUse) {
+	if _, err := Migrate(ctx, cfg, quiet); !errors.Is(err, ErrInUse) {
 		t.Errorf("migrate under a daemon → %v, want ErrInUse", err)
 	}
 	a.Close()
-	if err := Migrate(ctx, cfg, quiet); err != nil {
+	if _, err := Migrate(ctx, cfg, quiet); err != nil {
 		t.Errorf("migrate after the daemon closed → %v", err)
 	}
 }
@@ -240,11 +240,11 @@ func TestFileURIDSNLocksItsDataDirectory(t *testing.T) {
 				}
 				t.Errorf("plain-path daemon beside a %s DSN → %v, want ErrInUse", form, err)
 			}
-			if err := Migrate(ctx, cfg, quiet); !errors.Is(err, ErrInUse) {
+			if _, err := Migrate(ctx, cfg, quiet); !errors.Is(err, ErrInUse) {
 				t.Errorf("migrate with a %s DSN under a daemon → %v, want ErrInUse", form, err)
 			}
 			a.Close()
-			if err := Migrate(ctx, cfg, quiet); err != nil {
+			if _, err := Migrate(ctx, cfg, quiet); err != nil {
 				t.Errorf("migrate with a %s DSN → %v", form, err)
 			}
 		})
@@ -263,7 +263,7 @@ func TestInMemoryDSNTakesNoLock(t *testing.T) {
 	t.Chdir(dir)
 	cfg := daemonConfig(dir, "127.0.0.1:0")
 	cfg.Storage.DSN = ":memory:"
-	if err := Migrate(context.Background(), cfg, quiet); err != nil {
+	if _, err := Migrate(context.Background(), cfg, quiet); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) > 0 {
@@ -286,7 +286,7 @@ func TestAmbiguousFileURIIsRefused(t *testing.T) {
 			}
 			t.Errorf("daemon with %q → %v, want a storage.dsn error", dsn, err)
 		}
-		if err := Migrate(ctx, cfg, quiet); err == nil || !strings.Contains(err.Error(), "storage.dsn") {
+		if _, err := Migrate(ctx, cfg, quiet); err == nil || !strings.Contains(err.Error(), "storage.dsn") {
 			t.Errorf("migrate with %q → %v, want a storage.dsn error", dsn, err)
 		}
 		if entries, _ := os.ReadDir(dir); len(entries) > 0 {

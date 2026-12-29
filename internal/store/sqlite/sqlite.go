@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -32,7 +33,8 @@ const rfc3339ms = "2006-01-02T15:04:05.000Z07:00"
 
 // Store is the SQLite-backed implementation of store.Store.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	repair OrphanRepair // what this Store's Migrate repaired (0034)
 }
 
 // Open opens (creating if needed) a SQLite database at dsn and configures the
@@ -150,13 +152,29 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: sub migrations fs: %w", err)
 	}
-	if err := store.RunMigrations(ctx, s.db, sub); err != nil {
+	s.repair = OrphanRepair{}
+	steps := map[string]store.Step{
+		orphanRepairVersion: func(ctx context.Context, tx *sql.Tx) error {
+			r, err := repairOrphans(ctx, tx)
+			if err != nil {
+				return err
+			}
+			s.repair = r
+			return nil
+		},
+	}
+	if err := store.RunMigrationsWithSteps(ctx, s.db, sub, steps); err != nil {
+		s.repair = OrphanRepair{}
 		return err
 	}
 	return s.scrubCollectorErrors(ctx)
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// OrphanRepair is what the last Migrate's 0034 migration repaired; Ran is
+// false when that Migrate did not apply 0034.
+func (s *Store) OrphanRepair() OrphanRepair { return s.repair }
 
 // AppliedMigrations counts the schema migrations recorded in this database. It
 // errors on a file that has never been migrated, which is how a restore tells a
@@ -181,20 +199,17 @@ var ErrNewerSchema = errors.New("written by a newer version of Tessera")
 // with an older understanding of its tables, and migrating it cannot go
 // backward, so it is refused before anything is replaced.
 func CheckRestore(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", path)
+	// An uploaded file is hostile until proven otherwise: nothing in its
+	// schema may run unsafe functions, and checking it writes nothing. The
+	// pragmas go in the DSN, so the driver sets them on every connection
+	// before anything reads the file.
+	db, err := sql.Open("sqlite", fileURI(path, "_pragma=trusted_schema(0)&_pragma=query_only(1)"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	// An uploaded file is hostile until proven otherwise: nothing in its
-	// schema may run unsafe functions, and checking it writes nothing.
-	for _, p := range []string{"PRAGMA trusted_schema = OFF", "PRAGMA query_only = ON"} {
-		if _, err := db.ExecContext(ctx, p); err != nil {
-			return fmt.Errorf("sqlite: %s: %w", p, err)
-		}
-	}
 	st := &Store{db: db}
 	_, unknown, err := st.InspectSchema(ctx)
 	if err != nil {
@@ -218,8 +233,13 @@ func CheckRestore(ctx context.Context, path string) error {
 // sessions are cleared), so anything Tessera did not create is refused.
 var ErrForeignSchema = errors.New("its schema has objects or definitions Tessera did not create")
 
-// ErrDamaged means a file failed SQLite's integrity or foreign key check.
+// ErrDamaged means a file failed SQLite's integrity check.
 var ErrDamaged = errors.New("it is damaged")
+
+// ErrBrokenReferences means rows refer to rows that do not exist, and the
+// 0034 repair could not remove them: their constraint has no ON DELETE
+// action to apply (NO ACTION or RESTRICT), or the action was refused.
+var ErrBrokenReferences = errors.New("it has rows that refer to missing rows, which the repair cannot remove")
 
 // schemaObject is one row of sqlite_master, compared on everything but the
 // root page. sql is NULL for an index SQLite creates for a constraint.
@@ -508,8 +528,12 @@ func (s *Store) checkSchemaObjects(ctx context.Context) error {
 	return nil
 }
 
-// checkIntegrity runs SQLite's integrity and foreign key checks. Run only
-// after checkSchemaObjects: integrity_check evaluates CHECK constraints.
+// checkIntegrity runs SQLite's integrity check. Run only after
+// checkSchemaObjects: integrity_check evaluates CHECK constraints.
+//
+// Foreign keys are not checked here. A backup from 2.1.2 or earlier may
+// hold rows orphaned while foreign keys were off, which migration 0034
+// repairs; CheckForeignKeys runs on the migrated copy instead.
 func (s *Store) checkIntegrity(ctx context.Context) error {
 	var res string
 	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&res); err != nil {
@@ -518,20 +542,40 @@ func (s *Store) checkIntegrity(ctx context.Context) error {
 	if res != "ok" {
 		return fmt.Errorf("%w (integrity check: %s)", ErrDamaged, res)
 	}
+	return nil
+}
+
+// CheckForeignKeys runs SQLite's foreign key check, for a restored copy
+// after Migrate has repaired what it can. A violation left is
+// ErrBrokenReferences, naming the tables (never row contents).
+func (s *Store) CheckForeignKeys(ctx context.Context) error {
 	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
-		return fmt.Errorf("%w (%v)", ErrDamaged, err)
+		return err
 	}
 	defer rows.Close()
-	if rows.Next() {
-		var table string
+	tables := map[string]int{}
+	for rows.Next() {
+		var table, parent string
 		var rowid sql.NullInt64
-		var parent string
 		var fkid int
-		_ = rows.Scan(&table, &rowid, &parent, &fkid)
-		return fmt.Errorf("%w (a row in %s points at a missing %s row)", ErrDamaged, table, parent)
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return err
+		}
+		tables[table+" → "+parent]++
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(tables) == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(tables))
+	for k, n := range tables {
+		parts = append(parts, fmt.Sprintf("%s: %d", k, n))
+	}
+	sort.Strings(parts)
+	return fmt.Errorf("%w (%s)", ErrBrokenReferences, strings.Join(parts, ", "))
 }
 
 // InspectSchema reports how many migrations this database records and which of
@@ -1847,4 +1891,40 @@ func nullInt64Ptr(n sql.NullInt64) *int64 {
 	}
 	v := n.Int64
 	return &v
+}
+
+// Checkpoint folds the write-ahead log of the database file at path into
+// the file and truncates it, so the file holds every committed change on
+// its own and can be moved without its -wal. Nothing may have the file
+// open. It returns an error when SQLite could not complete the checkpoint,
+// such as for a damaged file; the caller then keeps the -wal with it.
+func Checkpoint(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", fileURI(path, "_pragma=busy_timeout(5000)&_pragma=trusted_schema(0)"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var busy, logFrames, done int
+	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &done); err != nil {
+		return fmt.Errorf("sqlite: checkpoint %q: %w", path, err)
+	}
+	if busy != 0 {
+		return fmt.Errorf("sqlite: checkpoint %q: the database is in use", path)
+	}
+	return db.Close()
+}
+
+// HasHeader reports whether the file at path starts with the SQLite magic.
+func HasHeader(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 16)
+	if _, err := io.ReadFull(f, b); err != nil {
+		return false
+	}
+	return string(b) == "SQLite format 3\x00"
 }

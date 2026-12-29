@@ -1,7 +1,9 @@
 # Tessera 2.1.3
 
-A maintenance release for 2.1.2. It changes no database schema and no
-configuration, and installs over 2.1.2 in place.
+A maintenance release for 2.1.2. It installs over 2.1.2 in place and
+changes no configuration. It changes no database schema either, but it
+adds one data migration, 0034, which removes rows left orphaned while
+foreign keys were off (see Database location).
 
 ## Fixes
 
@@ -77,6 +79,33 @@ configuration, and installs over 2.1.2 in place.
   every connection, busy timeout first. A `storage.dsn` that sets its own
   busy timeout (`?_pragma=busy_timeout(…)`) keeps it. Foreign keys and
   the synchronous setting are Tessera's, as they always were.
+- **Rows orphaned while foreign keys were off are cleaned up.** On a
+  connection without foreign keys, deleting a user left the rows that
+  belonged to it: the user's recovery codes, display preferences and the
+  marker for which changes they had seen. Migration 0034 runs once, on the first
+  start of 2.1.3 or on `tessera migrate`. It finds every row whose parent
+  is gone, using SQLite's own foreign key check, and does what SQLite would
+  have done had foreign keys been on: rows whose constraint says
+  `ON DELETE CASCADE` are deleted, together with anything that depends on
+  them, and references whose constraint says `ON DELETE SET NULL`, such
+  as an address's device or subnet, are cleared. Every other row is left
+  exactly as it was, and a database with nothing orphaned is not changed.
+  The start-up log (and the output of `tessera migrate`) gives the number
+  of rows repaired per table, never their contents. User IDs are never
+  reused, so an orphaned row was never attached to a newer account.
+
+  The repair is all or nothing: it runs in the migration's transaction,
+  and an error other than a constraint refusing one row (a full disk, a
+  read-only database) stops it, undoes all of it and leaves 0034
+  unapplied, to run again at the next start.
+- **A backup with orphaned rows restores.** Restoring a 2.1.2 backup that
+  held such rows was refused as "damaged (it fails SQLite's integrity
+  check)", although the integrity check passed: the foreign key check ran
+  on the upload, before migration 0034 could repair it. Now the upload is
+  checked for integrity, the staged copy is migrated and repaired at the
+  restart (the log says what was repaired), and only then are foreign
+  keys checked. A reference the repair cannot remove is reported as such,
+  naming the tables, never as an integrity failure.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
   in. Nothing is kept on disk, so they now take no lock. Backup and restore
@@ -183,7 +212,16 @@ configuration, and installs over 2.1.2 in place.
     or is a symbolic link loop (the message names the file);
   - a config file that does not parse or validate, or a `-config` path
     that is a directory (for every command, `demo` and `fixture`
-    included).
+    included);
+  - a database migration that SQLite rejects as SQL or schema (for
+    example a column that already exists), which retrying would only
+    repeat;
+  - a database file that SQLite reports damaged or not a database, at
+    open or during a migration. The message says how to put a good copy
+    back;
+  - a missing database file while `tessera.db.prev` or a restore journal
+    is there, or a restore journal that cannot be read. A full disk, a read-only or busy database or an I/O error
+    during a migration still exits with status 1 and is retried.
 
   `systemctl status tessera` and the journal give the reason. Fix it, then
   run `systemctl restart tessera`.
@@ -225,6 +263,100 @@ configuration, and installs over 2.1.2 in place.
   and still sign in, and a new name that differs from one of them only in
   its flag still counts as the same name.
 
+### Backup and restore
+
+- **A restore says whether it worked.** A restore is applied as Tessera
+  restarts, so the page that sent the file used to reload onto the old data
+  with no word of what happened, and the reason went only to the service
+  log. Tessera now records the outcome of each attempt beside the database,
+  in `tessera.db.restore-status.json` (readable by the service user only,
+  with no secrets in it), and **Settings → Backup and restore** shows it
+  after the reload: done, not applied, or waiting to try again, with the
+  cause and what to do next. A waiting restore can be canceled there. When
+  the disk is too full to save the outcome, Settings still shows it, says
+  it could not be saved, and keeps showing it until Tessera restarts. If
+  the waiting file is removed by hand, Settings says nothing is waiting
+  any more.
+- **A full disk no longer throws the upload away.** A restore that failed
+  at the restart deleted the uploaded file whatever the cause, so a full
+  disk or a data directory the service could not write meant uploading
+  the backup again. Now only a cause in the file itself (damaged, not a
+  database, made by a newer version, tables Tessera does not create, or
+  references it cannot repair) deletes it. For a cause that can clear up,
+  such as disk space, permissions, a read-only or busy disk, or an I/O
+  error, the file is kept and tried again at each start. Every start
+  still comes up on the current data, so a restore that keeps failing
+  never keeps Tessera down.
+- **The reason names the cause, and a full disk says how much space is
+  needed.** The log said a restore "does not accept this version's
+  schema" for any failure while the backup was brought up to date, a full
+  disk included. The log and Settings now name the cause. Applying a
+  restore needs free space of about the backup's size again, for the
+  update's write-ahead log and the copies a rebuild makes, and a full disk
+  says how much that is and how much is free.
+- **An upload that cannot be applied is refused at once.** An upload
+  declaring more than the 2 GB limit is refused with status 413 before any
+  of it is read; it used to be read up to the limit first. One the disk
+  has no room to save and then apply (about twice the backup's size) is
+  refused with status 507 and the figures, before it is saved when its
+  size is declared and right after otherwise, instead of being accepted
+  and failing at the restart. A full disk during the upload is also 507,
+  in place of "upload too large or unreadable". A partial upload is
+  removed on any error, and at the next start if Tessera stopped during
+  one. Tessera's own temporary files now have hidden names starting
+  `.tessera-tmp-`, and the start removes only those, and only ones older
+  than the process, so a downloaded backup copied into the data directory
+  (`tessera-backup-<date>.db`) is never touched. Partial uploads left by
+  2.1.2 and earlier, named exactly `tessera-restore-<digits>.upload`, are
+  removed the same way.
+- **A crash during a restore no longer loses the live data.** A restore
+  moves the live database to `tessera.db.prev` and the backup to
+  `tessera.db`. A crash between those steps left no `tessera.db`, and the
+  next start deleted `tessera.db.prev`, the only copy of the live data, or
+  started on a new empty database. The swap now records each step in a
+  journal (`tessera.db.restore-journal`) written to disk before the step,
+  and every start, and `tessera migrate`, finishes or undoes an
+  interrupted swap before it opens the database, so the status always
+  matches what happened. Tessera never creates an empty database while
+  `tessera.db.prev` or a journal is there. When `tessera.db` is missing
+  and nothing shows a restore was interrupted (for example, it was
+  deleted to start fresh), Tessera does not bring `tessera.db.prev` back
+  on its own: it stops with exit status 78 and says how to do either. A
+  restore an interrupted start applied without recording it is reported
+  as done, with a note that the time is when Tessera noticed. If the copy
+  a restore replaced is no longer there (for example after putting it
+  back by hand), Settings no longer says the data is what the backup
+  held. A `-wal` or `-shm` that belongs to no database is
+  moved aside as `tessera.db.orphan-<time>-wal`, never deleted.
+- **A restore never takes the old database's log with it.** SQLite finds
+  a database's write-ahead log (`tessera.db-wal`) by name. Tessera now
+  folds the live database's log into it before setting it aside as
+  `tessera.db.prev`, moves any log that remains along with it, and puts
+  the restored file in place only when no log is left under the live name.
+  If a log cannot be moved, the swap is undone and tried again at the next
+  start.
+- **A damaged database says how to recover.** When SQLite reports the
+  database damaged or not a database at all, `tessera run` and
+  `tessera migrate` still stop with exit status 78, and the message now
+  adds the next step: stop Tessera, move `tessera.db` aside together with
+  its `-wal` and `-shm`, and put a good copy in place on its own, naming
+  `tessera.db.prev` (the database the last restore replaced) when it
+  exists. Leaving the damaged file's `-wal` behind would replay its
+  changes onto the good copy. A file that is not a database at all used
+  to stop the start with exit status 1, so systemd restarted it over and
+  over; it is now status 78 too. The README's "Recovering a damaged
+  database" has the commands, which run as root as given and also apply
+  when putting back a pre-upgrade backup to downgrade.
+
+### Packages
+
+- **An apk upgrade runs the package script.** The apk package had no
+  upgrade script; it now runs the same one as a new install. On an apk
+  system that runs systemd, that restarts Tessera after an upgrade, as the
+  deb and rpm packages do. On Alpine with OpenRC the script only sets the
+  ownership and permissions of Tessera's files, so restart Tessera yourself
+  after upgrading.
+
 ## Upgrading
 
 Before installing, check `storage.dsn` in the config file if it is a
@@ -256,4 +388,18 @@ start, so first fix `api.tls_cert_file` and `api.tls_key_file`: when both
 are set, they must name readable files that make a matching pair.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
-Nothing needs to be migrated.
+The first start applies migration 0034, a data cleanup that changes no
+schema; nothing else needs to be done. An install upgrading from 1.1.x or
+2.0.x takes its schema migrations first, then 0034. To run it by hand
+with the service stopped, use `tessera migrate`, which prints what it
+repaired.
+
+## Downgrading
+
+- 2.1.2 runs a database that 2.1.3 has used. Migration 0034 changes no
+  schema, so 2.1.2 finds the tables it expects.
+- 2.0.0 and later refuse to restore a backup made by 2.1.3, as one made by
+  a newer version.
+- Going back to 2.0.1 turns two-step sign-in off: 2.0.1 does not
+  know it, so administrators who set up an authenticator app sign in with
+  their password alone.

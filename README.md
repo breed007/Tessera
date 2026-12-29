@@ -452,11 +452,104 @@ Until the controller's honeypot list has been read after a start, the SNMP
 
 ### Downgrading
 
+From 2.1.3, 2.1.2 runs the same database. 2.0.0 and later refuse to restore a
+backup made by a newer version. Going back to 2.0.1 turns two-step
+sign-in off: administrators who set it up sign in with their password alone.
+The [2.1.3 release notes](docs/release-notes-2.1.3.md#downgrading) have the
+details.
+
 Version 1.1.2 knows only the *Ignored* flag. Going back to it
 keeps the devices that were ignored before the upgrade, but every exclusion
 made since is lost: `no-probe` and `hidden` devices are probed and listed again,
 and devices ignored after the upgrade come back into review. Restore the pre-upgrade backup rather than
-pointing 1.1.2 at a 2.0 database.
+pointing 1.1.2 at a 2.0 database: stop Tessera, install 1.1.2, and put the
+backup in place with the steps in
+[Recovering a damaged database](#recovering-a-damaged-database), which move
+the newer database's `-wal` and `-shm` aside with it.
+
+### Recovering a damaged database
+
+If Tessera stops with a message that the database is damaged ("database
+disk image is malformed") or is not a database, restarting will not help.
+Put a good copy back. The same steps put any database file back by hand,
+such as the pre-upgrade backup when [downgrading](#downgrading).
+
+A database in use has two companion files, `tessera.db-wal` and
+`tessera.db-shm`. They belong to the file beside them: SQLite finds them by
+name, and a `-wal` left next to a copy you put in place is replayed onto
+it, bringing the damaged file's changes with it. So the three files move
+aside together, and the good copy goes in alone.
+
+For a package install (data in `/var/lib/tessera`, service user
+`tessera`), run this as it stands, changing only `backup=` to the file to
+restore. It runs as root because the data directory is open to the service
+user only, and it stops at the first step that fails.
+
+```sh
+sudo sh -eu <<'END'
+dir=/var/lib/tessera
+backup=/root/tessera-backup.db
+test -f "$backup"
+systemctl stop tessera
+aside="$dir/set-aside-$(date +%Y%m%d-%H%M%S)"
+mkdir "$aside"
+for f in tessera.db tessera.db-wal tessera.db-shm tessera.db.restore tessera.db.restore-journal; do
+  if [ -e "$dir/$f" ]; then mv "$dir/$f" "$aside/"; fi
+done
+install -o tessera -g tessera -m 0640 "$backup" "$dir/tessera.db"
+systemctl start tessera
+echo "Restored $backup; the replaced files are in $aside"
+END
+```
+
+The good copy can be a backup downloaded from **Settings → Backup and
+restore** or one taken with `sqlite3 ".backup"`; both are a single
+self-contained file. A restore that was waiting to be applied
+(`tessera.db.restore`) is set aside too, so it does not replace the copy at
+the next start.
+
+To go back to `tessera.db.prev`, the database the last restore replaced,
+use this block instead. It brings the file's own `-wal` along if it has
+one:
+
+```sh
+sudo sh -eu <<'END'
+dir=/var/lib/tessera
+test -f "$dir/tessera.db.prev"
+systemctl stop tessera
+aside="$dir/set-aside-$(date +%Y%m%d-%H%M%S)"
+mkdir "$aside"
+for f in tessera.db tessera.db-wal tessera.db-shm tessera.db.restore tessera.db.restore-journal; do
+  if [ -e "$dir/$f" ]; then mv "$dir/$f" "$aside/"; fi
+done
+mv "$dir/tessera.db.prev" "$dir/tessera.db"
+if [ -e "$dir/tessera.db.prev-wal" ]; then mv "$dir/tessera.db.prev-wal" "$dir/tessera.db-wal"; fi
+rm -f "$dir/tessera.db.prev-shm"
+chown tessera:tessera "$dir/tessera.db"
+chmod 0640 "$dir/tessera.db"
+if [ -e "$dir/tessera.db-wal" ]; then chown tessera:tessera "$dir/tessera.db-wal"; chmod 0640 "$dir/tessera.db-wal"; fi
+systemctl start tessera
+echo "Put tessera.db.prev back; the replaced files are in $aside"
+END
+```
+
+With Docker, stop the container and run the same steps against the
+volume in a helper container, for example
+`docker run --rm -it -v tessera-data:/var/lib/tessera -v /root:/root alpine sh`.
+That shell is already root, so start the block at `dir=` (drop the
+`sudo sh -eu <<'END'` and `END` lines and run `set -eu` first), leave out
+the two `systemctl` lines, and use `65532:65532` (the image's user) in
+place of `tessera:tessera`, in `install -o 65532 -g 65532` and `chown`.
+Then start the container. For a tarball install, use your data directory and the
+user Tessera runs as, and stop and start it the way you run it.
+
+Tessera brings an older copy up to date as it starts. Keep the set-aside
+files until the copy works. Credentials are stored encrypted with
+`secret.key`, so a copy from another server needs that server's key, or the
+credentials entered again.
+
+The outcome of the last restore made in Settings, and the reason when one
+was not applied, is shown in **Settings → Backup and restore**.
 
 ### UniFi names and port counts
 

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	iofs "io/fs"
 	"log/slog"
 	"os"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // version (marketing) and buildNumber (YYYY.MM.DD.HH.mm build stamp) are set at
@@ -319,5 +321,26 @@ func cmdMigrate(args []string) error {
 	if err != nil {
 		return err
 	}
-	return app.Migrate(context.Background(), cfg, log)
+	r, err := app.Migrate(context.Background(), cfg, log)
+	if err != nil {
+		return err
+	}
+	printOrphanRepair(os.Stdout, r)
+	return nil
+}
+
+// printOrphanRepair tells the operator what the 0034 migration repaired,
+// in counts only. It prints nothing when 0034 was already applied.
+func printOrphanRepair(w io.Writer, r sqlite.OrphanRepair) {
+	if !r.Ran {
+		return
+	}
+	if r.Total() == 0 && r.LeftTotal() == 0 {
+		fmt.Fprintln(w, "orphaned rows: none found")
+		return
+	}
+	fmt.Fprintf(w, "orphaned rows repaired: %d (%s)\n", r.Total(), r.Summary())
+	if n := r.LeftTotal(); n > 0 {
+		fmt.Fprintf(w, "orphaned rows left in place: %d\n", n)
+	}
 }

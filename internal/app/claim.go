@@ -45,7 +45,8 @@ func (e noLock) Is(target error) bool { return target == ErrNoLock }
 // ErrConfig means the content of the configuration, or of the environment
 // Tessera was started in, is refused: a relative or unsafe TMPDIR, a
 // storage.dsn SQLite would read differently, an unsupported driver, a
-// malformed TESSERA_SECRET_KEY, or a config file that does not parse. No
+// malformed TESSERA_SECRET_KEY, a config file that does not parse, or a
+// database a migration cannot apply to (a SQL or schema error). No
 // retry can fix any of them, so it exits with ExitInUse too. A file that is
 // missing or unreadable is not ErrConfig: it may appear once a mount is
 // ready, so it exits 1 and the service manager retries.

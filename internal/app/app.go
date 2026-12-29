@@ -8,9 +8,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,6 +38,7 @@ import (
 	"github.com/breed007/Tessera/internal/health"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
+	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/secret"
 	"github.com/breed007/Tessera/internal/settings"
 	"github.com/breed007/Tessera/internal/store"
@@ -122,17 +125,25 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		return nil, err
 	}
 	// A staged restore (uploaded via the UI) is swapped in before the DB opens.
+	var restored *restorestatus.Status
 	if fileCfg.Storage.Driver == "sqlite" {
-		applyPendingRestore(fileCfg.Storage.DSN, log)
+		var err error
+		if restored, err = prepareDatabase(fileCfg.Storage.DSN, log); err != nil {
+			return nil, err
+		}
+		if r := applyPendingRestore(fileCfg.Storage.DSN, log); r != nil {
+			restored = r
+		}
 	}
 	st, err := openStore(fileCfg)
 	if err != nil {
-		return nil, err
+		return nil, storeFailed("open", fileCfg.Storage.DSN, err)
 	}
 	if err := st.Migrate(ctx); err != nil {
 		_ = st.Close()
-		return nil, fmt.Errorf("app: migrate: %w", err)
+		return nil, storeFailed("migrate", fileCfg.Storage.DSN, err)
 	}
+	logOrphanRepair(log, st.OrphanRepair())
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
 
 	// The data directory holds the secret key, the setup token, the
@@ -324,6 +335,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 			Version:         Version,
 			Build:           Build,
 			OnRestart:       a.requestRestart,
+			RestoreOutcome:  restored,
 			Log:             log,
 		})
 		if ln := held.takeListener(cfg.API.ListenAddr); ln != nil { // nil-safe
@@ -667,96 +679,265 @@ func buildEnricher(cfg config.Config) (fingerbank.Enricher, error) {
 // migrated Tessera database AND accept this build's migrations; anything else is
 // discarded, so a bad upload can never replace a working database. The replaced
 // DB is kept as <dsn>.prev for one generation, and is put back if the swap fails.
-func applyPendingRestore(dsn string, log *slog.Logger) {
+//
+// It returns the outcome of this attempt, or nil when nothing was staged.
+// The outcome is also saved beside the database for later starts; when that
+// fails (a full disk often means it does), Unsaved says so and the API shows
+// this copy until the next start.
+func applyPendingRestore(dsn string, log *slog.Logger) *restorestatus.Status {
 	// The swap works on files, so neither the query a DSN may carry nor
 	// the file: of a URI is part of any name here (the restore endpoint
 	// stages under the same path). An in-memory database has nothing staged.
 	path, ok := sqlite.DatabaseFile(dsn)
 	if !ok {
-		return
+		return nil
 	}
 	dsn = path
 	restore := dsn + ".restore"
-	if _, err := os.Stat(restore); err != nil {
-		return // nothing staged
+	fi, err := os.Stat(restore)
+	if err != nil {
+		return nil // nothing staged
 	}
-	sidecars := []string{"-wal", "-shm"}
+	need := restorestatus.NeedFor(fi.Size())
 	discard := func() {
 		_ = os.Remove(restore)
-		for _, sfx := range sidecars {
+		for _, sfx := range walSidecars {
 			_ = os.Remove(restore + sfx)
 		}
 	}
-	if err := validateRestore(restore); err != nil {
-		log.Error("restore rejected — the live database is untouched", "err", err)
-		discard()
-		return
+	attempts := 1
+	if prev, ok := restorestatus.Read(dsn); ok && prev.Outcome == restorestatus.WillRetry {
+		attempts = prev.Attempts + 1
 	}
-	// Validation opened the staged file in WAL mode and closed it cleanly, which
-	// checkpoints it; any leftover sidecars are empty.
-	for _, sfx := range sidecars {
-		_ = os.Remove(restore + sfx)
+	record := func(st restorestatus.Status) *restorestatus.Status {
+		if err := restorestatus.Write(dsn, st); err != nil {
+			st.Unsaved = true
+			log.Warn("restore: could not save the outcome; Settings shows it until the next start", "err", err)
+		}
+		return &st
+	}
+	// fail records why the restore was not applied. Whatever happens, the
+	// live database is left as it was and the start goes on with it: a
+	// restore never keeps Tessera down. A cause that can clear up keeps the
+	// staged file for the next start; one in the file itself deletes it.
+	fail := func(what string, err error) *restorestatus.Status {
+		c := restorestatus.ClassifyAt(err, filepath.Dir(dsn), need)
+		st := restorestatus.Status{
+			At: time.Now().UTC(), Reason: c.Reason, Message: c.Message, Next: c.Next,
+			Detail: err.Error(), Attempts: attempts,
+		}
+		if c.Permanent {
+			discard()
+			st.Outcome = restorestatus.Rejected
+			log.Error("restore rejected; the staged file was deleted and the live database is untouched",
+				"step", what, "reason", c.Reason, "err", err)
+		} else {
+			st.Outcome = restorestatus.WillRetry
+			log.Error("restore not applied; the staged file is kept and tried again at the next start, and the live database is untouched",
+				"step", what, "reason", c.Reason, "attempt", attempts, "err", err)
+		}
+		return record(st)
 	}
 
-	// Swap: set the live DB aside as .prev, then move the staged file into place.
+	repaired, err := checkStaged(restore, log)
+	if err != nil {
+		return fail("check", err)
+	}
+	// Validation opened the staged file in WAL mode and closed it cleanly,
+	// which checkpoints it; any leftover sidecars are empty. None may stay:
+	// the swap renames only the file.
+	if err := removeSidecars(restore); err != nil {
+		return fail("clear the staged file's sidecars", err)
+	}
+
+	// Swap: set the live DB aside as .prev, then move the staged file into
+	// place. SQLite finds a write-ahead log by name, so a -wal left at the
+	// live name would be replayed onto the restored file: the live file's
+	// sidecars go with it, and the staged file goes into place only once
+	// none is left. A journal written before each step lets the next start
+	// finish or undo a swap a crash interrupted (recoverSwap).
 	prev := dsn + ".prev"
-	for _, sfx := range append([]string{""}, sidecars...) {
-		_ = os.Remove(prev + sfx)
-	}
-	live := false
-	if _, err := os.Stat(dsn); err == nil {
-		if err := os.Rename(dsn, prev); err != nil {
-			log.Error("restore failed — could not set the live database aside", "err", err)
-			discard()
-			return
+	live := exists(dsn)
+	if live {
+		// The previous generation goes only now, with a live database here.
+		if err := removeFiles(prev); err != nil {
+			return fail("clear the previous copy", err)
 		}
-		live = true
-		for _, sfx := range sidecars {
-			_ = os.Rename(dsn+sfx, prev+sfx)
+	} else {
+		if exists(prev) {
+			// checkLiveDatabase refuses this before we get here.
+			return fail("set the live database aside", fmt.Errorf("%w (%s) but %s exists", errNoLiveDatabase, dsn, prev))
+		}
+		// Sidecars with no database file belong to nothing; keep them aside.
+		if err := moveStraySidecars(dsn, log); err != nil {
+			return fail("clear a stale write-ahead log", err)
 		}
 	}
-	if err := os.Rename(restore, dsn); err != nil {
-		log.Error("restore failed — could not swap database into place", "err", err)
+	j := swapJournal{Phase: phaseAside, At: time.Now().UTC(), Live: live, Attempts: attempts, Repaired: repaired}
+	if err := writeJournal(dsn, j); err != nil {
+		return fail("record the swap", err)
+	}
+	if crashAt("aside") {
+		return nil
+	}
+	// undo puts the live set back after a step failed (a crash is undone
+	// by recoverSwap at the next start instead).
+	undo := func(what string, err error) *restorestatus.Status {
 		if live {
-			for _, sfx := range append([]string{""}, sidecars...) {
-				_ = os.Rename(prev+sfx, dsn+sfx)
+			if rerr := rollBack(dsn, log); rerr != nil {
+				log.Error("restore: could not put the live database back; the next start tries again", "err", rerr)
+				return fail(what, err)
 			}
 		}
-		return
+		if cerr := clearJournal(dsn); cerr != nil {
+			log.Warn("restore: could not clear the swap journal", "err", cerr)
+		}
+		return fail(what, err)
+	}
+	if live {
+		if err := renameSynced(dsn, prev); err != nil {
+			return undo("set the live database aside", err)
+		}
+		if crashAt("live-moved") {
+			return nil
+		}
+		for _, sfx := range walSidecars {
+			if !exists(dsn + sfx) {
+				continue
+			}
+			if err := renameSynced(dsn+sfx, prev+sfx); err != nil {
+				return undo("set the live database's "+sfx+" aside", err)
+			}
+			if crashAt("moved" + sfx) {
+				return nil
+			}
+		}
+	}
+	j.Phase = phasePlace
+	if err := writeJournal(dsn, j); err != nil {
+		return undo("record the swap", err)
+	}
+	if crashAt("place") {
+		return nil
+	}
+	for _, sfx := range walSidecars {
+		if exists(dsn + sfx) {
+			return undo("swap the database into place", fmt.Errorf("%s is still there after the live database was set aside", dsn+sfx))
+		}
+	}
+	if err := renameSynced(restore, dsn); err != nil {
+		return undo("swap the database into place", err)
+	}
+	if crashAt("placed") {
+		return nil
+	}
+	j.Phase = phaseDone
+	if err := writeJournal(dsn, j); err != nil {
+		// The swap is complete; only the record of it is missing.
+		log.Warn("restore: could not record the completed swap", "err", err)
+	}
+	if crashAt("done") {
+		return nil
 	}
 	log.Warn("database restored from staged backup", "dsn", dsn, "previous", prev)
+	st, err := finishSwap(dsn, j, log)
+	if err != nil {
+		log.Warn("restore: could not clear the swap journal; the next start clears it", "err", err)
+	}
+	return st
+}
+
+// prepareDatabase runs before the database at dsn is opened: it finishes
+// or undoes a restore swap a crash interrupted, and refuses to go on when
+// opening would create an empty database in place of data kept in .prev.
+// It returns the outcome of a swap it completed, or nil.
+func prepareDatabase(dsn string, log *slog.Logger) (*restorestatus.Status, error) {
+	path, ok := sqlite.DatabaseFile(dsn)
+	if !ok {
+		return nil, nil
+	}
+	st, err := recoverSwap(path, log)
+	if err != nil {
+		// Not a refusal: a full or read-only disk can stop the rollback,
+		// and the next start tries again. Nothing is opened meanwhile.
+		return nil, fmt.Errorf("app: finish an interrupted restore: %w", err)
+	}
+	if err := checkLiveDatabase(path); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// walSidecars are the files SQLite keeps beside a database in WAL mode.
+var walSidecars = []string{"-wal", "-shm"}
+
+// removeSidecars deletes path's -wal and -shm. Only a file that is already
+// gone is not an error.
+func removeSidecars(path string) error {
+	for _, sfx := range walSidecars {
+		if err := os.Remove(path + sfx); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeFiles deletes path and its sidecars.
+func removeFiles(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return removeSidecars(path)
 }
 
 // validateRestore checks a staged file is a Tessera database this build can run:
 // it has a migration history, an observation log, and takes the current
 // migrations without error. Migrating the staged copy here is what startup would
 // do to it anyway — doing it before the swap means a failure costs nothing.
-func validateRestore(path string) error {
+// checkStaged is validateRestore; tests replace it to fail the way a full
+// disk does.
+var checkStaged = validateRestore
+
+func validateRestore(path string, log *slog.Logger) (repaired int, err error) {
 	ctx := context.Background()
 	if err := sqlite.CheckRestore(ctx, path); err != nil {
-		return fmt.Errorf("staged database cannot be restored: %w", err)
+		return 0, fmt.Errorf("checking the staged database: %w", err)
 	}
 	st, err := sqlite.Open(path)
 	if err != nil {
-		return fmt.Errorf("cannot open staged database: %w", err)
+		return 0, fmt.Errorf("opening the staged database: %w", err)
 	}
 	defer st.Close()
-	if n, err := st.AppliedMigrations(ctx); err != nil || n == 0 {
-		return errors.New("staged file is not a Tessera database (no migration history)")
+	n, err := st.AppliedMigrations(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("reading the staged database: %w", err)
+	}
+	if n == 0 {
+		return 0, fmt.Errorf("%w (no migration history)", sqlite.ErrNotTessera)
 	}
 	if _, err := st.CountObservations(ctx); err != nil {
-		return fmt.Errorf("staged database has no observation log: %w", err)
+		if sqlite.ResultCode(err) == 0 || sqlite.IsPermanent(err) {
+			return 0, fmt.Errorf("%w (no observation log: %v)", sqlite.ErrNotTessera, err)
+		}
+		return 0, fmt.Errorf("reading the staged database: %w", err)
 	}
 	if err := st.Migrate(ctx); err != nil {
-		return fmt.Errorf("staged database does not accept this version's schema: %w", err)
+		return 0, fmt.Errorf("migrating the staged database: %w", err)
+	}
+	logOrphanRepair(log, st.OrphanRepair())
+	repaired = st.OrphanRepair().Total()
+	// After the repair, so rows a 2.1.2 backup left orphaned are not held
+	// against it; only what the repair could not remove refuses it.
+	if err := st.CheckForeignKeys(ctx); err != nil {
+		return 0, fmt.Errorf("checking the staged database: %w", err)
 	}
 	// A restore never brings sign-ins with it: a backup made before 2.0 R2
 	// (or edited by hand) may still hold sessions. Everyone, including the
 	// admin who ran the restore, signs in again afterward.
 	if err := st.ClearSessions(ctx); err != nil {
-		return fmt.Errorf("cannot clear sessions from staged database: %w", err)
+		return 0, fmt.Errorf("clearing sessions from the staged database: %w", err)
 	}
-	return nil
+	return repaired, nil
 }
 
 // hostLabel is this server's short host name, which authenticator apps show
@@ -788,26 +969,107 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 // schema upgrade run by hand or from a package script is not a daemon start,
 // and announcing FIRST-RUN SETUP from it told the operator to browse to a UI
 // that was not running.
-func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+//
+// It returns what the 0034 migration repaired, for `tessera migrate` to
+// report.
+func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (sqlite.OrphanRepair, error) {
 	// Never migrate under a running daemon: it would go on with a schema it
 	// does not know.
 	lock, err := lockStore(cfg)
 	if err != nil {
-		return err
+		return sqlite.OrphanRepair{}, err
 	}
 	if lock != nil {
 		defer lock.Close()
 	}
+	if cfg.Storage.Driver == "sqlite" {
+		if _, err := prepareDatabase(cfg.Storage.DSN, log); err != nil {
+			return sqlite.OrphanRepair{}, err
+		}
+	}
 	st, err := openStore(cfg)
 	if err != nil {
-		return err
+		return sqlite.OrphanRepair{}, storeFailed("open", cfg.Storage.DSN, err)
 	}
 	defer st.Close()
 	if err := st.Migrate(ctx); err != nil {
-		return fmt.Errorf("app: migrate: %w", err)
+		return sqlite.OrphanRepair{}, storeFailed("migrate", cfg.Storage.DSN, err)
 	}
+	r := st.OrphanRepair()
+	logOrphanRepair(log, r)
 	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))
-	return nil
+	return r, nil
+}
+
+// migrateFailed is a failed migration as the start reports it. One SQLite
+// rejects as a bad statement, schema or file (a migration that cannot
+// apply to this database) is a config refusal, exit 78: retrying runs the
+// same statement on the same file. A full disk, a read-only or busy
+// database, or an I/O error stays a plain failure, exit 1, and is retried.
+func migrateFailed(err error) error {
+	return storeFailed("migrate", "", err)
+}
+
+// storeFailed is a failure to open or migrate the database at dsn. A
+// permanent SQLite cause is a refusal (exit 78), as for migrateFailed; a
+// damaged file or one that is not a database also says how to recover.
+func storeFailed(stage, dsn string, err error) error {
+	err = fmt.Errorf("app: %s: %w", stage, err)
+	if next := damagedNext(dsn, err); next != "" {
+		err = fmt.Errorf("%w. %s", err, next)
+	}
+	if sqlite.IsPermanent(err) {
+		return Refused(err)
+	}
+	return err
+}
+
+// damagedNext is the next step for a database SQLite reports damaged
+// (SQLITE_CORRUPT) or not a database at all (SQLITE_NOTADB), or "" for any
+// other error. Restarting cannot fix either; restoring a copy can.
+func damagedNext(dsn string, err error) string {
+	switch sqlite.ResultCode(err) {
+	case sqlite.CodeCorrupt, sqlite.CodeNotADB:
+	default:
+		return ""
+	}
+	return "Next step: " + RecoverySteps(dsn)
+}
+
+// RecoverySteps says how to put a damaged database back from a copy,
+// naming the copies Tessera itself keeps beside the database file when
+// they exist. The damaged file's -wal and -shm move with it: SQLite finds
+// a write-ahead log by name and would replay the damaged file's changes
+// onto the good copy.
+func RecoverySteps(dsn string) string {
+	const docs = "The README's \"Recovering a damaged database\" has the commands."
+	path, ok := sqlite.DatabaseFile(dsn)
+	if !ok || path == "" {
+		return "restore a backup. " + docs
+	}
+	where := "a backup downloaded from Settings → Backup and restore, or one taken with sqlite3 \".backup\""
+	if _, err := os.Stat(path + ".prev"); err == nil {
+		where = path + ".prev (the database the last restore replaced; move its -wal, if any, to " + path + "-wal with it), or " + where
+	}
+	return "as root, stop Tessera; move " + path + ", " + path + "-wal and " + path + "-shm aside together, keeping them until the copy works; " +
+		"put a good copy in place as " + path + " from " + where + ", with no other -wal or -shm beside it; then start Tessera. " + docs
+}
+
+// logOrphanRepair reports what the 0034 migration repaired: counts per
+// table and the total, never a row's contents. Nothing is logged when it
+// did not run or found nothing.
+func logOrphanRepair(log *slog.Logger, r sqlite.OrphanRepair) {
+	if !r.Ran || (r.Total() == 0 && r.LeftTotal() == 0) {
+		return
+	}
+	if r.Total() > 0 {
+		log.Info("database: repaired rows orphaned while foreign keys were off",
+			"rows", r.Total(), "tables", r.Summary())
+	}
+	if n := r.LeftTotal(); n > 0 {
+		log.Warn("database: orphaned rows left in place; their constraint has no ON DELETE action to apply",
+			"rows", n, "tables", r.Summary())
+	}
 }
 
 // Store exposes the underlying store (used by the demo/CLI subcommands).

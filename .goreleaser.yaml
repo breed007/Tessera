@@ -91,6 +91,12 @@ nfpms:
       postinstall: deploy/scripts/postinstall.sh
       preremove: deploy/scripts/preremove.sh
       postremove: deploy/scripts/postremove.sh
+    # apk runs post-upgrade, not post-install, on an upgrade, so without this
+    # an apk upgrade never restarted the service onto the new binary. The
+    # same script handles it (apk passes the new and the old version).
+    apk:
+      scripts:
+        postupgrade: deploy/scripts/postinstall.sh
 
 checksum:
   name_template: "checksums.txt"

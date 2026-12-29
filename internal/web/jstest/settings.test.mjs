@@ -180,6 +180,71 @@ test("restoring names what is replaced, that Tessera restarts, and how to undo i
   assert.match(text(S.backupHTML()), /secret\.key/);
 });
 
+// Synthetic restore outcomes, worded the way the server records them.
+const RESTORE_STATES = [
+  { status: { at: iso(1), outcome: "restored", attempts: 1, repaired: 3, previous: "/srv/t/t.db.prev" }, pending: false },
+  { status: { at: iso(1), outcome: "will_retry", reason: "disk_full", message: "There was not enough disk space to prepare the backup.", next: "Free space on the server's disk. Tessera tries again the next time it starts: use Restart Tessera in the Server settings, or cancel the restore here.", detail: "migrating the staged database: database or disk is full (13)", attempts: 2 }, pending: true },
+  { status: { at: iso(1), outcome: "rejected", reason: "newer", message: "The backup was made by a newer version of Tessera.", next: "Restore it with that version or a later one.", detail: "staged <db> is newer", attempts: 1 }, pending: false },
+  { status: { at: iso(1), outcome: "canceled" }, pending: false },
+  { status: { at: iso(1), outcome: "staged" }, pending: true },
+];
+
+test("the last restore's result is shown, success and failure alike, with what to do next", () => {
+  const [ok, retry, rejected, canceled, waiting] = RESTORE_STATES.map((v) => S.restoreStatusHTML(v, { when }));
+  assert.equal(S.restoreStatusHTML(null), "");
+  assert.equal(S.restoreStatusHTML({ status: null, pending: false }), "");
+  const goneStaged = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "staged" }, pending: false }, { when }));
+  assert.match(goneStaged, /^Last restore: not applied A backup was uploaded \[.+\]\. The uploaded backup is no longer on the server, so nothing is waiting/);
+
+  assert.match(text(ok), /^Last restore: done Restored \[.+\]\. The data in Tessera is now what the backup held\./);
+  assert.match(text(ok), /3 rows in the backup pointed at records that no longer existed and were cleaned up/);
+  assert.match(text(ok), /kept as \/srv\/t\/t\.db\.prev until the next restore/);
+  assert.doesNotMatch(ok, /rs-cancel/);
+  const sup = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "restored", superseded: true, repaired: 3 }, pending: false }, { when }));
+  assert.match(sup, /^Last restore: replaced since A backup was restored \[.+\]\. The copy of the data it replaced is no longer beside the database/);
+  assert.match(sup, /Tessera now runs on the data from before the restore\.$/);
+  assert.doesNotMatch(sup, /now what the backup held|cleaned up|kept as/);
+  assert.match(text(ok), /The data in Tessera is now what the backup held/, "a normal restored status keeps its wording");
+  const late = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "restored", unrecorded: true }, pending: false }, { when }));
+  assert.match(late, /^Last restore: done The backup was restored, and the data in Tessera is now what it held\. Tessera stopped before it recorded when, so the time shown, \[.+\], is when it noticed\./);
+
+  const r = text(retry);
+  assert.match(r, /^Last restore: not applied yet There was not enough disk space/);
+  assert.match(r, /The data in Tessera is unchanged, and the backup is kept to try again \(tried 2 times/);
+  assert.match(r, /Free space on the server's disk/);
+  assert.match(r, /Technical detail migrating the staged database: database or disk is full \(13\)/);
+  assert.match(retry, /<button type="button" class="button" id="rs-cancel">Cancel this restore<\/button>/);
+
+  // The staged file was removed by hand: no promise of a retry, no Cancel.
+  const stale = S.restoreStatusHTML({ ...RESTORE_STATES[1], pending: false }, { when });
+  assert.match(text(stale), /^Last restore: not applied There was not enough disk space/);
+  assert.match(text(stale), /nothing is waiting to be restored\. To try again, upload it again below\./);
+  assert.doesNotMatch(text(stale), /kept to try again|tries again/);
+  assert.doesNotMatch(stale, /rs-cancel/);
+
+  // A result the start could not save says so.
+  const unsaved = text(S.restoreStatusHTML({ status: { ...RESTORE_STATES[1].status, unsaved: true }, pending: true }, { when }));
+  assert.match(unsaved, /could not save this result to disk, so it is shown only until Tessera restarts/);
+  assert.doesNotMatch(r, /could not save/);
+
+  const x = text(rejected);
+  assert.match(x, /^Last restore: not applied The backup was made by a newer version of Tessera\./);
+  assert.match(x, /the uploaded file was deleted\. Restore it with that version or a later one\./);
+  assert.match(rejected, /staged &lt;db&gt; is newer/, "the detail is escaped");
+  assert.doesNotMatch(rejected, /rs-cancel/);
+
+  assert.match(text(canceled), /^Last restore: canceled The waiting restore was canceled/);
+  assert.match(text(waiting), /^A restore is waiting/);
+  assert.match(waiting, /rs-cancel/);
+
+  // One heading the section can be focused on after the reload, and it leads.
+  for (const h of [ok, retry, rejected, canceled, waiting]) {
+    assert.match(h, /^<section class="set-group restore-status [a-z]+" id="restore-status" aria-labelledby="rst-status-h" tabindex="-1"><h3 id="rst-status-h">/);
+  }
+  assert.ok(S.backupHTML(RESTORE_STATES[1], { when }).startsWith(retry), "the result comes before Back up and Restore");
+  assert.match(text(S.restoreConfirmHTML("b.db", 2048)), /the result is shown on this page when Tessera is back/);
+});
+
 test("the guided start scans nothing until a range is chosen", () => {
   assert.equal(S.welcomeSentence([], ""), "No networks chosen. Tessera will not scan.");
   assert.equal(S.welcomeSentence(["192.0.2.0/24"], ""), "Tessera will probe 254 addresses in 1 range every 15 minutes.");
@@ -243,7 +308,8 @@ test("every section reads as sentence case, with no arrows and no UK spellings",
   const all = [
     S.appearanceHTML({}), S.accountHTML("ada", "admin"), S.scanningHTML(e, {}), S.sourcesHTML(e, {}, true),
     S.notificationsHTML(e, {}, true), S.usersHTML([{ id: 1, username: "ada", role: "admin", created_at: iso(1) }], "ada", [], { when }),
-    S.tokensHTML([], { now: NOW }), S.backupHTML(), S.serverHTML(e), S.iconsHTML([]), S.aboutHTML({ version: "2.0.0" }, { data_dir: "/srv/t", database: "/srv/t/t.db" }, true),
+    S.tokensHTML([], { now: NOW }), S.backupHTML(), S.serverHTML(e),
+    ...RESTORE_STATES.map((v) => S.restoreStatusHTML(v, { when })), S.iconsHTML([]), S.aboutHTML({ version: "2.0.0" }, { data_dir: "/srv/t", database: "/srv/t/t.db" }, true),
     S.welcomeHTML([]), S.restartBannerHTML(true),
   ].map(text).join(" ");
   assert.doesNotMatch(all, /→/);

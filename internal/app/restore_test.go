@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/breed007/Tessera/internal/observation"
+	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
@@ -144,6 +145,9 @@ func TestRestoreRefusesNewerSchema(t *testing.T) {
 	}
 	if _, err := os.Stat(dsn + ".restore"); !os.IsNotExist(err) {
 		t.Error("refused file left staged; it would be retried on every start")
+	}
+	if st, _ := restorestatus.Read(dsn); st.Outcome != restorestatus.Rejected || st.Reason != "newer" {
+		t.Errorf("status %+v, want rejected as newer", st)
 	}
 }
 

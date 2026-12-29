@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/breed007/Tessera/internal/secret"
 )
@@ -46,12 +49,17 @@ const (
 //   - empty, only spaces or not a key, a directory, a FIFO, a socket or a
 //     device, or a symbolic link loop or one onto any of those: refused
 //     (exit 78), since no retry turns them into a key.
-func loadOrCreateMasterKey(dataDir string, lock *os.File) (string, error) {
+//
+// An empty or invalid file is read again after keySettle: one still being
+// written (a secrets mount coming up, provisioning writing it in place) is
+// not refused for good. If it changed, or was modified within keyRecent,
+// the start fails with exit 1 and is retried; only a stable bad file is
+// refused.
+func loadOrCreateMasterKey(ctx context.Context, dataDir string, lock *os.File) (string, error) {
 	if lock == nil {
 		return "", errors.New("app: internal error: secret.key is read without the data directory lock")
 	}
 	path := filepath.Join(dataDir, keyFileName)
-	const recover = "restore secret.key from a backup, or set TESSERA_SECRET_KEY to the key; do not delete the file unless no stored secret needs it"
 	removeKeyLeftovers(dataDir)
 
 	fi, err := os.Lstat(path)
@@ -68,27 +76,75 @@ func loadOrCreateMasterKey(dataDir string, lock *os.File) (string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 			return "", fmt.Errorf("app: the master key file %s is a symbolic link to %s, which does not exist; mount or restore it, or set TESSERA_SECRET_KEY (no new key is created through a link)", path, target)
 		case errors.Is(err, syscall.ELOOP):
-			return "", Refused(fmt.Errorf("app: the master key file %s is a symbolic link loop; %s", path, recover))
+			return "", Refused(fmt.Errorf("app: the master key file %s is a symbolic link loop; %s", path, keyRecover))
 		case err != nil:
 			return "", fmt.Errorf("app: cannot follow the master key file %s to %s: %w", path, target, err)
 		}
 		fi = tfi
 	}
 	if !fi.Mode().IsRegular() {
-		return "", Refused(fmt.Errorf("app: the master key file %s is not a regular file (%s); %s", path, fi.Mode().Type(), recover))
+		return "", Refused(fmt.Errorf("app: the master key file %s is not a regular file (%s); %s", path, fi.Mode().Type(), keyRecover))
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("app: cannot read the master key file %s: %w; make it readable by the user Tessera runs as (it is not replaced)", path, err)
 	}
+	k, bad := parseKeyFile(b)
+	if bad == "" {
+		return k, nil
+	}
+
+	// Not a key. Look again shortly before deciding it never will be.
+	if err := keySleep(ctx, keySettle); err != nil {
+		return "", err
+	}
+	fi2, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("app: the master key file %s changed while it was read (%v); it appears to be still being written", path, err)
+	}
+	b2, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("app: cannot read the master key file %s: %w; make it readable by the user Tessera runs as (it is not replaced)", path, err)
+	}
+	if fi2.Size() != fi.Size() || !fi2.ModTime().Equal(fi.ModTime()) || !bytes.Equal(b, b2) || keyNow().Sub(fi2.ModTime()) < keyRecent {
+		return "", fmt.Errorf("app: the master key file %s %s and appears to be still being written; Tessera will try again (it is not replaced)", path, bad)
+	}
+	return "", Refused(fmt.Errorf("app: master key file %s %s; %s", path, bad, keyRecover))
+}
+
+// keyRecover is how a refused secret.key is put right.
+const keyRecover = "restore secret.key from a backup, or set TESSERA_SECRET_KEY to the key; do not delete the file unless no stored secret needs it"
+
+// keySettle is how long a bad secret.key is given before it is read again,
+// and keyRecent how recently modified a file must be to count as possibly
+// still being written. keySleep and keyNow are replaced in tests.
+var (
+	keySettle = time.Second
+	keyRecent = 5 * time.Second
+	keyNow    = time.Now
+	keySleep  = func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	}
+)
+
+// parseKeyFile is the key a secret.key holds, or why it holds none ("" when
+// it does).
+func parseKeyFile(b []byte) (key, bad string) {
 	k := strings.TrimSpace(string(b))
 	if k == "" {
-		return "", Refused(fmt.Errorf("app: master key file %s is empty; %s", path, recover))
+		return "", "is empty"
 	}
 	if _, err := secret.New(k); err != nil {
-		return "", Refused(fmt.Errorf("app: master key file %s does not hold a valid key (%v); %s", path, err, recover))
+		return "", fmt.Sprintf("does not hold a valid key (%v)", err)
 	}
-	return k, nil
+	return k, ""
 }
 
 // createMasterKey writes a new key to path, which the caller has just found

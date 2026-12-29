@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,6 +27,17 @@ func lockFor(t *testing.T, dir string) *os.File {
 	return f
 }
 
+// settledKeyClock makes the second look at a bad secret.key instant, and
+// every file old enough to count as finished, so a stable bad file is
+// refused without the test waiting.
+func settledKeyClock(t *testing.T) {
+	t.Helper()
+	sleep, now := keySleep, keyNow
+	keySleep = func(context.Context, time.Duration) error { return nil }
+	keyNow = func() time.Time { return time.Now().Add(time.Hour) }
+	t.Cleanup(func() { keySleep, keyNow = sleep, now })
+}
+
 // others lists dir's entries other than the lock file.
 func others(dir string) []string {
 	var out []string
@@ -41,7 +53,7 @@ func others(dir string) []string {
 // The key is only touched with the data directory lock held.
 func TestMasterKeyNeedsTheLock(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := loadOrCreateMasterKey(dir, nil); err == nil {
+	if _, err := loadOrCreateMasterKey(context.Background(), dir, nil); err == nil {
 		t.Fatal("created a key without the lock")
 	}
 	if left := others(dir); len(left) > 0 {
@@ -52,6 +64,7 @@ func TestMasterKeyNeedsTheLock(t *testing.T) {
 // secret.key is never written over (2.1.3 QA: a key that could not be read
 // was replaced, and every stored secret was lost with it).
 func TestMasterKeyFileIsNeverReplaced(t *testing.T) {
+	settledKeyClock(t)
 	valid := secret.GenerateKey()
 	for name, tc := range map[string]struct {
 		body    string
@@ -75,7 +88,7 @@ func TestMasterKeyFileIsNeverReplaced(t *testing.T) {
 			if err := os.Chmod(path, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := loadOrCreateMasterKey(dir, lockFor(t, dir))
+			_, err := loadOrCreateMasterKey(context.Background(), dir, lockFor(t, dir))
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -104,6 +117,7 @@ func TestMasterKeyFileIsNeverReplaced(t *testing.T) {
 // up yet (exit 1, retried); a directory or a FIFO is permanent (exit 78).
 // Each ends at once: the dangling link used to loop forever.
 func TestMasterKeyNotARegularFile(t *testing.T) {
+	settledKeyClock(t)
 	for name, tc := range map[string]struct {
 		make    func(t *testing.T, dir, path string)
 		refused bool
@@ -143,7 +157,7 @@ func TestMasterKeyNotARegularFile(t *testing.T) {
 			tc.make(t, dir, path)
 			before, _ := os.Lstat(path)
 			start := time.Now()
-			_, err := loadOrCreateMasterKey(dir, lockFor(t, dir))
+			_, err := loadOrCreateMasterKey(context.Background(), dir, lockFor(t, dir))
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -181,7 +195,7 @@ func TestMasterKeySymlinkToValidKey(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	got, err := loadOrCreateMasterKey(dir, lockFor(t, dir))
+	got, err := loadOrCreateMasterKey(context.Background(), dir, lockFor(t, dir))
 	if err != nil || got != key {
 		t.Fatalf("load = %q, %v; want the linked key", got, err)
 	}
@@ -199,7 +213,7 @@ func TestMasterKeyCreatedOnceAndKept(t *testing.T) {
 	dir := t.TempDir()
 	lock := lockFor(t, dir)
 	path := filepath.Join(dir, "secret.key")
-	key, err := loadOrCreateMasterKey(dir, lock)
+	key, err := loadOrCreateMasterKey(context.Background(), dir, lock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +237,7 @@ func TestMasterKeyCreatedOnceAndKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(path)
-	again, err := loadOrCreateMasterKey(dir, lock)
+	again, err := loadOrCreateMasterKey(context.Background(), dir, lock)
 	if err != nil || again != key {
 		t.Fatalf("second load = %q, %v; want the same key", again, err)
 	}
@@ -256,7 +270,7 @@ func TestMasterKeyConcurrentCreate(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			defer lock.Close()
-			k, err := loadOrCreateMasterKey(dir, lock)
+			k, err := loadOrCreateMasterKey(context.Background(), dir, lock)
 			if err != nil {
 				t.Error(err)
 			}
@@ -297,7 +311,7 @@ func TestMasterKeyLeftoversRemoved(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, ".secret.key-42"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadOrCreateMasterKey(dir, lockFor(t, dir)); err != nil {
+	if _, err := loadOrCreateMasterKey(context.Background(), dir, lockFor(t, dir)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, ".secret.key-123456")); !os.IsNotExist(err) {
@@ -336,5 +350,94 @@ func TestPermanentTMPDIRProblemsAreRefused(t *testing.T) {
 		} else if !strings.Contains(err.Error(), filepath.Base(dir)) {
 			t.Errorf("%s: error does not name the path: %v", name, err)
 		}
+	}
+}
+
+// A bad secret.key that changes during the second look, or was modified
+// moments ago, may still be being written: exit 1 so the start is retried,
+// and the file is left alone. A shutdown during the wait ends it at once.
+func TestMasterKeyStillBeingWritten(t *testing.T) {
+	sleep, now := keySleep, keyNow
+	t.Cleanup(func() { keySleep, keyNow = sleep, now })
+	key := secret.GenerateKey()
+	for name, tc := range map[string]struct {
+		first  string
+		during func(path string) // runs in place of the wait
+		recent bool              // the file's mtime counts as recent
+	}{
+		"grows while read":    {key[:20], func(p string) { _ = os.WriteFile(p, []byte(key+"\n"), 0o600) }, false},
+		"empty, then written": {"", func(p string) { _ = os.WriteFile(p, []byte(key), 0o600) }, false},
+		"unchanged but fresh": {"not-a-key", func(string) {}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "secret.key")
+			if err := os.WriteFile(path, []byte(tc.first), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-time.Hour)
+			_ = os.Chtimes(path, old, old)
+			keySleep = func(context.Context, time.Duration) error { tc.during(path); return nil }
+			keyNow = func() time.Time {
+				if tc.recent {
+					return old.Add(time.Second)
+				}
+				return time.Now()
+			}
+			_, err := loadOrCreateMasterKey(context.Background(), dir, lockFor(t, dir))
+			if err == nil || errors.Is(err, ErrConfig) {
+				t.Fatalf("err = %v, want a retried failure", err)
+			}
+			if !strings.Contains(err.Error(), "still being written") || !strings.Contains(err.Error(), path) {
+				t.Errorf("message: %v", err)
+			}
+			for _, n := range others(dir) {
+				if strings.HasPrefix(n, keyTempPrefix) {
+					t.Errorf("temporary file %s left", n)
+				}
+			}
+		})
+	}
+
+	t.Run("shutdown during the wait", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "secret.key")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		keySleep, keyNow = sleep, now
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		start := time.Now()
+		_, err := loadOrCreateMasterKey(ctx, dir, lockFor(t, dir))
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+		if time.Since(start) > 500*time.Millisecond {
+			t.Errorf("waited %v after the shutdown", time.Since(start))
+		}
+	})
+}
+
+// A start with TESSERA_SECRET_KEY set clears a crashed start's temporary
+// key files too.
+func TestKeyLeftoversRemovedWithEnvKey(t *testing.T) {
+	dir := t.TempDir()
+	leftover := filepath.Join(dir, ".secret.key-4242")
+	if err := os.WriteFile(leftover, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := daemonConfig(dir, "127.0.0.1:0")
+	cfg.Secrets.SecretKey = secret.GenerateKey()
+	a, err := NewDaemon(context.Background(), cfg, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := os.Lstat(leftover); !os.IsNotExist(err) {
+		t.Error("leftover temporary key file survived a start with the env key")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "secret.key")); !os.IsNotExist(err) {
+		t.Error("a start with the env key wrote secret.key")
 	}
 }

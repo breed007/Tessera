@@ -165,10 +165,15 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	if masterKey == "" {
 		if !onDisk {
 			masterKey = secret.GenerateKey()
-		} else if masterKey, err = loadOrCreateMasterKey(dataDir, held.lockFile()); err != nil {
+		} else if masterKey, err = loadOrCreateMasterKey(ctx, dataDir, held.lockFile()); err != nil {
 			_ = st.Close()
 			return nil, err
 		}
+	} else if onDisk && held.lockFile() != nil {
+		// loadOrCreateMasterKey clears these on the other path. They are only
+		// ever a crashed start's temporary copies, never a key in use, so
+		// they go whichever key this start uses.
+		removeKeyLeftovers(dataDir)
 	}
 	cipher, err := secret.New(masterKey)
 	if err != nil {

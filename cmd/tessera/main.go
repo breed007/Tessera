@@ -216,7 +216,7 @@ func cmdRun(args []string) error {
 	app.Version, app.Build = version, buildNumber
 	a, err := app.NewDaemon(ctx, cfg, log)
 	if err != nil {
-		return err
+		return stoppedDuringStart(sigs.ctx, err, log)
 	}
 	defer a.Close()
 	a.SetRestart(func() { restart.Store(true); cancel() })
@@ -234,6 +234,18 @@ func cmdRun(args []string) error {
 	}
 	log.Info("tessera stopped cleanly")
 	return nil
+}
+
+// stoppedDuringStart is the result of a start that failed: nil, a clean
+// stop, when a shutdown signal canceled it (a migration or the key file's
+// second look cut short; each migration is a transaction, so the database
+// is left at the last one that finished), otherwise the failure.
+func stoppedDuringStart(sigCtx context.Context, err error, log *slog.Logger) error {
+	if sigCtx.Err() != nil && errors.Is(err, context.Canceled) {
+		log.Info("tessera stopped during startup", "reason", err)
+		return nil
+	}
+	return err
 }
 
 // shutdownSignals turns SIGINT and SIGTERM into a canceled context, and at a

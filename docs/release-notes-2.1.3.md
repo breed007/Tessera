@@ -123,19 +123,33 @@ configuration, and installs over 2.1.2 in place.
   symbolic link loop is refused with status 78 and a message naming the
   file. Either way the file is left alone. To recover, restore
   `secret.key` from a backup or set `TESSERA_SECRET_KEY` to the key.
+
+  An empty or invalid file may only be half written, for example by a
+  secrets mount that is still coming up or a script writing the key in
+  place. Tessera reads it again after a second. If it changed, or was
+  modified in the last few seconds, the start fails with status 1 and a
+  message saying the file appears to be still being written, and the
+  service tries again. Only a bad file that stays the same is refused.
 - **A new `secret.key` is written safely.** Tessera creates it only while
   it holds the data directory lock, so two starts cannot each write their
   own key. The key is written to a temporary file in the data directory
   (`.secret.key-` followed by digits, mode `0600`), synced to disk, and
   renamed to `secret.key`, and the directory is synced. A crash can no
   longer leave an empty or partial key. A temporary file left by a crash
-  is removed at the next start; only regular files with exactly that kind
-  of name are touched, and symbolic links are never followed. The data
+  is removed at the next start, whether that start uses `secret.key` or
+  `TESSERA_SECRET_KEY`; only regular files with exactly that kind of name
+  are touched, and symbolic links are never followed. The data
   directory needs a file system that supports locking (as before) and
   rename; hard links are not needed, so FAT32 and exFAT work.
 
 ### API
 
+- **A stop during startup is clean.** A shutdown signal that arrived
+  while Tessera was still starting, for example during database
+  migrations, ended it with status 1 and a "context canceled" error, so
+  systemd recorded a failure. It now stops with status 0. Each migration
+  is a transaction, so an interrupted run leaves the database at the last
+  migration that finished, and the next start applies the rest.
 - **The daemon stops when its API server fails.** If the API server
   stopped after startup, the daemon logged `api server stopped with error`
   and kept running with nothing to connect to until it got a signal, then

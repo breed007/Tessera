@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,5 +91,24 @@ func TestConfigDirectoryRefusedEverywhere(t *testing.T) {
 		if code, _ := exitFor(err); err == nil || code != 78 {
 			t.Errorf("%s: exit %d (%v), want 78", name, code, err)
 		}
+	}
+}
+
+// A shutdown signal that cancels the start (during migrations, say) is a
+// clean stop, exit 0; the same error without a signal is still a failure.
+func TestStoppedDuringStartIsClean(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	canceled := fmt.Errorf("app: migrate: store: apply migration 0007: %w", context.Canceled)
+	sig, stop := context.WithCancel(context.Background())
+	stop()
+	if err := stoppedDuringStart(sig, canceled, log); err != nil {
+		t.Errorf("signaled start = %v, want a clean stop", err)
+	}
+	if err := stoppedDuringStart(context.Background(), canceled, log); err == nil {
+		t.Error("a cancellation without a signal was treated as a clean stop")
+	}
+	other := errors.New("app: migrate: disk I/O error")
+	if err := stoppedDuringStart(sig, other, log); err == nil {
+		t.Error("a real failure during a signal was hidden")
 	}
 }

@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -387,3 +388,120 @@ func TestOrphanRepairFromOlderVersions(t *testing.T) {
 		})
 	}
 }
+
+// CheckForeignKeys names what the repair could not remove, by table, and
+// never as an integrity failure.
+func TestCheckForeignKeysAfterRepair(t *testing.T) {
+	path, legacy := legacyDB(t)
+	seed(t, legacy) // includes a NO ACTION orphan in t_keep
+	_ = legacy.Close()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	err = st.CheckForeignKeys(context.Background())
+	if !errors.Is(err, ErrBrokenReferences) || errors.Is(err, ErrDamaged) {
+		t.Fatalf("err = %v, want ErrBrokenReferences", err)
+	}
+	if !strings.Contains(err.Error(), "t_keep → t_a: 1") || strings.Contains(err.Error(), "integrity") {
+		t.Errorf("message: %v", err)
+	}
+	if _, err := st.db.Exec(`DELETE FROM t_keep WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CheckForeignKeys(context.Background()); err != nil {
+		t.Errorf("clean database: %v", err)
+	}
+}
+
+// Any error but a constraint aborts the repair and the migration, and
+// nothing it did is kept: not even an action SQLite had already rolled
+// back by itself (as on a full disk), after which a statement would commit
+// on its own.
+func TestOrphanRepairAbortsOnOtherErrors(t *testing.T) {
+	for name, mid := range map[string]func(ctx context.Context, tx *sql.Tx) error{
+		"error": func(context.Context, *sql.Tx) error { return codeErr(13) }, // SQLITE_FULL
+		"transaction rolled back": func(ctx context.Context, tx *sql.Tx) error {
+			_, _ = tx.ExecContext(ctx, "ROLLBACK")
+			return codeErr(13)
+		},
+		"constraint after rollback": func(ctx context.Context, tx *sql.Tx) error {
+			_, _ = tx.ExecContext(ctx, "ROLLBACK")
+			return codeErr(19) // looks like a constraint, but the transaction is gone
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, legacy := legacyDB(t)
+			seed(t, legacy)
+			before := dump(t, legacy)
+			_ = legacy.Close()
+
+			calls := 0
+			prev := repairExec
+			repairExec = func(ctx context.Context, tx *sql.Tx, stmt string, args ...any) (sql.Result, error) {
+				calls++
+				if calls == 4 { // a few actions in, as Wes saw at 1201 of 250k
+					return nil, mid(ctx, tx)
+				}
+				return tx.ExecContext(ctx, stmt, args...)
+			}
+			t.Cleanup(func() { repairExec = prev })
+
+			st, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if err := st.Migrate(context.Background()); err == nil {
+				t.Fatal("Migrate succeeded past the injected error")
+			}
+			if after := dump(t, st.db); !reflect.DeepEqual(after, before) {
+				t.Error("rows changed although the migration failed")
+			}
+			var n int
+			_ = st.db.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, orphanRepairVersion).Scan(&n)
+			if n != 0 {
+				t.Error("0034 recorded although it failed")
+			}
+		})
+	}
+}
+
+// A constraint that refuses an action leaves that row and the repair goes
+// on.
+func TestOrphanRepairConstraintLeavesRow(t *testing.T) {
+	path, legacy := legacyDB(t)
+	mustExec(t, legacy,
+		`CREATE TABLE t_p (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE t_nn (id INTEGER PRIMARY KEY, p_id INTEGER NOT NULL REFERENCES t_p (id) ON DELETE SET NULL)`,
+		`INSERT INTO t_p (id) VALUES (1)`,
+		`INSERT INTO t_nn (id, p_id) VALUES (1, 1)`,
+		`DELETE FROM t_p`,
+		`INSERT INTO users (id, username, password_hash, role, created_at, updated_at) VALUES (2, 'synthetic-gone', 'x', 'viewer', '`+ts+`', '`+ts+`')`,
+		`INSERT INTO recovery_codes (user_id, code_hash) VALUES (2, 'h')`,
+		`DELETE FROM users`,
+	)
+	_ = legacy.Close()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := st.OrphanRepair()
+	if r.Left["t_nn"] != 1 || r.Deleted["recovery_codes"] != 1 {
+		t.Errorf("repair = %+v, want t_nn left and recovery_codes deleted", r)
+	}
+}
+
+// codeErr is an error carrying a SQLite result code, as the driver's do.
+type codeErr int
+
+func (c codeErr) Error() string { return fmt.Sprintf("synthetic sqlite error %d", int(c)) }
+func (c codeErr) Code() int     { return int(c) }

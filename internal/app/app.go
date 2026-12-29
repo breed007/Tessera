@@ -131,7 +131,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	}
 	if err := st.Migrate(ctx); err != nil {
 		_ = st.Close()
-		return nil, fmt.Errorf("app: migrate: %w", err)
+		return nil, migrateFailed(err)
 	}
 	logOrphanRepair(log, st.OrphanRepair())
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
@@ -752,6 +752,11 @@ func validateRestore(path string, log *slog.Logger) error {
 		return fmt.Errorf("staged database does not accept this version's schema: %w", err)
 	}
 	logOrphanRepair(log, st.OrphanRepair())
+	// After the repair, so rows a 2.1.2 backup left orphaned are not held
+	// against it; only what the repair could not remove refuses it.
+	if err := st.CheckForeignKeys(ctx); err != nil {
+		return fmt.Errorf("staged database cannot be restored: %w", err)
+	}
 	// A restore never brings sign-ins with it: a backup made before 2.0 R2
 	// (or edited by hand) may still hold sessions. Everyone, including the
 	// admin who ran the restore, signs in again afterward.
@@ -809,12 +814,25 @@ func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (sqlite.O
 	}
 	defer st.Close()
 	if err := st.Migrate(ctx); err != nil {
-		return sqlite.OrphanRepair{}, fmt.Errorf("app: migrate: %w", err)
+		return sqlite.OrphanRepair{}, migrateFailed(err)
 	}
 	r := st.OrphanRepair()
 	logOrphanRepair(log, r)
 	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))
 	return r, nil
+}
+
+// migrateFailed is a failed migration as the start reports it. One SQLite
+// rejects as a bad statement, schema or file (a migration that cannot
+// apply to this database) is a config refusal, exit 78: retrying runs the
+// same statement on the same file. A full disk, a read-only or busy
+// database, or an I/O error stays a plain failure, exit 1, and is retried.
+func migrateFailed(err error) error {
+	err = fmt.Errorf("app: migrate: %w", err)
+	if sqlite.IsPermanent(err) {
+		return Refused(err)
+	}
+	return err
 }
 
 // logOrphanRepair reports what the 0034 migration repaired: counts per

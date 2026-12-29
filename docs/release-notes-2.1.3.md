@@ -80,9 +80,9 @@ foreign keys were off (see Database location).
   busy timeout (`?_pragma=busy_timeout(…)`) keeps it. Foreign keys and
   the synchronous setting are Tessera's, as they always were.
 - **Rows orphaned while foreign keys were off are cleaned up.** On a
-  connection without foreign keys, deleting a user or a device left the
-  rows that belonged to it, such as a deleted user's recovery codes or a
-  removed device's interfaces. Migration 0034 runs once, on the first
+  connection without foreign keys, deleting a user left the rows that
+  belonged to it: the user's recovery codes, display preferences and the
+  marker for which changes they had seen. Migration 0034 runs once, on the first
   start of 2.1.3 or on `tessera migrate`. It finds every row whose parent
   is gone, using SQLite's own foreign key check, and does what SQLite would
   have done had foreign keys been on: rows whose constraint says
@@ -93,6 +93,19 @@ foreign keys were off (see Database location).
   The start-up log (and the output of `tessera migrate`) gives the number
   of rows repaired per table, never their contents. User IDs are never
   reused, so an orphaned row was never attached to a newer account.
+
+  The repair is all or nothing: it runs in the migration's transaction,
+  and an error other than a constraint refusing one row (a full disk, a
+  read-only database) stops it, undoes all of it and leaves 0034
+  unapplied, to run again at the next start.
+- **A backup with orphaned rows restores.** Restoring a 2.1.2 backup that
+  held such rows was refused as "damaged (it fails SQLite's integrity
+  check)", although the integrity check passed: the foreign key check ran
+  on the upload, before migration 0034 could repair it. Now the upload is
+  checked for integrity, the staged copy is migrated and repaired at the
+  restart (the log says what was repaired), and only then are foreign
+  keys checked. A reference the repair cannot remove is reported as such,
+  naming the tables, never as an integrity failure.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
   in. Nothing is kept on disk, so they now take no lock. Backup and restore
@@ -199,7 +212,11 @@ foreign keys were off (see Database location).
     or is a symbolic link loop (the message names the file);
   - a config file that does not parse or validate, or a `-config` path
     that is a directory (for every command, `demo` and `fixture`
-    included).
+    included);
+  - a database migration that SQLite rejects as SQL or schema (for
+    example a column that already exists), which retrying would only
+    repeat. A full disk, a read-only or busy database or an I/O error
+    during a migration still exits with status 1 and is retried.
 
   `systemctl status tessera` and the journal give the reason. Fix it, then
   run `systemctl restart tessera`.
@@ -241,6 +258,13 @@ foreign keys were off (see Database location).
   and still sign in, and a new name that differs from one of them only in
   its flag still counts as the same name.
 
+### Packages
+
+- **An apk upgrade restarts the service.** The deb and rpm packages
+  restart Tessera after an upgrade so the new version runs. The apk
+  package had no upgrade script, so the old binary kept running until the
+  next restart. It now uses the same script as a new install.
+
 ## Upgrading
 
 Before installing, check `storage.dsn` in the config file if it is a
@@ -277,3 +301,13 @@ schema; nothing else needs to be done. An install upgrading from 1.1.x or
 2.0.x takes its schema migrations first, then 0034. To run it by hand
 with the service stopped, use `tessera migrate`, which prints what it
 repaired.
+
+## Downgrading
+
+- 2.1.2 runs a database that 2.1.3 has used. Migration 0034 changes no
+  schema, so 2.1.2 finds the tables it expects.
+- 2.0.0 and later refuse to restore a backup made by 2.1.3, as one made by
+  a newer version.
+- Going back to 2.0.1 turns two-step sign-in off: 2.0.1 does not
+  know it, so administrators who set up an authenticator app sign in with
+  their password alone.

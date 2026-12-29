@@ -103,10 +103,25 @@ func RunMigrationsWithSteps(ctx context.Context, db *sql.DB, migs fs.FS, steps m
 }
 
 // hasStatements reports whether a migration file holds anything besides
-// "--" comments and blank lines.
+// comments ("--" to the end of the line, or /* ... */) and white space.
 func hasStatements(body string) bool {
-	for _, line := range strings.Split(body, "\n") {
-		if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "--") {
+	for i := 0; i < len(body); {
+		switch {
+		case strings.HasPrefix(body[i:], "--"):
+			end := strings.IndexByte(body[i:], '\n')
+			if end < 0 {
+				return false
+			}
+			i += end + 1
+		case strings.HasPrefix(body[i:], "/*"):
+			end := strings.Index(body[i+2:], "*/")
+			if end < 0 {
+				return false // SQLite reads an unterminated comment to the end
+			}
+			i += 2 + end + 2
+		case body[i] == ' ' || body[i] == '\t' || body[i] == '\n' || body[i] == '\r' || body[i] == '\f' || body[i] == '\v':
+			i++
+		default:
 			return true
 		}
 	}

@@ -198,20 +198,17 @@ var ErrNewerSchema = errors.New("written by a newer version of Tessera")
 // with an older understanding of its tables, and migrating it cannot go
 // backward, so it is refused before anything is replaced.
 func CheckRestore(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", path)
+	// An uploaded file is hostile until proven otherwise: nothing in its
+	// schema may run unsafe functions, and checking it writes nothing. The
+	// pragmas go in the DSN, so the driver sets them on every connection
+	// before anything reads the file.
+	db, err := sql.Open("sqlite", fileURI(path, "_pragma=trusted_schema(0)&_pragma=query_only(1)"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	// An uploaded file is hostile until proven otherwise: nothing in its
-	// schema may run unsafe functions, and checking it writes nothing.
-	for _, p := range []string{"PRAGMA trusted_schema = OFF", "PRAGMA query_only = ON"} {
-		if _, err := db.ExecContext(ctx, p); err != nil {
-			return fmt.Errorf("sqlite: %s: %w", p, err)
-		}
-	}
 	st := &Store{db: db}
 	_, unknown, err := st.InspectSchema(ctx)
 	if err != nil {
@@ -235,8 +232,13 @@ func CheckRestore(ctx context.Context, path string) error {
 // sessions are cleared), so anything Tessera did not create is refused.
 var ErrForeignSchema = errors.New("its schema has objects or definitions Tessera did not create")
 
-// ErrDamaged means a file failed SQLite's integrity or foreign key check.
+// ErrDamaged means a file failed SQLite's integrity check.
 var ErrDamaged = errors.New("it is damaged")
+
+// ErrBrokenReferences means rows refer to rows that do not exist, and the
+// 0034 repair could not remove them: their constraint has no ON DELETE
+// action to apply (NO ACTION or RESTRICT), or the action was refused.
+var ErrBrokenReferences = errors.New("it has rows that refer to missing rows, which the repair cannot remove")
 
 // schemaObject is one row of sqlite_master, compared on everything but the
 // root page. sql is NULL for an index SQLite creates for a constraint.
@@ -525,8 +527,12 @@ func (s *Store) checkSchemaObjects(ctx context.Context) error {
 	return nil
 }
 
-// checkIntegrity runs SQLite's integrity and foreign key checks. Run only
-// after checkSchemaObjects: integrity_check evaluates CHECK constraints.
+// checkIntegrity runs SQLite's integrity check. Run only after
+// checkSchemaObjects: integrity_check evaluates CHECK constraints.
+//
+// Foreign keys are not checked here. A backup from 2.1.2 or earlier may
+// hold rows orphaned while foreign keys were off, which migration 0034
+// repairs; CheckForeignKeys runs on the migrated copy instead.
 func (s *Store) checkIntegrity(ctx context.Context) error {
 	var res string
 	if err := s.db.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&res); err != nil {
@@ -535,20 +541,40 @@ func (s *Store) checkIntegrity(ctx context.Context) error {
 	if res != "ok" {
 		return fmt.Errorf("%w (integrity check: %s)", ErrDamaged, res)
 	}
+	return nil
+}
+
+// CheckForeignKeys runs SQLite's foreign key check, for a restored copy
+// after Migrate has repaired what it can. A violation left is
+// ErrBrokenReferences, naming the tables (never row contents).
+func (s *Store) CheckForeignKeys(ctx context.Context) error {
 	rows, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
-		return fmt.Errorf("%w (%v)", ErrDamaged, err)
+		return err
 	}
 	defer rows.Close()
-	if rows.Next() {
-		var table string
+	tables := map[string]int{}
+	for rows.Next() {
+		var table, parent string
 		var rowid sql.NullInt64
-		var parent string
 		var fkid int
-		_ = rows.Scan(&table, &rowid, &parent, &fkid)
-		return fmt.Errorf("%w (a row in %s points at a missing %s row)", ErrDamaged, table, parent)
+		if err := rows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			return err
+		}
+		tables[table+" → "+parent]++
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(tables) == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(tables))
+	for k, n := range tables {
+		parts = append(parts, fmt.Sprintf("%s: %d", k, n))
+	}
+	sort.Strings(parts)
+	return fmt.Errorf("%w (%s)", ErrBrokenReferences, strings.Join(parts, ", "))
 }
 
 // InspectSchema reports how many migrations this database records and which of

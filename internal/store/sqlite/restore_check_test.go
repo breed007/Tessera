@@ -135,11 +135,13 @@ func TestCheckRestoreRefusesForeignSchema(t *testing.T) {
 
 func TestCheckRestoreRefusesDamage(t *testing.T) {
 	ctx := context.Background()
-	// A row pointing at a parent that is not there.
+	// A row pointing at a parent that is not there is not damage: a 2.1.2
+	// backup may hold such rows, and migration 0034 repairs them after the
+	// check (CheckForeignKeys then runs on the migrated copy).
 	p := migratedFile(t)
 	tamper(t, p, `PRAGMA foreign_keys = OFF`, `INSERT INTO user_preferences VALUES (999, 'system', 'default', 'comfortable', '2026-11-01T08:00:00.000Z')`)
-	if err := CheckRestore(ctx, p); !errors.Is(err, ErrDamaged) {
-		t.Errorf("foreign key violation → %v, want ErrDamaged", err)
+	if err := CheckRestore(ctx, p); err != nil {
+		t.Errorf("an orphaned row → %v, want it accepted for the repair", err)
 	}
 	// Overwritten pages.
 	p = migratedFile(t)

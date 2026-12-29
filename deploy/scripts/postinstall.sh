@@ -1,5 +1,6 @@
 #!/bin/sh
-# nfpm postinstall — runs after the package unpacks (.deb/.rpm/.apk).
+# nfpm postinstall — runs after the package unpacks (.deb/.rpm/.apk), and as
+# apk's post-upgrade script.
 # Portable across useradd (Debian/RHEL) and adduser (Alpine/BusyBox).
 set -e
 
@@ -32,9 +33,11 @@ if [ -d /etc/tessera ]; then
 fi
 
 # Fresh install vs upgrade: deb passes "configure <old-version>" ($2 empty on a
-# first install); rpm passes a count ($1 = 2 on upgrade).
+# first install); rpm passes a count ($1 = 2 on upgrade); apk passes
+# "<new-version>" to post-install and "<new-version> <old-version>" to
+# post-upgrade. A second argument therefore means an upgrade for deb and apk.
 fresh=1
-[ "${1:-}" = "configure" ] && [ -n "${2:-}" ] && fresh=0
+[ -n "${2:-}" ] && fresh=0
 [ "${1:-}" = "2" ] && fresh=0
 
 if command -v systemctl >/dev/null 2>&1; then

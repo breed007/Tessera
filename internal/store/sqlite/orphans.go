@@ -216,13 +216,40 @@ func applyAction(ctx context.Context, tx *sql.Tx, table string, rowid int64, fk 
 	default:
 		return false, nil
 	}
-	if _, err := tx.ExecContext(ctx, stmt, rowid); err != nil {
+	// Each action runs inside a savepoint. A constraint error undoes only
+	// that action and the row is left. Any other error (a full disk, a
+	// read-only file) aborts the repair, and with it the migration: SQLite
+	// may already have rolled the whole transaction back on its own, and
+	// carrying on would commit each later statement by itself. If the
+	// transaction is gone, ROLLBACK TO fails too ("no such savepoint"),
+	// which also aborts.
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT orphan_repair`); err != nil {
+		return false, err
+	}
+	if _, err := repairExec(ctx, tx, stmt, rowid); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		if !isConstraint(err) {
+			return false, fmt.Errorf("repair %s: %w", table, err)
+		}
+		if _, rerr := tx.ExecContext(ctx, `ROLLBACK TO orphan_repair`); rerr != nil {
+			return false, fmt.Errorf("repair %s: %v; then: %w", table, err, rerr)
+		}
+		if _, rerr := tx.ExecContext(ctx, `RELEASE orphan_repair`); rerr != nil {
+			return false, rerr
+		}
 		return false, nil // a constraint refused it: leave the row
 	}
+	if _, err := tx.ExecContext(ctx, `RELEASE orphan_repair`); err != nil {
+		return false, err
+	}
 	return true, nil
+}
+
+// repairExec runs one repair statement; tests replace it to inject errors.
+var repairExec = func(ctx context.Context, tx *sql.Tx, stmt string, args ...any) (sql.Result, error) {
+	return tx.ExecContext(ctx, stmt, args...)
 }
 
 type fkViolation struct {

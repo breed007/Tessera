@@ -452,6 +452,12 @@ Until the controller's honeypot list has been read after a start, the SNMP
 
 ### Downgrading
 
+From 2.1.3, 2.1.2 runs the same database. 2.0.0 and later refuse to restore a
+backup made by a newer version. Going back to 2.0.1 turns two-step
+sign-in off: administrators who set it up sign in with their password alone.
+The [2.1.3 release notes](docs/release-notes-2.1.3.md#downgrading) have the
+details.
+
 Version 1.1.2 knows only the *Ignored* flag. Going back to it
 keeps the devices that were ignored before the upgrade, but every exclusion
 made since is lost: `no-probe` and `hidden` devices are probed and listed again,

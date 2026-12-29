@@ -520,6 +520,12 @@ fresh copy, so the copy is always the database as it was just before the
 upgrade ran, and removes the earlier attempt's copy. Repeated retries
 never fill the folder or push out copies from other starting points.
 
+The copy is the database as it was when the start began. Another program
+that writes the database directly, such as a `sqlite3` session, can commit
+after the copy is taken and before the upgrade finishes; that change is in
+the upgraded database but not in the copy. Stop anything else that writes
+the database before you upgrade.
+
 To put a copy back, use the block in
 [Recovering a damaged database](#recovering-a-damaged-database) with
 `backup=` set to the copy, such as

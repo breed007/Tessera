@@ -394,7 +394,10 @@ changes a table 2.1.2 uses, so 2.1.2 still runs the database.
   never push out copies from other starting points. The folder must be a
   real directory: a symbolic link or a file in its place is refused
   (status 78), and a folder other users can write is made private. The
-  README's "Pre-upgrade backups" says how to put one back.
+  README's "Pre-upgrade backups" says how to put one back. The copy is
+  the database as it was when the start began, so stop anything else
+  that writes the database directly (a `sqlite3` session, say) before
+  upgrading.
 - **The package says when Tessera did not come back up.** After the
   deb, rpm or apk script restarts Tessera on a system running systemd,
   it waits a few seconds and checks that the service is running and not

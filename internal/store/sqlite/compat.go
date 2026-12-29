@@ -375,7 +375,7 @@ func (s *Store) readMarker(ctx context.Context) (string, bool, error) {
 	case len(types) == 0:
 		return "", false, nil
 	case len(types) > 1 || types[0] != "table":
-		return "", false, fmt.Errorf("%w: tessera_compat is a %s, not the table Tessera creates", ErrBadMarker, strings.Join(types, " and a "))
+		return "", false, fmt.Errorf("%w: tessera_compat is %s, not the table Tessera creates", ErrBadMarker, objectList(types))
 	}
 	var cols []string
 	crows, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_table_info('tessera_compat') ORDER BY cid`)
@@ -450,4 +450,18 @@ func (c Compat) CheckCompat(version string) error {
 		return &NeedsNewerError{Needs: c.MinVersion, Have: version}
 	}
 	return nil
+}
+
+// objectList names SQLite object types with the right article: "a view",
+// "an index", "a table and a trigger".
+func objectList(types []string) string {
+	parts := make([]string, len(types))
+	for i, t := range types {
+		if t != "" && strings.ContainsRune("aeiou", rune(t[0])) {
+			parts[i] = "an " + t
+		} else {
+			parts[i] = "a " + t
+		}
+	}
+	return strings.Join(parts, " and ")
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
+	"github.com/breed007/Tessera/internal/tmpfiles"
 )
 
 // A restore swaps files: the live database (with its -wal and -shm) moves
@@ -55,7 +56,7 @@ func writeJournal(db string, j swapJournal) error {
 		return err
 	}
 	dir := filepath.Dir(db)
-	tmp, err := os.CreateTemp(dir, ".restore-journal-*")
+	tmp, err := tmpfiles.Create(dir, tmpfiles.Journal)
 	if err != nil {
 		return err
 	}
@@ -197,20 +198,12 @@ func rollBack(db string, log *slog.Logger) error {
 // outcome it recorded when it completed a swap, or nil.
 func recoverSwap(db string, log *slog.Logger) (*restorestatus.Status, error) {
 	removeStaleTemps(filepath.Dir(db), log)
-	prev := db + ".prev"
 	j, ok, err := readJournal(db)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		// No journal: nothing was in progress, unless an older build
-		// crashed between its renames and left .prev with no live
-		// database. Put it back: it is the only copy of the live data.
-		if !exists(db) && exists(prev) {
-			log.Warn("restore: found the replaced database with no live database; putting it back", "file", prev)
-			return nil, rollBack(db, log)
-		}
-		return nil, nil
+		return recoverWithoutJournal(db, log)
 	}
 	switch j.Phase {
 	case phaseAside, phasePlace:
@@ -237,6 +230,46 @@ func recoverSwap(db string, log *slog.Logger) (*restorestatus.Status, error) {
 		journalPath(db), j.Phase, db, db, db))
 }
 
+// recoverWithoutJournal handles what a build without the journal (2.1.3
+// before it was added) could leave. Only evidence of an interrupted
+// restore, a staged file or a status that says one was staged, puts .prev
+// back: an operator who deleted tessera.db on purpose must not get the
+// replaced data back unasked (checkLiveDatabase then refuses and gives the
+// choice). A restore that was applied but never recorded is recorded.
+func recoverWithoutJournal(db string, log *slog.Logger) (*restorestatus.Status, error) {
+	prev := db + ".prev"
+	saved, haveStatus := restorestatus.Read(db)
+	staged := haveStatus && saved.Outcome == restorestatus.Staged
+	switch {
+	case !exists(db) && exists(prev) && (exists(db+".restore") || staged):
+		log.Warn("restore: an interrupted restore left the live database as .prev; putting it back", "file", prev)
+		return nil, rollBack(db, log)
+	case exists(db) && staged && !exists(db+".restore") && exists(prev) && modifiedAfter(prev, saved.At):
+		// The live database was set aside after the upload and the staged
+		// file is gone: the swap ran, and only the record of it is missing.
+		st := restorestatus.Status{At: time.Now().UTC(), Outcome: restorestatus.Restored, Previous: prev, Unrecorded: true}
+		if err := restorestatus.Write(db, st); err != nil {
+			st.Unsaved = true
+			log.Warn("restore: could not save the outcome; Settings shows it until the next start", "err", err)
+		}
+		log.Warn("restore: a restore was applied but its result was not recorded; recorded it now", "file", db)
+		return &st, nil
+	case !exists(db) && !exists(prev) && haveStatus && !exists(db+".restore"):
+		// A fresh database is about to be created: a status about the one
+		// that was here would describe data that is gone.
+		if err := os.Remove(restorestatus.Path(db)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// modifiedAfter reports whether path was last changed after t.
+func modifiedAfter(path string, t time.Time) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.ModTime().After(t)
+}
+
 // finishSwap records a swap that completed and clears its journal.
 func finishSwap(db string, j swapJournal, log *slog.Logger) (*restorestatus.Status, error) {
 	checkpointPrev(db, log)
@@ -252,17 +285,11 @@ func finishSwap(db string, j swapJournal, log *slog.Logger) (*restorestatus.Stat
 	return &st, clearJournal(db)
 }
 
-// removeStaleTemps deletes uploads and backups a crash left half written.
-// Nothing else writes them while the data-directory lock is held.
+// removeStaleTemps deletes Tessera's own temporary files a crash left
+// half written (tmpfiles.RemoveLeftovers): never a file of any other name,
+// such as a downloaded backup an operator copied into the directory.
 func removeStaleTemps(dir string, log *slog.Logger) {
-	for _, pat := range []string{"tessera-restore-*.upload", "tessera-backup-*.db"} {
-		m, _ := filepath.Glob(filepath.Join(dir, pat))
-		for _, f := range m {
-			if err := os.Remove(f); err == nil {
-				log.Info("removed a file an interrupted upload or backup left", "file", f)
-			}
-		}
-	}
+	tmpfiles.RemoveLeftovers(dir, log)
 }
 
 // errNoLiveDatabase stops a start that would otherwise create a new, empty
@@ -276,12 +303,15 @@ func checkLiveDatabase(db string) error {
 	if exists(db) {
 		return nil
 	}
-	for _, f := range []string{db + ".prev", journalPath(db)} {
-		if exists(f) {
-			return Refused(fmt.Errorf("%w (%s) but %s exists; Tessera will not create an empty database in its place. "+
-				"Move %s back to %s, with its -wal if it has one, or see \"Recovering a damaged database\" in the README",
-				errNoLiveDatabase, db, f, db+".prev", db))
-		}
+	if exists(journalPath(db)) {
+		return Refused(fmt.Errorf("%w (%s) but the restore journal %s is still there; "+
+			"see \"Recovering a damaged database\" in the README", errNoLiveDatabase, db, journalPath(db)))
+	}
+	if exists(db + ".prev") {
+		return Refused(fmt.Errorf("%w (%s) but %s, the database the last restore replaced, is there, and no restore was interrupted. "+
+			"Tessera will not choose for you: to go back to that data, move %s to %s (and %s-wal to %s-wal if it exists); "+
+			"to start with an empty database, move %s and its -wal and -shm out of %s. Then start Tessera",
+			errNoLiveDatabase, db, db+".prev", db+".prev", db, db+".prev", db, db+".prev", filepath.Dir(db)))
 	}
 	return nil
 }

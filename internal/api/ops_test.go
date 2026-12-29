@@ -181,6 +181,13 @@ func TestRestoreStatusFromMemory(t *testing.T) {
 	if v := get(); v.Status == nil || v.Status.Outcome != restorestatus.Canceled || v.Status.Unsaved {
 		t.Errorf("newer file: served %+v", v.Status)
 	}
+	// A .prev that is gone is not pointed at.
+	if err := restorestatus.Write(path, restorestatus.Status{At: now.Add(2 * time.Minute), Outcome: restorestatus.Restored, Previous: path + ".prev"}); err != nil {
+		t.Fatal(err)
+	}
+	if v := get(); v.Status == nil || v.Status.Previous != "" {
+		t.Errorf("missing .prev: served %+v", v.Status)
+	}
 }
 
 func TestUploadSpaceWords(t *testing.T) {
@@ -233,7 +240,7 @@ func TestRestoreUploadRefusedUpFront(t *testing.T) {
 	}
 	leftovers := func() {
 		t.Helper()
-		m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "tessera-restore-*.upload"))
+		m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".tessera-tmp-upload-*"))
 		if len(m) > 0 || exists(path+".restore") {
 			t.Errorf("left behind: %v, staged %v", m, exists(path+".restore"))
 		}

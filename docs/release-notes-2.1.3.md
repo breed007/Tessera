@@ -303,7 +303,10 @@ foreign keys were off (see Database location).
   and failing at the restart. A full disk during the upload is also 507,
   in place of "upload too large or unreadable". A partial upload is
   removed on any error, and at the next start if Tessera stopped during
-  one.
+  one. Tessera's own temporary files now have hidden names starting
+  `.tessera-tmp-`, and the start removes only those, and only ones older
+  than the process, so a downloaded backup copied into the data directory
+  (`tessera-backup-<date>.db`) is never touched.
 - **A crash during a restore no longer loses the live data.** A restore
   moves the live database to `tessera.db.prev` and the backup to
   `tessera.db`. A crash between those steps left no `tessera.db`, and the
@@ -313,8 +316,12 @@ foreign keys were off (see Database location).
   and every start, and `tessera migrate`, finishes or undoes an
   interrupted swap before it opens the database, so the status always
   matches what happened. Tessera never creates an empty database while
-  `tessera.db.prev` or a journal is there; it stops with exit status 78
-  and says what to do. A `-wal` or `-shm` that belongs to no database is
+  `tessera.db.prev` or a journal is there. When `tessera.db` is missing
+  and nothing shows a restore was interrupted (for example, it was
+  deleted to start fresh), Tessera does not bring `tessera.db.prev` back
+  on its own: it stops with exit status 78 and says how to do either. A
+  restore an interrupted start applied without recording it is reported
+  as done, with a note that the time is when Tessera noticed. A `-wal` or `-shm` that belongs to no database is
   moved aside as `tessera.db.orphan-<time>-wal`, never deleted.
 - **A restore never takes the old database's log with it.** SQLite finds
   a database's write-ahead log (`tessera.db-wal`) by name. Tessera now

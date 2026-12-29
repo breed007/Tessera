@@ -169,7 +169,7 @@ func TestNoEmptyDatabaseOverPrev(t *testing.T) {
 	dsn := filepath.Join(dir, "tessera.db")
 	tesseraDB(t, dsn+".prev", 3)
 	err := checkLiveDatabase(dsn)
-	if !errors.Is(err, ErrConfig) || !errors.Is(err, errNoLiveDatabase) || !strings.Contains(err.Error(), "Move "+dsn+".prev back") {
+	if !errors.Is(err, ErrConfig) || !errors.Is(err, errNoLiveDatabase) || !strings.Contains(err.Error(), "to go back to that data, move "+dsn+".prev to "+dsn) || !strings.Contains(err.Error(), "to start with an empty database") {
 		t.Errorf("checkLiveDatabase → %v", err)
 	}
 	if exists(dsn) {
@@ -185,19 +185,104 @@ func TestNoEmptyDatabaseOverPrev(t *testing.T) {
 	}
 }
 
-// Uploads and backups a crash left half written are removed at the start.
+// Uploads and backups a crash left half written are removed at the start,
+// and nothing an operator put in the directory is, whatever its name.
 func TestStartRemovesStaleTemps(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "tessera.db")
 	tesseraDB(t, dsn, 1)
-	stale := []string{filepath.Join(dir, "tessera-restore-123.upload"), filepath.Join(dir, "tessera-backup-456.db")}
-	for _, f := range stale {
-		if err := os.WriteFile(f, []byte("partial"), 0o600); err != nil {
+	old := time.Now().Add(-time.Hour)
+	put := func(name string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("synthetic"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := []string{put(".tessera-tmp-upload-123"), put(".tessera-tmp-backup-456"), put(".tessera-tmp-backup-456-journal")}
+	mine := []string{
+		put("tessera-backup-2026-12-29-0100.db"), // the name a download gets
+		put("tessera-backup-123.db"),
+		put("tessera-backup-pre-upgrade.db"),
+		put("tessera-restore-123.upload"),
+		put("tessera-restore-mine.upload"),
 	}
 	start(t, dsn)
 	for _, f := range stale {
 		noFile(t, f)
+	}
+	for _, f := range mine {
+		if !exists(f) {
+			t.Errorf("%s was deleted", filepath.Base(f))
+		}
+	}
+}
+
+// An operator who deletes tessera.db on purpose, with no restore
+// interrupted, does not get .prev back unasked: the start refuses with the
+// choice. Moving .prev aside then starts fresh, and the old status, which
+// described data that is gone, is cleared.
+func TestDeletedDatabaseIsNotSilentlyReplaced(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "tessera.db")
+	tesseraDB(t, dsn, 3)
+	tesseraDB(t, dsn+".restore", 5)
+	start(t, dsn) // a completed restore: live 5, .prev 3, status restored
+	if err := os.Remove(dsn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareDatabase(dsn, quiet); !errors.Is(err, ErrConfig) || !errors.Is(err, errNoLiveDatabase) {
+		t.Fatalf("start after a deliberate delete → %v, want a refusal", err)
+	}
+	if exists(dsn) || observationCount(t, dsn+".prev") != 3 {
+		t.Fatal(".prev was put back or changed")
+	}
+	if err := os.Rename(dsn+".prev", filepath.Join(dir, "kept.db")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareDatabase(dsn, quiet); err != nil {
+		t.Fatalf("fresh start → %v", err)
+	}
+	if _, ok := restorestatus.Read(dsn); ok {
+		t.Error("the status of the deleted database is still reported")
+	}
+}
+
+// A restore an older 2.1.3 build applied without recording it (status
+// still "staged", the staged file gone, .prev written after the upload) is
+// reported as applied, marked as noticed afterward.
+func TestAppliedButUnrecordedRestore(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "tessera.db")
+	tesseraDB(t, dsn, 5)
+	tesseraDB(t, dsn+".prev", 3)
+	uploaded := time.Now().Add(-time.Hour).UTC()
+	if err := restorestatus.Write(dsn, restorestatus.Status{At: uploaded, Outcome: restorestatus.Staged}); err != nil {
+		t.Fatal(err)
+	}
+	st := start(t, dsn)
+	if st == nil || st.Outcome != restorestatus.Restored || !st.Unrecorded || st.Previous != dsn+".prev" {
+		t.Fatalf("outcome %+v", st)
+	}
+	if saved, _ := restorestatus.Read(dsn); !saved.Unrecorded {
+		t.Errorf("saved %+v", saved)
+	}
+	// A .prev older than the upload is not evidence: nothing is claimed.
+	dir = t.TempDir()
+	dsn = filepath.Join(dir, "tessera.db")
+	tesseraDB(t, dsn, 5)
+	tesseraDB(t, dsn+".prev", 3)
+	ago := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(dsn+".prev", ago, ago); err != nil {
+		t.Fatal(err)
+	}
+	if err := restorestatus.Write(dsn, restorestatus.Status{At: uploaded, Outcome: restorestatus.Staged}); err != nil {
+		t.Fatal(err)
+	}
+	if st := start(t, dsn); st != nil {
+		t.Errorf("outcome %+v, want none", st)
 	}
 }

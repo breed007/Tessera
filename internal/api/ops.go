@@ -14,6 +14,7 @@ import (
 
 	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
+	"github.com/breed007/Tessera/internal/tmpfiles"
 )
 
 // sqliteMagic is the 16-byte header every SQLite database file starts with.
@@ -52,7 +53,7 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A unique temp path so concurrent backups don't clobber each other.
-	tf, err := os.CreateTemp(filepath.Dir(s.dsn), "tessera-backup-*.db")
+	tf, err := tmpfiles.Create(filepath.Dir(s.dsn), tmpfiles.Backup)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -105,7 +106,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	// Stream to disk beside the database: buffering a multi-gigabyte upload in
 	// memory would get the process killed on a small host.
-	tf, err := os.CreateTemp(dir, "tessera-restore-*.upload")
+	tf, err := tmpfiles.Create(dir, tmpfiles.Upload)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -236,6 +237,14 @@ func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err := os.Stat(s.dsn + ".restore")
 		v.Pending = err == nil
+		// Point at the replaced data only while it is still there.
+		if v.Status != nil && v.Status.Previous != "" {
+			if _, err := os.Lstat(v.Status.Previous); err != nil {
+				cp := *v.Status
+				cp.Previous = ""
+				v.Status = &cp
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, v)
 }

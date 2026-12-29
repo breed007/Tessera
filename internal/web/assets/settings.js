@@ -716,7 +716,9 @@
     switch (st.outcome) {
       case "restored":
         return box("ok", "Last restore: done",
-          `<p>Restored ${at}. The data in Tessera is now what the backup held.</p>` +
+          (st.unrecorded
+            ? `<p>The backup was restored, and the data in Tessera is now what it held. Tessera stopped before it recorded when, so the time shown, ${at}, is when it noticed.</p>`
+            : `<p>Restored ${at}. The data in Tessera is now what the backup held.</p>`) +
           (st.repaired > 0 ? `<p>${esc(plural(st.repaired, "row", "rows"))} in the backup pointed at records that no longer existed and ${st.repaired === 1 ? "was" : "were"} cleaned up as it was restored.</p>` : "") +
           (st.previous ? `<p>The data it replaced is kept as <code>${esc(st.previous)}</code> until the next restore.</p>` : "") + unsaved);
       case "will_retry":

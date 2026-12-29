@@ -200,6 +200,8 @@ test("the last restore's result is shown, success and failure alike, with what t
   assert.match(text(ok), /3 rows in the backup pointed at records that no longer existed and were cleaned up/);
   assert.match(text(ok), /kept as \/srv\/t\/t\.db\.prev until the next restore/);
   assert.doesNotMatch(ok, /rs-cancel/);
+  const late = text(S.restoreStatusHTML({ status: { at: iso(1), outcome: "restored", unrecorded: true }, pending: false }, { when }));
+  assert.match(late, /^Last restore: done The backup was restored, and the data in Tessera is now what it held\. Tessera stopped before it recorded when, so the time shown, \[.+\], is when it noticed\./);
 
   const r = text(retry);
   assert.match(r, /^Last restore: not applied yet There was not enough disk space/);

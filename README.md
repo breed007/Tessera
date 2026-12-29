@@ -533,11 +533,14 @@ echo "Put tessera.db.prev back; the replaced files are in $aside"
 END
 ```
 
-With Docker, stop the container and run the same steps as root against
-the volume, for example in `docker run --rm -it -v tessera-data:/var/lib/tessera
--v /root:/root alpine sh`, without the `systemctl` lines and with
-`chown 65532:65532` (the image's user) in place of `tessera:tessera`; then
-start the container. For a tarball install, use your data directory and the
+With Docker, stop the container and run the same steps against the
+volume in a helper container, for example
+`docker run --rm -it -v tessera-data:/var/lib/tessera -v /root:/root alpine sh`.
+That shell is already root, so start the block at `dir=` (drop the
+`sudo sh -eu <<'END'` and `END` lines and run `set -eu` first), leave out
+the two `systemctl` lines, and use `65532:65532` (the image's user) in
+place of `tessera:tessera`, in `install -o 65532 -g 65532` and `chown`.
+Then start the container. For a tarball install, use your data directory and the
 user Tessera runs as, and stop and start it the way you run it.
 
 Tessera brings an older copy up to date as it starts. Keep the set-aside

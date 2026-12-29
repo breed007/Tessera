@@ -5,6 +5,7 @@ package restorestatus
 
 import (
 	"encoding/json"
+	"github.com/breed007/Tessera/internal/tmpfiles"
 	"os"
 	"path/filepath"
 	"time"
@@ -23,16 +24,17 @@ const (
 // Next are written by Tessera, Detail is the error text, which names files
 // and SQLite's reason but no credentials.
 type Status struct {
-	At       time.Time `json:"at"`
-	Outcome  string    `json:"outcome"`
-	Reason   string    `json:"reason,omitempty"` // disk_full, read_only, busy, io, permissions, damaged, not_a_database, newer, foreign_schema, broken_references, not_tessera, migration, other
-	Message  string    `json:"message,omitempty"`
-	Next     string    `json:"next,omitempty"`
-	Detail   string    `json:"detail,omitempty"`
-	Attempts int       `json:"attempts,omitempty"` // starts that have tried this staged file
-	Repaired int       `json:"repaired,omitempty"` // rows migration 0034 repaired in the backup
-	Previous string    `json:"previous,omitempty"` // where the replaced database was kept
-	Unsaved  bool      `json:"unsaved,omitempty"`  // this start could not write the status file; the API serves it from memory
+	At         time.Time `json:"at"`
+	Outcome    string    `json:"outcome"`
+	Reason     string    `json:"reason,omitempty"` // disk_full, read_only, busy, io, permissions, damaged, not_a_database, newer, foreign_schema, broken_references, not_tessera, migration, other
+	Message    string    `json:"message,omitempty"`
+	Next       string    `json:"next,omitempty"`
+	Detail     string    `json:"detail,omitempty"`
+	Attempts   int       `json:"attempts,omitempty"`   // starts that have tried this staged file
+	Repaired   int       `json:"repaired,omitempty"`   // rows migration 0034 repaired in the backup
+	Previous   string    `json:"previous,omitempty"`   // where the replaced database was kept
+	Unsaved    bool      `json:"unsaved,omitempty"`    // this start could not write the status file; the API serves it from memory
+	Unrecorded bool      `json:"unrecorded,omitempty"` // applied by a start that stopped before recording it; At is when it was noticed
 }
 
 // Path is the status file for the database file db.
@@ -47,7 +49,7 @@ func Write(db string, s Status) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(db), ".restore-status-*")
+	tmp, err := tmpfiles.Create(filepath.Dir(db), tmpfiles.Status)
 	if err != nil {
 		return err
 	}

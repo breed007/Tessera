@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"github.com/breed007/Tessera/internal/release"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -35,10 +36,113 @@ func TestCompareVersions(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		want int
-	}{{"2.1.3", "2.1.3", 0}, {"2.0.0", "2.1.3", -1}, {"2.10.0", "2.9.9", 1}, {"3", "2.99", 1}, {"2.1", "2.1.0", 0}} {
-		if got := CompareVersions(c.a, c.b); got != c.want {
-			t.Errorf("CompareVersions(%s, %s) = %d, want %d", c.a, c.b, got, c.want)
+	}{
+		{"2.1.3", "2.1.3", 0}, {"2.0.0", "2.1.3", -1}, {"2.10.0", "2.9.9", 1}, {"3.0.0", "2.99.99", 1},
+		// A pre-release sorts before its release, after the one before.
+		{"2.1.4-rc1", "2.1.4", -1}, {"2.1.4-rc1", "2.1.3", 1}, {"2.2.0", "2.2.0-rc.2", 1},
+		{"2.2.0-alpha", "2.2.0-beta", -1}, {"2.2.0-rc.2", "2.2.0-rc.10", -1}, {"2.2.0-1", "2.2.0-rc", -1},
+		{"2.2.0-rc", "2.2.0-rc.1", -1},
+	} {
+		got, err := CompareVersions(c.a, c.b)
+		if err != nil || got != c.want {
+			t.Errorf("CompareVersions(%s, %s) = %d, %v; want %d", c.a, c.b, got, err, c.want)
 		}
+	}
+	// Nothing that is not MAJOR.MINOR.PATCH parses, so nothing reads as 0.
+	for _, bad := range []string{"", "docker", "abc", "v9.0.0", "2.1", "2.1.3.4", "2.01.3", "2.1.x", "2.1.3-", "2.1.3-rc..1", "2.1.3-01",
+		"2.1.3+build", "\x00", "c42ff7f", " 2.1.3", "-1.0.0"} {
+		if _, err := ParseVersion(bad); err == nil {
+			t.Errorf("ParseVersion(%q) accepted", bad)
+		}
+		if _, err := CompareVersions(bad, "2.1.3"); err == nil {
+			t.Errorf("CompareVersions(%q, 2.1.3) compared", bad)
+		}
+	}
+}
+
+// Every declared value parses, and this release meets all of them, or it
+// would refuse its own databases.
+func TestMinReaderValuesParse(t *testing.T) {
+	for m, v := range minReader {
+		if v == "" {
+			continue
+		}
+		if _, err := ParseVersion(v); err != nil {
+			t.Errorf("%s: %v", m, err)
+		}
+	}
+	if _, err := ParseVersion(floorVersion); err != nil {
+		t.Error(err)
+	}
+	if _, err := ParseVersion(release.Version); err != nil {
+		t.Fatalf("release.Version: %v", err)
+	}
+	for m, v := range minReader {
+		if v != "" && mustCompare(v, release.Version) > 0 {
+			t.Errorf("%s needs %s, above this release %s: it would refuse its own databases", m, v, release.Version)
+		}
+	}
+}
+
+// A marker that is present but not one strict version, or more than one
+// row, is refused; a missing table or row keeps the derived value.
+func TestBadMarker(t *testing.T) {
+	ctx := context.Background()
+	for name, stmts := range map[string][]string{
+		"word":       {`UPDATE tessera_compat SET min_version = 'abc'`},
+		"empty":      {`UPDATE tessera_compat SET min_version = ''`},
+		"v prefix":   {`UPDATE tessera_compat SET min_version = 'v9.0.0'`},
+		"nul":        {`UPDATE tessera_compat SET min_version = x'00'`},
+		"integer":    {`UPDATE tessera_compat SET min_version = 9`},
+		"two parts":  {`UPDATE tessera_compat SET min_version = '2.1'`},
+		"build meta": {`UPDATE tessera_compat SET min_version = '2.1.3+x'`},
+		"two rows": {
+			`CREATE TABLE t2 AS SELECT * FROM tessera_compat`, `DROP TABLE tessera_compat`,
+			`CREATE TABLE tessera_compat (id INTEGER, min_version TEXT NOT NULL)`,
+			`INSERT INTO tessera_compat VALUES (1, '2.0.0'), (2, '9.0.0')`, `DROP TABLE t2`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, st := migratedDB(t)
+			mustExec(t, st.db, stmts...)
+			st.Close()
+			if _, _, err := ReadCompat(ctx, path); !errors.Is(err, ErrBadMarker) {
+				t.Errorf("ReadCompat → %v, want ErrBadMarker", err)
+			}
+			if err := CheckRestoreFor(ctx, path, "2.1.3"); !errors.Is(err, ErrForeignSchema) {
+				t.Errorf("restore → %v, want refused", err)
+			}
+		})
+	}
+	for name, stmt := range map[string]string{"no row": `DELETE FROM tessera_compat`, "no table": `DROP TABLE tessera_compat`} {
+		t.Run(name, func(t *testing.T) {
+			path, st := migratedDB(t)
+			mustExec(t, st.db, stmt)
+			st.Close()
+			c, ok, err := ReadCompat(ctx, path)
+			if err != nil || !ok || c.Recorded || c.MinVersion != "2.0.0" {
+				t.Errorf("%+v %v %v, want the derived 2.0.0", c, ok, err)
+			}
+		})
+	}
+	// A pre-release marker compares by precedence: 2.1.4-rc1 is above 2.1.3.
+	path, st := migratedDB(t)
+	mustExec(t, st.db, `UPDATE tessera_compat SET min_version = '2.1.4-rc1'`)
+	st.Close()
+	c, _, err := ReadCompat(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var needs *NeedsNewerError
+	if err := c.CheckCompat("2.1.3"); !errors.As(err, &needs) || needs.Needs != "2.1.4-rc1" {
+		t.Errorf("2.1.4-rc1 against 2.1.3 → %v", err)
+	}
+	if err := c.CheckCompat("2.1.4"); err != nil {
+		t.Errorf("2.1.4-rc1 against 2.1.4 → %v", err)
+	}
+	// The version checked against must parse too.
+	if err := c.CheckCompat("docker"); err == nil {
+		t.Error("CheckCompat(docker) passed")
 	}
 }
 

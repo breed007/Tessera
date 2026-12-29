@@ -52,33 +52,143 @@ var minReader = map[string]string{
 // version that records migrations can run the database.
 const floorVersion = "1.0.0"
 
-// CompareVersions compares dotted numeric versions such as 2.1.3: -1, 0
-// or 1. A part that is not a number compares as 0.
-func CompareVersions(a, b string) int {
-	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
-	for i := 0; i < max(len(pa), len(pb)); i++ {
-		var x, y int
-		if i < len(pa) {
-			x, _ = strconv.Atoi(pa[i])
+// ParsedVersion is a version in the strict form MAJOR.MINOR.PATCH, with an
+// optional pre-release suffix after a hyphen (2.2.0-rc1), as Semantic
+// Versioning 2.0 defines it. Build metadata (+...) is not accepted.
+type ParsedVersion struct {
+	Major, Minor, Patch int
+	Pre                 []string // dot-separated pre-release identifiers, nil for a release
+}
+
+// ParseVersion parses s strictly: three decimal numbers without leading
+// zeros, then an optional pre-release suffix of [0-9A-Za-z-] identifiers.
+// Anything else ("docker", a git hash, "v2.1.3", "2.1", "") is an error, so
+// a version that does not parse can never pass a check by reading as 0.
+func ParseVersion(s string) (ParsedVersion, error) {
+	var v ParsedVersion
+	core, pre, hasPre := strings.Cut(s, "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return v, fmt.Errorf("version %q is not MAJOR.MINOR.PATCH", s)
+	}
+	nums := make([]int, 3)
+	for i, p := range parts {
+		n, ok := parseNumericID(p)
+		if !ok {
+			return v, fmt.Errorf("version %q is not MAJOR.MINOR.PATCH", s)
 		}
-		if i < len(pb) {
-			y, _ = strconv.Atoi(pb[i])
-		}
-		if x != y {
-			if x < y {
-				return -1
+		nums[i] = n
+	}
+	v.Major, v.Minor, v.Patch = nums[0], nums[1], nums[2]
+	if hasPre {
+		for _, id := range strings.Split(pre, ".") {
+			if id == "" || strings.Trim(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") != "" {
+				return ParsedVersion{}, fmt.Errorf("version %q has a malformed pre-release suffix", s)
 			}
-			return 1
+			if _, isNum := allDigits(id); isNum && len(id) > 1 && id[0] == '0' {
+				return ParsedVersion{}, fmt.Errorf("version %q has a malformed pre-release suffix", s)
+			}
+			v.Pre = append(v.Pre, id)
 		}
 	}
+	return v, nil
+}
+
+func allDigits(s string) (int, bool) {
+	if s == "" || strings.Trim(s, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil
+}
+
+// parseNumericID is a version number: digits, no leading zero but 0 itself.
+func parseNumericID(s string) (int, bool) {
+	n, ok := allDigits(s)
+	if !ok || (len(s) > 1 && s[0] == '0') {
+		return 0, false
+	}
+	return n, true
+}
+
+// Compare orders versions as Semantic Versioning 2.0 does: by MAJOR, MINOR
+// and PATCH, then a pre-release sorts before its release (2.2.0-rc1 <
+// 2.2.0), and pre-releases compare identifier by identifier (numbers
+// numerically and below words, words in ASCII order, a shorter list first
+// when the rest is equal). So a marker of 2.2.0-rc1 admits 2.2.0, and a
+// marker of 2.2.0 refuses 2.2.0-rc1.
+func (a ParsedVersion) Compare(b ParsedVersion) int {
+	for _, d := range [][2]int{{a.Major, b.Major}, {a.Minor, b.Minor}, {a.Patch, b.Patch}} {
+		if d[0] != d[1] {
+			return cmpInt(d[0], d[1])
+		}
+	}
+	switch {
+	case len(a.Pre) == 0 && len(b.Pre) == 0:
+		return 0
+	case len(a.Pre) == 0:
+		return 1
+	case len(b.Pre) == 0:
+		return -1
+	}
+	for i := 0; i < min(len(a.Pre), len(b.Pre)); i++ {
+		x, y := a.Pre[i], b.Pre[i]
+		nx, xNum := allDigits(x)
+		ny, yNum := allDigits(y)
+		switch {
+		case xNum && yNum:
+			if nx != ny {
+				return cmpInt(nx, ny)
+			}
+		case xNum:
+			return -1
+		case yNum:
+			return 1
+		case x != y:
+			return strings.Compare(x, y)
+		}
+	}
+	return cmpInt(len(a.Pre), len(b.Pre))
+}
+
+func cmpInt(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
 	return 0
+}
+
+// CompareVersions compares two versions that must both parse strictly.
+func CompareVersions(a, b string) (int, error) {
+	pa, err := ParseVersion(a)
+	if err != nil {
+		return 0, err
+	}
+	pb, err := ParseVersion(b)
+	if err != nil {
+		return 0, err
+	}
+	return pa.Compare(pb), nil
+}
+
+// mustCompare is CompareVersions for versions this source declares
+// (minReader, floorVersion), which TestMinReaderValuesParse checks.
+func mustCompare(a, b string) int {
+	c, err := CompareVersions(a, b)
+	if err != nil {
+		panic(err)
+	}
+	return c
 }
 
 // requiredReader is the highest minReader of the applied migrations.
 func requiredReader(applied []string) string {
 	v := floorVersion
 	for _, m := range applied {
-		if r := minReader[m]; r != "" && CompareVersions(r, v) > 0 {
+		if r := minReader[m]; r != "" && mustCompare(r, v) > 0 {
 			v = r
 		}
 	}
@@ -115,7 +225,11 @@ func raiseCompat(ctx context.Context, tx *sql.Tx, current string) error {
 	case err != nil:
 		return err
 	}
-	if CompareVersions(want, have) > 0 {
+	c, err := CompareVersions(want, have)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrBadMarker, err)
+	}
+	if c > 0 {
 		_, err := tx.ExecContext(ctx, `UPDATE tessera_compat SET min_version = ? WHERE id = 1`, want)
 		return err
 	}
@@ -218,16 +332,60 @@ func (s *Store) readCompat(ctx context.Context) (Compat, bool, error) {
 	sort.Strings(c.Unknown)
 	sort.Strings(c.Pending)
 	c.MinVersion = requiredReader(known)
-	err = s.db.QueryRowContext(ctx, `SELECT min_version FROM tessera_compat WHERE id = 1`).Scan(&c.MinVersion)
-	switch {
-	case err == nil:
-		c.Recorded = true
-	case errors.Is(err, sql.ErrNoRows) || isNoSuchTable(err):
-		c.MinVersion = requiredReader(known)
-	default:
+	marker, recorded, err := s.readMarker(ctx)
+	if err != nil {
 		return Compat{}, false, err
 	}
+	if recorded {
+		c.MinVersion, c.Recorded = marker, true
+	}
 	return c, true, nil
+}
+
+// ErrBadMarker means the tessera_compat table holds something other than
+// one row with a strict MAJOR.MINOR.PATCH version: it was edited by hand
+// or damaged, and no version can tell whether it may run the database.
+var ErrBadMarker = errors.New("the database's oldest-version record is not valid")
+
+// readMarker reads tessera_compat. A missing table or row is not an error
+// (recorded is false: the value is derived from the migrations); more than
+// one row, or a value that does not parse strictly, is ErrBadMarker.
+func (s *Store) readMarker(ctx context.Context) (string, bool, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tessera_compat'`).Scan(&n); err != nil {
+		return "", false, err
+	}
+	if n == 0 {
+		return "", false, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT CAST(min_version AS BLOB) FROM tessera_compat`)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	var vals []string
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return "", false, err
+		}
+		vals = append(vals, string(b))
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, err
+	}
+	switch len(vals) {
+	case 0:
+		return "", false, nil
+	case 1:
+	default:
+		return "", false, fmt.Errorf("%w: it has %d rows, and it must have one", ErrBadMarker, len(vals))
+	}
+	if _, err := ParseVersion(vals[0]); err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrBadMarker, err)
+	}
+	return vals[0], true, nil
 }
 
 func isNoSuchTable(err error) bool {
@@ -249,7 +407,11 @@ func (e *NeedsNewerError) Is(target error) bool {
 
 // CheckCompat refuses a database whose marker is newer than version.
 func (c Compat) CheckCompat(version string) error {
-	if CompareVersions(c.MinVersion, version) > 0 {
+	cmp, err := CompareVersions(c.MinVersion, version)
+	if err != nil {
+		return err
+	}
+	if cmp > 0 {
 		return &NeedsNewerError{Needs: c.MinVersion, Have: version}
 	}
 	return nil

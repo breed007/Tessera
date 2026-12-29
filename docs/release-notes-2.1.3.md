@@ -367,6 +367,18 @@ changes a table 2.1.2 uses, so 2.1.2 still runs the database.
   step. A database a newer version used without raising the record runs,
   with a note in the log. Restoring a backup whose record names a newer
   version is refused with the version it needs.
+- **What a version is, for this check.** Tessera compares the record with
+  the release compiled into it, never with the version a build flag sets
+  for display, so a Docker image built with no version or with a git hash
+  runs its databases like the release it is. Versions are strictly
+  `MAJOR.MINOR.PATCH`, with an optional pre-release suffix that sorts
+  before its release as in Semantic Versioning (2.2.0-rc1 is newer than
+  2.1.3 and older than 2.2.0). A record that holds anything else (empty,
+  a word, `v2.1.3`, a number, more than one row) means the database was
+  edited by hand or damaged. Tessera then refuses to start or migrate
+  (status 78) and changes nothing, and a restore of such a backup is
+  refused. A missing record (a database from before 2.1.3) is worked out
+  from the migrations, as before.
 - **A copy of the database before each upgrade.** Before applying
   migrations to an existing database, a start or `tessera migrate`
   copies it into `backups/` in the data directory (mode 0700, each copy
@@ -375,15 +387,21 @@ changes a table 2.1.2 uses, so 2.1.2 still runs the database.
   then renamed, so a crash never leaves a partial copy under a backup's
   name. If the copy cannot be made, nothing is migrated and Tessera
   exits with status 1, so systemd retries; a full disk says how much
-  space is needed and how much is free. The README's "Pre-upgrade
-  backups" says how to put one back.
+  space is needed and how much is free. When a migration fails and the
+  start is retried, the copy the first attempt took is reused as long as
+  the database has not changed since, and the log says so; retries never
+  push older copies out. Besides the newest three, Tessera always keeps
+  the newest copy from each earlier starting point. The folder must be a
+  real directory: a symbolic link or a file in its place is refused
+  (status 78), and a folder other users can write is made private. The
+  README's "Pre-upgrade backups" says how to put one back.
 - **The package says when Tessera did not come back up.** After the
   deb, rpm or apk script restarts Tessera on a system running systemd,
   it waits a few seconds and checks that the service is running and not
   restarting over and over. If it is not, it prints the `journalctl`
   command to read why and points to the backups folder. The install
-  itself never fails over it. On Alpine with OpenRC it reminds you to
-  restart Tessera and check it.
+  itself never fails over it. On Alpine with OpenRC it prints the
+  `rc-service tessera restart` and `rc-service tessera status` commands.
 
 ### Packages
 

@@ -461,6 +461,14 @@ meets it runs the database even if a newer version has used it, and notes
 that in its log. A backup carries the same record, so restoring one that
 needs a newer version is refused too.
 
+The check uses the release compiled into Tessera, not the version a build
+shows (a Docker image built with `--build-arg VERSION=<git hash>` still
+checks as its release). Versions are `MAJOR.MINOR.PATCH`, and a
+pre-release such as 2.2.0-rc1 sorts before 2.2.0 and after 2.1.x. A record
+that is not a version, or more than one, means the database was edited or
+damaged: Tessera refuses to start on it (exit status 78) and changes
+nothing.
+
 Today the record says 2.0.0: migration 0032 in 2.0.0 is the only change so
 far that older versions cannot run. Versions before 2.1.3 do not read the
 record, and they cannot be changed to:
@@ -494,15 +502,21 @@ with its size, and `tessera migrate` prints it. Like a backup from
 Settings, it leaves out sign-in sessions. The folder is open to the
 service user only, and each copy is too.
 
-Tessera keeps the newest three copies and removes older ones. It removes
-only files named exactly as it names them, and never touches anything
-else in the folder. Nothing is copied when there is nothing to migrate,
-or for a new install.
+Tessera keeps the newest three copies, and also the newest copy from each
+earlier starting point, and removes the rest. It removes only files named
+exactly as it names them, and never touches anything else in the folder.
+Nothing is copied when there is nothing to migrate, or for a new install.
+The folder must be a real directory: Tessera refuses to start (exit
+status 78) if `backups` is a symbolic link or a file, and makes it private
+(0700) if other users can write it.
 
 If the copy cannot be made, Tessera migrates nothing and stops with exit
 status 1, so systemd tries again. A disk too full for the copy (about the
 database's size plus a margin) gets a message saying how much space is
-needed and how much is free. Free space, and the next start goes on.
+needed and how much is free. Free space, and the next start goes on. If
+the copy was made but a migration then failed, the next attempt reuses
+that copy as long as the database has not changed since, and the log says
+so, so repeated retries do not fill the folder or push older copies out.
 
 To put a copy back, use the block in
 [Recovering a damaged database](#recovering-a-damaged-database) with

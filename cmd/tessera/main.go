@@ -21,25 +21,34 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 
 	"github.com/breed007/Tessera/internal/app"
 	"github.com/breed007/Tessera/internal/config"
+	"github.com/breed007/Tessera/internal/release"
 	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/store/sqlite"
 )
 
 // version (marketing) and buildNumber (YYYY.MM.DD.HH.mm build stamp) are set at
 // build time via -ldflags. version is PINNED (2.1.3) and bumped by hand at real
-// releases — NOT per commit; buildNumber increments every build.
+// releases — NOT per commit; buildNumber increments every build. Both are for
+// display: a Docker or test build may set version to anything. What gates
+// database compatibility is release.Version, compiled in.
 var (
-	version     = "2.1.3"
+	version     = release.Version
 	buildNumber = "dev"
 )
 
 func main() {
+	// A build flag that sets an empty version (a Docker build with no
+	// VERSION) shows the release instead of nothing.
+	if strings.TrimSpace(version) == "" {
+		version = release.Version
+	}
 	err := run(os.Args[1:])
 	if err == nil {
 		return

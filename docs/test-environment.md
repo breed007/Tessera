@@ -58,6 +58,8 @@ From the repository root:
 
 ```bash
 docker build --build-arg VERSION=$(git rev-parse --short HEAD) -t tessera:test .
+# VERSION only labels the build in the footer; the compiled release decides
+# which databases it runs.
 ```
 
 ```bash

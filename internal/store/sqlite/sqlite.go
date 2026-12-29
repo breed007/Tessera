@@ -244,11 +244,16 @@ func CheckRestoreFor(ctx context.Context, path, version string) error {
 	}
 	if version != "" {
 		c, ok, err := st.readCompat(ctx)
+		if errors.Is(err, ErrBadMarker) {
+			return fmt.Errorf("%w (%v)", ErrForeignSchema, err)
+		}
 		if err != nil {
 			return err
 		}
-		if ok && CompareVersions(c.MinVersion, version) > 0 {
-			return &NeedsNewerError{Needs: c.MinVersion, Have: version}
+		if ok {
+			if err := c.CheckCompat(version); err != nil {
+				return err
+			}
 		}
 	}
 	if len(unknown) > 0 {

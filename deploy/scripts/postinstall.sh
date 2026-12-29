@@ -90,9 +90,14 @@ if command -v systemctl >/dev/null 2>&1; then
 elif [ "$fresh" -eq 0 ]; then
 	# No systemd (Alpine with OpenRC): restart by hand, and check it.
 	echo ""
-	echo "  Tessera was upgraded. Restart it to run the new version, then check"
-	echo "  that it is running and read its log if it is not. Before upgrading"
-	echo "  a database, Tessera copies it to /var/lib/tessera/backups."
+	echo "  Tessera was upgraded. Restart it to run the new version. For an"
+	echo "  OpenRC service named tessera:"
+	echo ""
+	echo "    rc-service tessera restart"
+	echo "    rc-service tessera status"
+	echo ""
+	echo "  If it is not running, read its log. Before upgrading a database,"
+	echo "  Tessera copies it to /var/lib/tessera/backups."
 	echo ""
 fi
 

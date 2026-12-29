@@ -317,3 +317,173 @@ func TestNewerNonBreakingMigrationRuns(t *testing.T) {
 		t.Errorf("backed up with nothing to migrate: %d", n)
 	}
 }
+
+// Repeated attempts at an upgrade that fails (here another writer holds
+// the database) reuse the backup the first attempt took instead of taking
+// one each time and pushing older copies out.
+func TestFailedUpgradeReusesItsBackup(t *testing.T) {
+	dir, dsn := legacyInstall(t, 2)
+	b := filepath.Join(dir, "backups")
+	if err := os.Mkdir(b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier version's copy, and older copies of this upgrade.
+	for _, n := range []string{"tessera-pre-0020-20200101T000000Z.db", "tessera-pre-0033-20210101T000000Z.db",
+		"tessera-pre-0033-20220101T000000Z.db", "tessera-pre-0033-20230101T000000Z.db"} {
+		if err := os.WriteFile(filepath.Join(b, n), []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holder, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	holder.SetMaxOpenConns(1)
+	if _, err := holder.Exec(`BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := daemonConfig(dir, "127.0.0.1:0")
+	cfg.Storage.DSN = dsn + "?_pragma=busy_timeout(50)"
+	var logged bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logged, nil))
+	for i := 0; i < 4; i++ {
+		if _, err := Migrate(context.Background(), cfg, log); err == nil {
+			t.Fatal("migrated under another writer")
+		}
+	}
+	if n := strings.Count(logged.String(), "backed up before upgrading"); n != 1 {
+		t.Errorf("%d backups taken over 4 attempts, want 1", n)
+	}
+	if n := strings.Count(logged.String(), "reusing the backup"); n != 3 {
+		t.Errorf("%d reuses, want 3:\n%s", n, logged.String())
+	}
+	if !exists(filepath.Join(b, "tessera-pre-0020-20200101T000000Z.db")) {
+		t.Error("the only copy from an earlier version was removed")
+	}
+	if _, err := holder.Exec(`ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Migrate(context.Background(), cfg, log); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(logged.String(), "backed up before upgrading"); n != 1 {
+		t.Errorf("%d backups taken in all, want 1", n)
+	}
+	if exists(filepath.Join(b, retryFile)) {
+		t.Error("the retry record outlived the upgrade")
+	}
+	// Retention: the newest three, plus the newest of each earlier start.
+	if exists(filepath.Join(b, "tessera-pre-0033-20210101T000000Z.db")) {
+		t.Error("the oldest copy of this upgrade was kept")
+	}
+	for _, n := range []string{"tessera-pre-0020-20200101T000000Z.db", "tessera-pre-0033-20220101T000000Z.db", "tessera-pre-0033-20230101T000000Z.db"} {
+		if !exists(filepath.Join(b, n)) {
+			t.Errorf("%s removed", n)
+		}
+	}
+}
+
+// A database changed since the failed attempt gets a new backup.
+func TestChangedDatabaseGetsANewBackup(t *testing.T) {
+	dir, dsn := legacyInstall(t, 2)
+	cfg := daemonConfig(dir, "127.0.0.1:0")
+	plan := &upgradePlan{path: dsn, taken: "tessera-pre-0033-20250101T000000Z.db"}
+	c, _, _ := sqlite.ReadCompat(context.Background(), dsn)
+	plan.compat = c
+	if err := os.MkdirAll(filepath.Join(dir, "backups"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "backups", plan.taken), []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recordRetry(plan, quiet)
+	sqlExec(t, dsn, `INSERT INTO settings (key, value, updated_at) VALUES ('synthetic', 'changed', '2026-01-01T00:00:00Z')`)
+	res, err := Migrate(context.Background(), cfg, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasSuffix(res.Backup, plan.taken) {
+		t.Errorf("reused a backup of a database that changed since: %s", res.Backup)
+	}
+}
+
+// The backups folder must be a real, private directory.
+func TestBackupsDirChecks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("modes and links")
+	}
+	t.Run("shared is made private", func(t *testing.T) {
+		dir, _ := legacyInstall(t, 1)
+		b := filepath.Join(dir, "backups")
+		if err := os.Mkdir(b, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(b, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Migrate(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet); err != nil {
+			t.Fatal(err)
+		}
+		if fi, _ := os.Stat(b); fi.Mode().Perm() != 0o700 {
+			t.Errorf("mode %v", fi.Mode().Perm())
+		}
+	})
+	t.Run("a link is refused", func(t *testing.T) {
+		dir, _ := legacyInstall(t, 1)
+		if err := os.Symlink(t.TempDir(), filepath.Join(dir, "backups")); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Migrate(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet)
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "is a symbolic link") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a file is refused", func(t *testing.T) {
+		dir, _ := legacyInstall(t, 1)
+		if err := os.WriteFile(filepath.Join(dir, "backups"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Migrate(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet)
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "is a file, not a directory") {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
+// Display versions a build flag sets (Docker's, a git hash) never gate
+// anything: a start on a 2.1.2 database works, twice.
+func TestDisplayVersionDoesNotGate(t *testing.T) {
+	for _, v := range []string{"docker", "c42ff7f", ""} {
+		t.Run(v, func(t *testing.T) {
+			orig := Version
+			Version = v
+			t.Cleanup(func() { Version = orig })
+			dir, _ := legacyInstall(t, 1)
+			for i := 0; i < 2; i++ {
+				a, err := NewDaemon(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet)
+				if err != nil {
+					t.Fatalf("start %d: %v", i+1, err)
+				}
+				a.Close()
+			}
+		})
+	}
+}
+
+// A marker that does not parse refuses the start with 78 and changes
+// nothing.
+func TestBadMarkerRefuses(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "tessera.db")
+	tesseraDB(t, dsn, 1)
+	sqlExec(t, dsn, `UPDATE tessera_compat SET min_version = 'abc'`)
+	before := treeHash(t, dir)
+	_, err := NewDaemon(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet)
+	if !errors.Is(err, ErrConfig) || !errors.Is(err, sqlite.ErrBadMarker) || !strings.Contains(err.Error(), "changed nothing") {
+		t.Errorf("err = %v", err)
+	}
+	if treeHash(t, dir) != before {
+		t.Error("the data directory changed")
+	}
+}

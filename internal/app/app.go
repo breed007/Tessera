@@ -38,6 +38,7 @@ import (
 	"github.com/breed007/Tessera/internal/health"
 	"github.com/breed007/Tessera/internal/observation"
 	"github.com/breed007/Tessera/internal/reconcile"
+	"github.com/breed007/Tessera/internal/release"
 	"github.com/breed007/Tessera/internal/restorestatus"
 	"github.com/breed007/Tessera/internal/secret"
 	"github.com/breed007/Tessera/internal/settings"
@@ -46,9 +47,10 @@ import (
 )
 
 // Version (marketing) and Build (YYYY.MM.DD.HH.mm stamp) are set by main from its
-// ldflag-injected values, then surfaced to the UI footer via the API.
+// ldflag-injected values, then surfaced to the UI footer via the API. They
+// are for display only; release.Version gates database compatibility.
 var (
-	Version = "2.1.3"
+	Version = release.Version
 	Build   = "dev"
 )
 
@@ -154,8 +156,10 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	}
 	if err := st.Migrate(ctx); err != nil {
 		_ = st.Close()
+		recordRetry(plan, log)
 		return nil, storeFailed("migrate", fileCfg.Storage.DSN, err)
 	}
+	clearRetry(plan)
 	logOrphanRepair(log, st.OrphanRepair())
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
 
@@ -913,7 +917,7 @@ var checkStaged = validateRestore
 
 func validateRestore(path string, log *slog.Logger) (repaired int, err error) {
 	ctx := context.Background()
-	if err := sqlite.CheckRestoreFor(ctx, path, Version); err != nil {
+	if err := sqlite.CheckRestoreFor(ctx, path, release.Version); err != nil {
 		return 0, fmt.Errorf("checking the staged database: %w", err)
 	}
 	st, err := sqlite.Open(path)
@@ -1018,8 +1022,11 @@ func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (MigrateR
 		}
 	}
 	if err := st.Migrate(ctx); err != nil {
+		_ = st.Close()
+		recordRetry(plan, log)
 		return MigrateResult{}, storeFailed("migrate", cfg.Storage.DSN, err)
 	}
+	clearRetry(plan)
 	res.Repair = st.OrphanRepair()
 	logOrphanRepair(log, res.Repair)
 	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))

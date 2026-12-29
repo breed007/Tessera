@@ -1,7 +1,9 @@
 # Tessera 2.1.3
 
-A maintenance release for 2.1.2. It changes no database schema and no
-configuration, and installs over 2.1.2 in place.
+A maintenance release for 2.1.2. It installs over 2.1.2 in place and
+changes no configuration. It changes no database schema either, but it
+adds one data migration, 0034, which removes rows left orphaned while
+foreign keys were off (see Database location).
 
 ## Fixes
 
@@ -77,6 +79,20 @@ configuration, and installs over 2.1.2 in place.
   every connection, busy timeout first. A `storage.dsn` that sets its own
   busy timeout (`?_pragma=busy_timeout(…)`) keeps it. Foreign keys and
   the synchronous setting are Tessera's, as they always were.
+- **Rows orphaned while foreign keys were off are cleaned up.** On a
+  connection without foreign keys, deleting a user or a device left the
+  rows that belonged to it, such as a deleted user's recovery codes or a
+  removed device's interfaces. Migration 0034 runs once, on the first
+  start of 2.1.3 or on `tessera migrate`. It finds every row whose parent
+  is gone, using SQLite's own foreign key check, and does what SQLite would
+  have done had foreign keys been on: rows whose constraint says
+  `ON DELETE CASCADE` are deleted, together with anything that depends on
+  them, and references whose constraint says `ON DELETE SET NULL`, such
+  as an address's device or subnet, are cleared. Every other row is left
+  exactly as it was, and a database with nothing orphaned is not changed.
+  The start-up log (and the output of `tessera migrate`) gives the number
+  of rows repaired per table, never their contents. User IDs are never
+  reused, so an orphaned row was never attached to a newer account.
 - **An in-memory database takes no lock.** With `storage.dsn: ":memory:"`,
   the daemon and `tessera migrate` locked the directory they were started
   in. Nothing is kept on disk, so they now take no lock. Backup and restore
@@ -256,4 +272,8 @@ start, so first fix `api.tls_cert_file` and `api.tls_key_file`: when both
 are set, they must name readable files that make a matching pair.
 
 Otherwise, install 2.1.3 over 2.1.2 the same way you installed 2.1.2.
-Nothing needs to be migrated.
+The first start applies migration 0034, a data cleanup that changes no
+schema; nothing else needs to be done. An install upgrading from 1.1.x or
+2.0.x takes its schema migrations first, then 0034. To run it by hand
+with the service stopped, use `tessera migrate`, which prints what it
+repaired.

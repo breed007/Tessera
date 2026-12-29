@@ -133,6 +133,7 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 		_ = st.Close()
 		return nil, fmt.Errorf("app: migrate: %w", err)
 	}
+	logOrphanRepair(log, st.OrphanRepair())
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
 
 	// The data directory holds the secret key, the setup token, the
@@ -687,7 +688,7 @@ func applyPendingRestore(dsn string, log *slog.Logger) {
 			_ = os.Remove(restore + sfx)
 		}
 	}
-	if err := validateRestore(restore); err != nil {
+	if err := validateRestore(restore, log); err != nil {
 		log.Error("restore rejected — the live database is untouched", "err", err)
 		discard()
 		return
@@ -731,7 +732,7 @@ func applyPendingRestore(dsn string, log *slog.Logger) {
 // it has a migration history, an observation log, and takes the current
 // migrations without error. Migrating the staged copy here is what startup would
 // do to it anyway — doing it before the swap means a failure costs nothing.
-func validateRestore(path string) error {
+func validateRestore(path string, log *slog.Logger) error {
 	ctx := context.Background()
 	if err := sqlite.CheckRestore(ctx, path); err != nil {
 		return fmt.Errorf("staged database cannot be restored: %w", err)
@@ -750,6 +751,7 @@ func validateRestore(path string) error {
 	if err := st.Migrate(ctx); err != nil {
 		return fmt.Errorf("staged database does not accept this version's schema: %w", err)
 	}
+	logOrphanRepair(log, st.OrphanRepair())
 	// A restore never brings sign-ins with it: a backup made before 2.0 R2
 	// (or edited by hand) may still hold sessions. Everyone, including the
 	// admin who ran the restore, signs in again afterward.
@@ -788,26 +790,48 @@ func openStore(cfg config.Config) (*sqlite.Store, error) {
 // schema upgrade run by hand or from a package script is not a daemon start,
 // and announcing FIRST-RUN SETUP from it told the operator to browse to a UI
 // that was not running.
-func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+//
+// It returns what the 0034 migration repaired, for `tessera migrate` to
+// report.
+func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (sqlite.OrphanRepair, error) {
 	// Never migrate under a running daemon: it would go on with a schema it
 	// does not know.
 	lock, err := lockStore(cfg)
 	if err != nil {
-		return err
+		return sqlite.OrphanRepair{}, err
 	}
 	if lock != nil {
 		defer lock.Close()
 	}
 	st, err := openStore(cfg)
 	if err != nil {
-		return err
+		return sqlite.OrphanRepair{}, err
 	}
 	defer st.Close()
 	if err := st.Migrate(ctx); err != nil {
-		return fmt.Errorf("app: migrate: %w", err)
+		return sqlite.OrphanRepair{}, fmt.Errorf("app: migrate: %w", err)
 	}
+	r := st.OrphanRepair()
+	logOrphanRepair(log, r)
 	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))
-	return nil
+	return r, nil
+}
+
+// logOrphanRepair reports what the 0034 migration repaired: counts per
+// table and the total, never a row's contents. Nothing is logged when it
+// did not run or found nothing.
+func logOrphanRepair(log *slog.Logger, r sqlite.OrphanRepair) {
+	if !r.Ran || (r.Total() == 0 && r.LeftTotal() == 0) {
+		return
+	}
+	if r.Total() > 0 {
+		log.Info("database: repaired rows orphaned while foreign keys were off",
+			"rows", r.Total(), "tables", r.Summary())
+	}
+	if n := r.LeftTotal(); n > 0 {
+		log.Warn("database: orphaned rows left in place; their constraint has no ON DELETE action to apply",
+			"rows", n, "tables", r.Summary())
+	}
 }
 
 // Store exposes the underlying store (used by the demo/CLI subcommands).

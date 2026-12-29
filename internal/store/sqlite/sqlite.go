@@ -32,7 +32,8 @@ const rfc3339ms = "2006-01-02T15:04:05.000Z07:00"
 
 // Store is the SQLite-backed implementation of store.Store.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	repair OrphanRepair // what this Store's Migrate repaired (0034)
 }
 
 // Open opens (creating if needed) a SQLite database at dsn and configures the
@@ -150,13 +151,29 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: sub migrations fs: %w", err)
 	}
-	if err := store.RunMigrations(ctx, s.db, sub); err != nil {
+	s.repair = OrphanRepair{}
+	steps := map[string]store.Step{
+		orphanRepairVersion: func(ctx context.Context, tx *sql.Tx) error {
+			r, err := repairOrphans(ctx, tx)
+			if err != nil {
+				return err
+			}
+			s.repair = r
+			return nil
+		},
+	}
+	if err := store.RunMigrationsWithSteps(ctx, s.db, sub, steps); err != nil {
+		s.repair = OrphanRepair{}
 		return err
 	}
 	return s.scrubCollectorErrors(ctx)
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// OrphanRepair is what the last Migrate's 0034 migration repaired; Ran is
+// false when that Migrate did not apply 0034.
+func (s *Store) OrphanRepair() OrphanRepair { return s.repair }
 
 // AppliedMigrations counts the schema migrations recorded in this database. It
 // errors on a file that has never been migrated, which is how a restore tells a

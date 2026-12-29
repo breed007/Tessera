@@ -96,6 +96,12 @@ func TestBadMarker(t *testing.T) {
 		"integer":    {`UPDATE tessera_compat SET min_version = 9`},
 		"two parts":  {`UPDATE tessera_compat SET min_version = '2.1'`},
 		"build meta": {`UPDATE tessera_compat SET min_version = '2.1.3+x'`},
+		"view":       {`DROP TABLE tessera_compat`, `CREATE VIEW tessera_compat AS SELECT 1 AS id, '1.0.0' AS min_version`},
+		"index":      {`DROP TABLE tessera_compat`, `CREATE TABLE synthetic (x)`, `CREATE INDEX tessera_compat ON synthetic (x)`},
+		"other shape": {
+			`DROP TABLE tessera_compat`, `CREATE TABLE tessera_compat (id INTEGER, min_version TEXT, extra TEXT)`,
+			`INSERT INTO tessera_compat VALUES (1, '2.0.0', '')`,
+		},
 		"two rows": {
 			`CREATE TABLE t2 AS SELECT * FROM tessera_compat`, `DROP TABLE tessera_compat`,
 			`CREATE TABLE tessera_compat (id INTEGER, min_version TEXT NOT NULL)`,

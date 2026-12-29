@@ -502,8 +502,9 @@ with its size, and `tessera migrate` prints it. Like a backup from
 Settings, it leaves out sign-in sessions. The folder is open to the
 service user only, and each copy is too.
 
-Tessera keeps the newest three copies, and also the newest copy from each
-earlier starting point, and removes the rest. It removes only files named
+Tessera keeps one copy for each of the last three starting points (the
+migration a database had when it was upgraded), the newest, so the folder
+holds at most three copies, and removes the rest. It removes only files named
 exactly as it names them, and never touches anything else in the folder.
 Nothing is copied when there is nothing to migrate, or for a new install.
 The folder must be a real directory: Tessera refuses to start (exit
@@ -514,9 +515,10 @@ If the copy cannot be made, Tessera migrates nothing and stops with exit
 status 1, so systemd tries again. A disk too full for the copy (about the
 database's size plus a margin) gets a message saying how much space is
 needed and how much is free. Free space, and the next start goes on. If
-the copy was made but a migration then failed, the next attempt reuses
-that copy as long as the database has not changed since, and the log says
-so, so repeated retries do not fill the folder or push older copies out.
+the copy was made but a migration then failed, the next attempt takes a
+fresh copy, so the copy is always the database as it was just before the
+upgrade ran, and removes the earlier attempt's copy. Repeated retries
+never fill the folder or push out copies from other starting points.
 
 To put a copy back, use the block in
 [Recovering a damaged database](#recovering-a-damaged-database) with

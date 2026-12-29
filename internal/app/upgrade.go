@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,7 +26,8 @@ import (
 
 const (
 	backupsDirName = "backups"
-	// keepPreUpgrade is how many pre-upgrade backups are kept.
+	// keepPreUpgrade is how many starting points keep a pre-upgrade
+	// backup: one copy each, so at most this many files.
 	keepPreUpgrade = 3
 )
 
@@ -40,11 +40,6 @@ type upgradePlan struct {
 	path    string        // the database file
 	compat  sqlite.Compat // its marker and history
 	pending bool          // it exists and has migrations to apply
-	// reuse is a backup an earlier attempt at the same upgrade took, still
-	// the database as it is (the attempt failed, nothing changed since).
-	reuse string
-	// taken is the backup this run took or reused, for recordRetry.
-	taken string
 }
 
 // checkUpgrade reads the database at dsn without writing anything and
@@ -57,8 +52,6 @@ func checkUpgrade(ctx context.Context, dsn string, log *slog.Logger) (*upgradePl
 	if !ok {
 		return nil, nil
 	}
-	// Before anything opens the file, even read-only.
-	retry, retryOK := readRetry(path)
 	c, ok, err := sqlite.ReadCompat(ctx, path)
 	if errors.Is(err, sqlite.ErrBadMarker) {
 		return nil, Refused(fmt.Errorf("app: %s: %w. Tessera cannot tell which versions may run this database, so it changed nothing. "+
@@ -88,11 +81,6 @@ func checkUpgrade(ctx context.Context, dsn string, log *slog.Logger) (*upgradePl
 			"needs", c.MinVersion, "unknown_migrations", strings.Join(c.Unknown, ","))
 	}
 	plan := &upgradePlan{path: path, compat: c, pending: len(c.Pending) > 0}
-	if plan.pending && retryOK && retry.From == fromOf(c) && retry.State == fileState(path) {
-		if fi, err := os.Lstat(filepath.Join(filepath.Dir(path), backupsDirName, retry.Backup)); err == nil && fi.Mode().IsRegular() && preUpgradeName.MatchString(retry.Backup) {
-			plan.reuse = retry.Backup
-		}
-	}
 	return plan, nil
 }
 
@@ -100,78 +88,6 @@ func checkUpgrade(ctx context.Context, dsn string, log *slog.Logger) (*upgradePl
 // number of the last migration the database had.
 func fromOf(c sqlite.Compat) string { return strings.SplitN(c.LastApplied, "_", 2)[0] }
 
-// retryState is what a failed upgrade leaves in backups/ so the next
-// attempt can tell its backup still matches the database: written after
-// the store closed, with the file sizes and times as they were then.
-type retryState struct {
-	Backup string `json:"backup"` // file name in backups/
-	From   string `json:"from"`
-	State  string `json:"state"` // fileState of the database
-}
-
-const retryFile = ".tessera-pre-upgrade-retry.json"
-
-// fileState is the size and modification time of the database and its
-// -wal. Any write to the database since changes one of them.
-func fileState(path string) string {
-	var b strings.Builder
-	for _, sfx := range []string{"", "-wal"} {
-		if fi, err := os.Stat(path + sfx); err == nil {
-			fmt.Fprintf(&b, "%s:%d:%d;", sfx, fi.Size(), fi.ModTime().UnixNano())
-		} else {
-			fmt.Fprintf(&b, "%s:none;", sfx)
-		}
-	}
-	return b.String()
-}
-
-func readRetry(path string) (retryState, bool) {
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(path), backupsDirName, retryFile))
-	if err != nil {
-		return retryState{}, false
-	}
-	var r retryState
-	if json.Unmarshal(b, &r) != nil || r.Backup == "" {
-		return retryState{}, false
-	}
-	return r, true
-}
-
-// recordRetry is called after a migration failed and the store closed:
-// the backup this run took (or reused) is still the database as it is,
-// and the next attempt may reuse it instead of taking another.
-func recordRetry(plan *upgradePlan, log *slog.Logger) {
-	if plan == nil || plan.taken == "" {
-		return
-	}
-	dir := filepath.Join(filepath.Dir(plan.path), backupsDirName)
-	b, _ := json.Marshal(retryState{Backup: plan.taken, From: fromOf(plan.compat), State: fileState(plan.path)})
-	tf, err := tmpfiles.Create(dir, tmpfiles.Status)
-	if err != nil {
-		log.Warn("database: could not record the backup for the next attempt", "err", err)
-		return
-	}
-	_, werr := tf.Write(b)
-	if cerr := tf.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(tf.Name(), filepath.Join(dir, retryFile))
-	}
-	if werr != nil {
-		_ = os.Remove(tf.Name())
-		log.Warn("database: could not record the backup for the next attempt", "err", werr)
-	}
-}
-
-// clearRetry forgets a failed attempt once the migrations have applied.
-func clearRetry(plan *upgradePlan) {
-	if plan != nil {
-		_ = os.Remove(filepath.Join(filepath.Dir(plan.path), backupsDirName, retryFile))
-	}
-}
-
-// errNoBackupSpace is a pre-upgrade backup the disk has no room for.
 var errNoBackupSpace = errors.New("not enough disk space for the backup taken before upgrading")
 
 // freeFor is restorestatus.Free; tests replace it to fake a small disk.
@@ -181,9 +97,14 @@ var freeFor = restorestatus.Free
 // temporary copy is written and before it gets its name, as a crash would.
 var snapshotCrash func() bool
 
+// afterSnapshot, when set by a test, runs once a copy is complete, before
+// the migrations.
+var afterSnapshot func()
+
 // preUpgradeBackup copies the database into backups/ before migrations
-// are applied, and keeps the newest keepPreUpgrade of these copies. It
-// returns the copy's name relative to the data directory and its size.
+// are applied, every attempt afresh so the copy is the database as it is
+// now, and keeps the newest copy from each of the last keepPreUpgrade
+// starting points (prunePreUpgrade). It returns the copy's name relative to the data directory and its size.
 // Nothing is migrated when it fails: the error is the retryable kind
 // (exit 1), since freeing space or fixing the directory lets the next
 // start go on.
@@ -197,16 +118,6 @@ func preUpgradeBackup(ctx context.Context, st *sqlite.Store, plan *upgradePlan, 
 		return "", 0, err
 	}
 	tmpfiles.RemoveLeftovers(dir, log)
-	if plan.reuse != "" {
-		fi, err := os.Stat(filepath.Join(dir, plan.reuse))
-		if err == nil {
-			rel := filepath.Join(backupsDirName, plan.reuse)
-			plan.taken = plan.reuse
-			log.Info("database: reusing the backup an earlier attempt at this upgrade took; the database has not changed since",
-				"file", rel, "size", restorestatus.Size(fi.Size()))
-			return rel, fi.Size(), nil
-		}
-	}
 
 	// About the database's size, with its -wal, plus a margin for the
 	// copy's own overhead.
@@ -264,9 +175,11 @@ func preUpgradeBackup(ctx context.Context, st *sqlite.Store, plan *upgradePlan, 
 		return fail(err)
 	}
 	rel := filepath.Join(backupsDirName, name)
-	plan.taken = name
 	log.Info("database: backed up before upgrading", "file", rel, "size", restorestatus.Size(fi.Size()))
-	prunePreUpgrade(dir, log)
+	prunePreUpgrade(dir, name, log)
+	if afterSnapshot != nil {
+		afterSnapshot()
+	}
 	return rel, fi.Size(), nil
 }
 
@@ -314,13 +227,15 @@ func backupsDir(dir string, log *slog.Logger) error {
 	return nil
 }
 
-// prunePreUpgrade keeps the newest keepPreUpgrade pre-upgrade backups in
-// dir, and also the newest one from each starting migration, so repeated
-// attempts at one upgrade can never push out the only copy from an
-// earlier version. Only regular files named exactly as preUpgradeBackup
-// names them are considered; anything else in the folder is never
-// touched.
-func prunePreUpgrade(dir string, log *slog.Logger) {
+// prunePreUpgrade runs once the copy named taken is complete. It keeps
+// one copy per starting migration, the newest, so a retried upgrade
+// replaces its earlier copy instead of adding another (and every copy kept
+// is the database as it was when that attempt started). It keeps the
+// copies from the keepPreUpgrade most recent starting points, at most
+// keepPreUpgrade files. Only regular files named exactly as
+// preUpgradeBackup names them are considered; anything else in the folder
+// is never touched.
+func prunePreUpgrade(dir, taken string, log *slog.Logger) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -338,21 +253,25 @@ func prunePreUpgrade(dir string, log *slog.Logger) {
 		// tessera-pre-NNNN-<stamp>.db: order by the time, not the migration.
 		copies = append(copies, copyFile{e.Name(), e.Name()[len("tessera-pre-") : len("tessera-pre-")+4], e.Name()[len("tessera-pre-0000-"):]})
 	}
+	// Newest first; the copy just taken counts as the newest whatever the
+	// clock said for the others.
 	sort.Slice(copies, func(i, j int) bool {
+		if (copies[i].name == taken) != (copies[j].name == taken) {
+			return copies[i].name == taken
+		}
 		if copies[i].stamp != copies[j].stamp {
 			return copies[i].stamp > copies[j].stamp
 		}
 		return copies[i].name > copies[j].name
 	})
 	seen := map[string]bool{}
-	for i, c := range copies {
-		newestOfItsKind := !seen[c.from]
-		seen[c.from] = true
-		if i < keepPreUpgrade || newestOfItsKind {
+	for _, c := range copies {
+		if !seen[c.from] && len(seen) < keepPreUpgrade {
+			seen[c.from] = true
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, c.name)); err == nil {
-			log.Info("database: removed an old pre-upgrade backup", "file", filepath.Join(backupsDirName, c.name))
+			log.Info("database: removed an older pre-upgrade backup", "file", filepath.Join(backupsDirName, c.name))
 		}
 	}
 }

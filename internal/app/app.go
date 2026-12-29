@@ -156,10 +156,8 @@ func newApp(ctx context.Context, fileCfg config.Config, log *slog.Logger, held *
 	}
 	if err := st.Migrate(ctx); err != nil {
 		_ = st.Close()
-		recordRetry(plan, log)
 		return nil, storeFailed("migrate", fileCfg.Storage.DSN, err)
 	}
-	clearRetry(plan)
 	logOrphanRepair(log, st.OrphanRepair())
 	log.Info("storage ready", "driver", fileCfg.Storage.Driver, "database", logDatabase(fileCfg.Storage.DSN))
 
@@ -1022,11 +1020,8 @@ func Migrate(ctx context.Context, cfg config.Config, log *slog.Logger) (MigrateR
 		}
 	}
 	if err := st.Migrate(ctx); err != nil {
-		_ = st.Close()
-		recordRetry(plan, log)
 		return MigrateResult{}, storeFailed("migrate", cfg.Storage.DSN, err)
 	}
-	clearRetry(plan)
 	res.Repair = st.OrphanRepair()
 	logOrphanRepair(log, res.Repair)
 	log.Info("migrations applied", "driver", cfg.Storage.Driver, "database", logDatabase(cfg.Storage.DSN))

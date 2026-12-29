@@ -351,13 +351,48 @@ var ErrBadMarker = errors.New("the database's oldest-version record is not valid
 // (recorded is false: the value is derived from the migrations); more than
 // one row, or a value that does not parse strictly, is ErrBadMarker.
 func (s *Store) readMarker(ctx context.Context) (string, bool, error) {
-	var n int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tessera_compat'`).Scan(&n); err != nil {
+	// Whatever object holds the name: only the table migration 0035
+	// creates is the marker. A view, trigger or index of that name, or a
+	// table of another shape, would hide or fake it.
+	var types []string
+	trows, err := s.db.QueryContext(ctx, `SELECT type FROM sqlite_master WHERE name = 'tessera_compat' COLLATE NOCASE`)
+	if err != nil {
 		return "", false, err
 	}
-	if n == 0 {
+	for trows.Next() {
+		var t string
+		if err := trows.Scan(&t); err != nil {
+			trows.Close()
+			return "", false, err
+		}
+		types = append(types, t)
+	}
+	trows.Close()
+	if err := trows.Err(); err != nil {
+		return "", false, err
+	}
+	switch {
+	case len(types) == 0:
 		return "", false, nil
+	case len(types) > 1 || types[0] != "table":
+		return "", false, fmt.Errorf("%w: tessera_compat is a %s, not the table Tessera creates", ErrBadMarker, strings.Join(types, " and a "))
+	}
+	var cols []string
+	crows, err := s.db.QueryContext(ctx, `SELECT name FROM pragma_table_info('tessera_compat') ORDER BY cid`)
+	if err != nil {
+		return "", false, err
+	}
+	for crows.Next() {
+		var c string
+		if err := crows.Scan(&c); err != nil {
+			crows.Close()
+			return "", false, err
+		}
+		cols = append(cols, c)
+	}
+	crows.Close()
+	if strings.Join(cols, ",") != "id,min_version" {
+		return "", false, fmt.Errorf("%w: tessera_compat has the columns (%s), not (id, min_version)", ErrBadMarker, strings.Join(cols, ", "))
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT CAST(min_version AS BLOB) FROM tessera_compat`)
 	if err != nil {

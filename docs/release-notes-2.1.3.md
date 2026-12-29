@@ -382,16 +382,16 @@ changes a table 2.1.2 uses, so 2.1.2 still runs the database.
 - **A copy of the database before each upgrade.** Before applying
   migrations to an existing database, a start or `tessera migrate`
   copies it into `backups/` in the data directory (mode 0700, each copy
-  0600) as `tessera-pre-<last migration>-<UTC time>.db`, and keeps the
-  newest three. The copy is written under a temporary name, synced, and
+  0600) as `tessera-pre-<last migration>-<UTC time>.db`. It keeps the
+  newest copy for each of the last three starting points, so at most
+  three copies. The copy is written under a temporary name, synced, and
   then renamed, so a crash never leaves a partial copy under a backup's
   name. If the copy cannot be made, nothing is migrated and Tessera
   exits with status 1, so systemd retries; a full disk says how much
   space is needed and how much is free. When a migration fails and the
-  start is retried, the copy the first attempt took is reused as long as
-  the database has not changed since, and the log says so; retries never
-  push older copies out. Besides the newest three, Tessera always keeps
-  the newest copy from each earlier starting point. The folder must be a
+  start is retried, each attempt takes a fresh copy and removes the one
+  the earlier attempt took, so the copy is always current and retries
+  never push out copies from other starting points. The folder must be a
   real directory: a symbolic link or a file in its place is refused
   (status 78), and a folder other users can write is made private. The
   README's "Pre-upgrade backups" says how to put one back.

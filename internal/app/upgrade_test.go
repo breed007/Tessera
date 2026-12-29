@@ -164,10 +164,14 @@ func TestPreUpgradeRetention(t *testing.T) {
 		}
 		return p
 	}
-	old := []string{
-		put("tessera-pre-0033-20250101T000000Z.db"),
-		put("tessera-pre-0020-20250201T000000Z.db"), // an older migration, a later time
+	gone := []string{
+		put("tessera-pre-0033-20250101T000000Z.db"), // this upgrade's earlier attempts
 		put("tessera-pre-0033-20250301T000000Z.db"),
+		put("tessera-pre-0020-20250201T000000Z.db"), // the fourth starting point back
+	}
+	kept := []string{
+		put("tessera-pre-0025-20250401T000000Z.db"),
+		put("tessera-pre-0010-20250501T000000Z.db"), // an older migration, a later time
 	}
 	foreign := []string{
 		put("notes.txt"),
@@ -182,10 +186,12 @@ func TestPreUpgradeRetention(t *testing.T) {
 	if _, err := Migrate(context.Background(), daemonConfig(dir, "127.0.0.1:0"), quiet); err != nil {
 		t.Fatal(err)
 	}
-	if exists(old[0]) {
-		t.Error("the oldest backup was kept")
+	for _, p := range gone {
+		if exists(p) {
+			t.Errorf("%s kept", filepath.Base(p))
+		}
 	}
-	for _, p := range old[1:] {
+	for _, p := range kept {
 		if !exists(p) {
 			t.Errorf("%s removed", filepath.Base(p))
 		}
@@ -198,14 +204,14 @@ func TestPreUpgradeRetention(t *testing.T) {
 	if !exists(filepath.Join(b, "tessera-pre-0001-20200101T000000Z.db")) {
 		t.Error("a directory named like a backup was removed")
 	}
-	kept := 0
+	nKept := 0
 	for _, p := range snapshots(t, dir) {
 		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && preUpgradeName.MatchString(filepath.Base(p)) {
-			kept++
+			nKept++
 		}
 	}
-	if kept != 3 {
-		t.Errorf("%d pre-upgrade backups kept, want 3: %v", kept, snapshots(t, dir))
+	if nKept != 3 { // one fresh copy of this upgrade, and the two kept
+		t.Errorf("%d pre-upgrade backups kept, want 3: %v", nKept, snapshots(t, dir))
 	}
 }
 
@@ -318,93 +324,67 @@ func TestNewerNonBreakingMigrationRuns(t *testing.T) {
 	}
 }
 
-// Repeated attempts at an upgrade that fails (here another writer holds
-// the database) reuse the backup the first attempt took instead of taking
-// one each time and pushing older copies out.
-func TestFailedUpgradeReusesItsBackup(t *testing.T) {
+// Every attempt takes a fresh copy, so a retry after a failed migration
+// never keeps a copy missing what another process committed after the
+// first copy was taken; the earlier attempt's copy is replaced, not kept.
+func TestFailedUpgradeTakesAFreshBackup(t *testing.T) {
 	dir, dsn := legacyInstall(t, 2)
-	b := filepath.Join(dir, "backups")
-	if err := os.Mkdir(b, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// An earlier version's copy, and older copies of this upgrade.
-	for _, n := range []string{"tessera-pre-0020-20200101T000000Z.db", "tessera-pre-0033-20210101T000000Z.db",
-		"tessera-pre-0033-20220101T000000Z.db", "tessera-pre-0033-20230101T000000Z.db"} {
-		if err := os.WriteFile(filepath.Join(b, n), []byte("synthetic"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	holder, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Close()
 	holder.SetMaxOpenConns(1)
-	if _, err := holder.Exec(`BEGIN IMMEDIATE`); err != nil {
-		t.Fatal(err)
+	// After the first copy: commit a change, then hold the write lock so
+	// the migration fails (Wes's repro, without the timing).
+	afterSnapshot = func() {
+		afterSnapshot = nil
+		if _, err := holder.Exec(`INSERT INTO settings (key, value, updated_at) VALUES ('aftercopy', 'synthetic', '2026-01-01T00:00:00Z')`); err != nil {
+			t.Error(err)
+		}
+		if _, err := holder.Exec(`BEGIN IMMEDIATE`); err != nil {
+			t.Error(err)
+		}
 	}
+	t.Cleanup(func() { afterSnapshot = nil })
 	cfg := daemonConfig(dir, "127.0.0.1:0")
 	cfg.Storage.DSN = dsn + "?_pragma=busy_timeout(50)"
 	var logged bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logged, nil))
-	for i := 0; i < 4; i++ {
+	if _, err := Migrate(context.Background(), cfg, log); err == nil {
+		t.Fatal("migrated under another writer")
+	}
+	first := snapshots(t, dir)
+	for i := 0; i < 2; i++ { // more failed retries
 		if _, err := Migrate(context.Background(), cfg, log); err == nil {
 			t.Fatal("migrated under another writer")
 		}
 	}
-	if n := strings.Count(logged.String(), "backed up before upgrading"); n != 1 {
-		t.Errorf("%d backups taken over 4 attempts, want 1", n)
-	}
-	if n := strings.Count(logged.String(), "reusing the backup"); n != 3 {
-		t.Errorf("%d reuses, want 3:\n%s", n, logged.String())
-	}
-	if !exists(filepath.Join(b, "tessera-pre-0020-20200101T000000Z.db")) {
-		t.Error("the only copy from an earlier version was removed")
-	}
 	if _, err := holder.Exec(`ROLLBACK`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Migrate(context.Background(), cfg, log); err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(logged.String(), "backed up before upgrading"); n != 1 {
-		t.Errorf("%d backups taken in all, want 1", n)
-	}
-	if exists(filepath.Join(b, retryFile)) {
-		t.Error("the retry record outlived the upgrade")
-	}
-	// Retention: the newest three, plus the newest of each earlier start.
-	if exists(filepath.Join(b, "tessera-pre-0033-20210101T000000Z.db")) {
-		t.Error("the oldest copy of this upgrade was kept")
-	}
-	for _, n := range []string{"tessera-pre-0020-20200101T000000Z.db", "tessera-pre-0033-20220101T000000Z.db", "tessera-pre-0033-20230101T000000Z.db"} {
-		if !exists(filepath.Join(b, n)) {
-			t.Errorf("%s removed", n)
-		}
-	}
-}
-
-// A database changed since the failed attempt gets a new backup.
-func TestChangedDatabaseGetsANewBackup(t *testing.T) {
-	dir, dsn := legacyInstall(t, 2)
-	cfg := daemonConfig(dir, "127.0.0.1:0")
-	plan := &upgradePlan{path: dsn, taken: "tessera-pre-0033-20250101T000000Z.db"}
-	c, _, _ := sqlite.ReadCompat(context.Background(), dsn)
-	plan.compat = c
-	if err := os.MkdirAll(filepath.Join(dir, "backups"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "backups", plan.taken), []byte("synthetic"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	recordRetry(plan, quiet)
-	sqlExec(t, dsn, `INSERT INTO settings (key, value, updated_at) VALUES ('synthetic', 'changed', '2026-01-01T00:00:00Z')`)
-	res, err := Migrate(context.Background(), cfg, quiet)
+	res, err := Migrate(context.Background(), cfg, log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.HasSuffix(res.Backup, plan.taken) {
-		t.Errorf("reused a backup of a database that changed since: %s", res.Backup)
+	got := snapshots(t, dir)
+	if len(got) != 1 || len(first) != 1 {
+		t.Fatalf("copies: first %v, now %v; want one, replaced", first, got)
+	}
+	if n := strings.Count(logged.String(), "backed up before upgrading"); n != 4 {
+		t.Errorf("%d copies taken over 4 attempts, want 4", n)
+	}
+	if !strings.HasSuffix(res.Backup, filepath.Base(got[0])) {
+		t.Errorf("kept %s, the last attempt took %s", got[0], res.Backup)
+	}
+	cp, err := sql.Open("sqlite", "file:"+got[0]+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	var n int
+	if err := cp.QueryRow(`SELECT COUNT(1) FROM settings WHERE key = 'aftercopy'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the kept copy lacks the row committed after the first copy (%d, %v)", n, err)
 	}
 }
 
